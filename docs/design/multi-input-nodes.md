@@ -22,6 +22,18 @@ A read-through of the first proposal against the whole SWL draft changed these p
 | **The input and output format check leaves this design** and becomes SWL [#8](https://github.com/Web-tree/spore-workflow-language/issues/8): both checks, in the transition, with a declared schema dialect. Runspore follows whatever lands there. | The routine choice "a step gets an input format". |
 | **The merge rule and the fixture format** are prerequisites for the spec text, filed as SWL [#9](https://github.com/Web-tree/spore-workflow-language/issues/9) and [#10](https://github.com/Web-tree/spore-workflow-language/issues/10). | Nothing; they were assumed. |
 
+A second, independent review of the RFC on the same day added these, all now in the RFC:
+
+| Change | What it replaces |
+| --- | --- |
+| **`fail` and `drop` steps belong to no branch**, so one `fail` step can be shared by steps inside and outside a split. | R3's literal reading, which rejected every workflow with a shared failure step. |
+| **Met and unmet are decided by branches, not by counting.** Met: every required branch arrived and every optional branch arrived or dropped (and, for a number, the count is reached). A dropped optional branch therefore no longer blocks the gather. With `losers="wait"`, neither decision is taken until every branch has finished. | "Met when arrivals reach `need`", and the contradiction between L3 and the unmet rule. |
+| **An unmet gather still records its arrivals** and sets `from` to `{gather, unmet}`, so the `unmet` arrow's target can read who arrived. | Silence. |
+| **A dropped optional arrival reads as `null`**, so a step can read it without a `default`. | L2's "a read of an optional input with no `default`" rejection, which could never be satisfied because the mappings have no fallback. |
+| **A `drop` step is never entered**: no visit, no `nodes` entry. A branch must have a path to its gather, so a branch that only drops is rejected. | Silence on visits; R5's "a path to drop suffices". |
+| **A nested split's gather must lie inside its branch**, and a step is the gather of at most one split (new R13). `unmet` on a non-gather, or on a gather that can't miss its need, is an error. | Silence. |
+| **While `stopping`, the unsafe step still receives the stop request**; a person can interrupt it, but the run waits for a known result. A retryable failure ends the run with no new attempt, `resolve retry` keeps the run stopping, and a second cancel changes nothing. This changes today's `spore cancel` trace for a running unsafe step. | L6's "only that step finishes" without the request, and the claim that core traces are unchanged. |
+
 ## Terms
 
 All setting names in this document (`need`, `optional`, `unmet`, `losers`, `drop`, `arrivals`, `stopping`) are working names. They can change while the proposal is discussed in SWL.
@@ -196,17 +208,18 @@ These adapt the research's rules V1 to V9 to a design with no join step. Region(
 | Rule | The build rejects |
 | --- | --- |
 | R1 | A split whose paths don't all meet at one gather, reported as a duplicate route; a gather with fewer than 2 branches |
-| R2 | Two branches of one split that share a step, `fail` and `end` steps excepted |
-| R3 | A step in a branch that routes outside its branch, except to the gather, `fail` or `end`; a route into a branch from anywhere but its split; an arrow into a gather from outside its branches |
+| R2 | Two branches of one split that share a step, `fail` and `drop` steps excepted (they belong to no branch) |
+| R3 | A step in a branch that routes outside its branch, except to the gather, `fail` or `drop`; a route into a branch from anywhere but its split; an arrow into a gather from outside its branches |
 | R4 | A `complete` step inside a branch |
-| R5 | A step in a branch with no path to the gather, `fail` or `end` |
+| R5 | A step in a branch with no path to the gather, `fail` or `drop`; a branch's first step with no path to the gather at all |
 | R6 | A `need` other than `all`, `any` or 1..M, where M is the number of branches; `need`, `optional` or `losers` on a step that isn't a gather; a route list that isn't sorted or repeats a step |
 | R7 | A read inside a branch of another branch's steps (reads from after the gather are allowed; see Changes after review) |
 | R8 | Two branches of one split that wait on the same signal name |
 | R9 | `losers="stop"` on a gather that can leave losers and has an unsafe step in a branch (L4, narrowed; see Changes after review) |
 | R10 | The `optional` combinations in L2 |
 | R11 | A gather that can miss its number with no `unmet` arrow; a `complete` or `fail` gather that can miss its number |
-| R12 | A `drop` step outside every branch |
+| R12 | An arrow to a `drop` step from a step that is in no branch |
+| R13 | A step that is the gather of two splits; a nested split's gather outside the branch that holds the split; an `unmet` arrow on a step that isn't a gather, or on a gather that can't miss its number |
 
 ## How a run behaves
 
@@ -269,4 +282,4 @@ No question was deferred during the grill. These were left out of the first vers
 - **Whether to clear `nodes` entries** for a split's branches when it starts again, or scope them per activation (research open question 5).
 - **Whether `parallel` needs `timers`** for a conformance claim (research open question 6), given that a branch can wait forever.
 - **Whether a failed run should become resumable.** This would remove most of the cost of L5, and it isn't part of this work.
-- **A branch that ends at `end` with `need="all"` and no optional mark** takes `unmet`, which is what the table in L2 says; the wording in the standard should state it directly.
+- **A required branch that ends at a `drop` step with `need="all"` and no optional mark** takes `unmet`, which is what the table in L2 says; the wording in the standard should state it directly.
