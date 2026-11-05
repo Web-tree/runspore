@@ -1,0 +1,9 @@
+── Drop step outside a branch ── dot.drop-outside-branch/workflow.dot:10  dot.drop-outside-branch
+The arrow build -> skip [on="warn"]; in workflow.dot ends at the "drop" step "skip" from a step that is in no branch, and a "drop" step only ends a branch.
+
+ 10 │   build -> skip [on="warn"];
+    │   ^^^^^^^^^^^^^
+
+To fix: draw it to a "complete" or "fail" step, which ends the run.
+
+1 problem in release. Nothing was run.

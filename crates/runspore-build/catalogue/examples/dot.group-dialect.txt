@@ -1,0 +1,10 @@
+── Group of steps in an older dialect ── dot.group-dialect/workflow.dot:8  dot.group-dialect
+workflow.dot draws a group of steps here, which dialect "runspore/0.2" does not have.
+
+  8 │   build -> {lint test};
+    │            ^
+
+To fix: write dialect = "runspore/0.3" here and "format": "runspore.workflow/0.3" in settings.json; a group then starts its steps at the same time.
+Why: a group beside an arrow starts several branches at once, which a workflow written for an older dialect never does, so spore does not guess.
+
+1 problem in dot.group-dialect. Nothing was run.

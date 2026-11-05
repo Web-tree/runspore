@@ -1,0 +1,9 @@
+── End step that can be left without what it needs ── dot.end-can-miss/workflow.dot:6  dot.end-can-miss
+Step "done" ends the run where the branches meet, and can be left without the arrivals it needs, because a branch it waits for can end at a "drop" step.
+
+  6 │   done  [kind="complete"];
+    │   ^^^^
+
+To fix: mark the arrows of that branch optional=true, or put a step before it that draws an arrow for "unmet".
+
+1 problem in release. Nothing was run.

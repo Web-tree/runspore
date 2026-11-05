@@ -27,8 +27,8 @@ use crate::event::Event;
 use crate::failure::{self, object};
 use crate::graph::Graph;
 use crate::mapping::{self, Context};
-use crate::parallel::Losers;
 use crate::snapshot;
+use runspore_types::parallel::Losers;
 
 const MESSAGE_VISITS_EXCEEDED: &str = "node visit limit exceeded";
 const MESSAGE_ACTIVATIONS_EXCEEDED: &str = "run activation limit exceeded";

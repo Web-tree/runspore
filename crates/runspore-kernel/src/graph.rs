@@ -13,8 +13,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::mapping::Dialect;
-use crate::parallel::{self, Split};
 use crate::{failure, mapping, pattern};
+use runspore_types::parallel::{self, Split};
 
 const MAX_VISITS_PER_NODE: u32 = 1_000;
 const MAX_ACTIVATIONS: u32 = 10_000;
@@ -523,9 +523,9 @@ fn validate(
     let splits = if v0_3 {
         parallel::analyze(workflow, &policies).map_err(|broken| {
             violation(
-                &format!("P{}", broken.rule),
-                &format!("parallel.p{}", broken.rule),
-                broken.message,
+                &format!("P{}", broken.rule()),
+                &format!("parallel.p{}", broken.rule()),
+                broken.to_string(),
             )
         })?
     } else {

@@ -1,0 +1,9 @@
+── optional beside a need below all ── dot.optional-with-need/workflow.dot:6  dot.optional-with-need
+Step "done" has need="any" and an optional branch, and optional only goes with waiting for every branch.
+
+  6 │   done  [kind="complete", need="any"];
+    │                                ^^^^^
+
+To fix: remove need, or remove optional=true from the arrows into "done".
+
+1 problem in release. Nothing was run.

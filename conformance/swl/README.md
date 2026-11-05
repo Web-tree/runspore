@@ -2,7 +2,7 @@
 
 `fixtures/` is a copy of the [SWL](https://github.com/Web-tree/spore-workflow-language) repository's `fixtures/` folder at commit `cd8cba07d4bbe3cdc7c004308d7ca78279308934` (2026-11-05, the commit that made the `parallel` profile normative). The format is SWL `spec/fixtures.md`. The files are not edited here: a fixture Runspore fails is either a non-conformance or a question for the standard, and the question goes to the SWL repository.
 
-`crates/runspore-kernel/tests/swl.rs` runs the `definition` and `trace` fixtures against the native kernel. The `dot` fixtures are for the build (`runspore-build`), which reads SWL-DOT; they are reported as skipped until it runs them.
+`crates/runspore-kernel/tests/swl.rs` runs the `definition` and `trace` fixtures against the native kernel. `crates/runspore-build/tests/swl_dot.rs` runs the `dot` fixtures against the build, which reads SWL-DOT as dialect `runspore/0.3`, and hands every package the build gives to the kernel, so a package the kernel would refuse fails the fixture too.
 
 ## What the runner translates
 
@@ -25,6 +25,18 @@ A fixture speaks SWL, the kernel speaks `runspore.workflow/0.3`. The runner is t
 
 Everything the fixtures assert about routing, positions, commands, records, results and errors comes from the kernel's decisions unchanged.
 
+A `dot` fixture gives a `workflow.dot` and a `settings.json`. The build needs a dialect line and a package format, and binds each action to a kind, so the runner translates:
+
+| SWL | Runspore |
+| --- | --- |
+| A graph with no `dialect` | `dialect = "runspore/0.3";` inserted after the opening brace |
+| A settings file with `requires` and no `format` | `"format": "runspore.workflow/0.3"`, and `requires` dropped (the format says which profiles run) |
+| An action with `effect`, `outcomes` and `inputSchema` | The same action with `"kind": "external"` (a step an actor does, which binds nothing else) and no `inputSchema`, which Runspore's settings do not carry; the package's action is compared without the `kind` and the default `retry` the build adds, and with the fixture's `inputSchema` put back |
+| A node with `routes` | The package's `outcomes`, read back as `routes` |
+| `"rejected": true` | The build reports at least one problem |
+
+Everything else in the two files is passed as written, so a settings file the standard rejects (a `kind` or `need` under `nodes`) is rejected here for the same reason.
+
 ## Fixtures the kernel does not pass as written
 
 | Fixture | Why | Status |
@@ -33,5 +45,6 @@ Everything the fixtures assert about routing, positions, commands, records, resu
 
 ## Questions for the standard found while running them
 
+- `dot/parallel-partial-optional-rejected.json` is rejected, but not only for the rule it is about: its action `step` declares no `skip` or `other` outcome, and its `complete` node `e` has an `action` in the settings. A reader that stops at the first problem never reaches the partial `optional`. Runspore reports the intended problem (`dot.optional-disagrees`) once those two are fixed. The fixture could declare the outcomes and drop `e`'s action, so that it tests one rule.
 - The fixture format types a result's `error` as a string, while a `fail` node's and a run's `error` are `{code, message}`. Runspore records an `ErrorInfo` everywhere. SWL could define the result error as an object too, and the failed route's output as `{"error": {code, message}}`.
 - Runspore buffers a signal no position waits for and consumes it when a waiter for its name is entered (`spec/kernel.md` §7.3). SWL core reports it `signal.unmatched` and leaves buffering to a profile it has not written. No fixture depends on a buffered signal being dropped, so both readings pass today.

@@ -37,13 +37,9 @@ pub use closure::WORKFLOWS_DIR;
 pub use component::encode as encode_artifact;
 pub use compose::{compose, ARTIFACT_INTERFACE, MACHINE_INTERFACE};
 pub use diagnostic::{Applicability, Diagnostic, Severity};
-pub use dot::KINDS;
+pub use dot::{dialects, Dialect, KINDS, KINDS_0_3};
 pub use report::Report;
 
-/// The one dialect this build reads.
-pub const DIALECT: &str = "runspore/0.2";
-/// The package format that agrees with [`DIALECT`].
-pub const FORMAT: &str = runspore_types::model::WORKFLOW_FORMAT_0_2;
 pub const DOT_FILE: &str = "workflow.dot";
 pub const SETTINGS_FILE: &str = "settings.json";
 /// The settings key naming the action spore runs when a run stops for a person.
@@ -136,7 +132,7 @@ pub fn name(folder: &Path) -> Result<String, BuildError> {
     let dot_path = folder.join(DOT_FILE);
     let text = read_file(&dot_path)?;
     let mut found = diagnostic::Found::default();
-    match dot::read(&text, &folder_name(folder), &mut found) {
+    match dot::read(&text, &folder_name(folder), Dialect::NEWEST, &mut found) {
         dot::Read::Graph(graph) if is_name(&graph.name) => Ok(graph.name.clone()),
         _ => {
             let report = Report::new(
@@ -239,6 +235,8 @@ pub struct Built {
     pub package: Value,
     /// `workflow.dot`, `settings.json` and every file the settings name, by path.
     pub files: Vec<File>,
+    /// The dialect `workflow.dot` was written in, recorded in the artifact.
+    pub dialect: Dialect,
     folder: PathBuf,
 }
 
@@ -263,7 +261,7 @@ impl Built {
         })?;
         let manifest = Manifest {
             format: artifact::FORMAT.to_string(),
-            dialect: DIALECT.to_string(),
+            dialect: self.dialect.text().to_string(),
             name: self.package["name"]
                 .as_str()
                 .unwrap_or_default()
@@ -405,8 +403,17 @@ fn check_folder(
     let own_name = folder_name(folder);
     let mut found = diagnostic::Found::default();
     found.phase(diagnostic::Phase::Dot);
-    let read = dot::read(&dot_text, &own_name, &mut found);
     let parsed: Result<Value, serde_json::Error> = serde_json::from_str(&settings_text);
+    // A fix for a missing or unknown dialect writes the one the settings' format
+    // names, else the newest.
+    let preferred = parsed
+        .as_ref()
+        .ok()
+        .and_then(|v| v.get("format"))
+        .and_then(Value::as_str)
+        .and_then(Dialect::for_format)
+        .unwrap_or(Dialect::NEWEST);
+    let read = dot::read(&dot_text, &own_name, preferred, &mut found);
     let spans = parsed
         .as_ref()
         .ok()
@@ -463,6 +470,7 @@ fn check_folder(
             }
         }
     }
+    let dialect = graph.map_or(preferred, |g| g.dialect);
     let built = built.map(|package| {
         for (name, path, text) in [
             (DOT_FILE, &dot_path, &dot_text),
@@ -480,6 +488,7 @@ fn check_folder(
         Built {
             package,
             files: std::mem::take(&mut files).into_values().collect(),
+            dialect,
             folder: folder.to_path_buf(),
         }
     });

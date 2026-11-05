@@ -9,26 +9,30 @@ use std::path::{Path, PathBuf};
 
 use runspore_types::artifact::{self, EntryKind, Owner};
 use runspore_types::capabilities::{Shortfall, COMPONENT};
-use runspore_types::model::{OUTCOME_EXHAUSTED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_UNMET};
+use runspore_types::model::{
+    ActionPolicy, Workflow, OUTCOME_EXHAUSTED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_UNMET,
+};
+use runspore_types::parallel::{self, Split, Violation};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::closure::Closure;
 use crate::diagnostic::{
     pointer, Applicability, Arg, At, Diagnostic, Edit, Fix, Found, Phase, Severity,
 };
-use crate::dot::{arrow_text, Graph};
+use crate::dot::{arrow_text, Dialect, Graph};
 use crate::near::closest;
 use crate::runner;
 use crate::settings::{self, Action, Broken, Kind, Output};
 use crate::spans::{Odd, Spans};
-use crate::{
-    is_outcome, File, Machine, Programs, DOT_FILE, FORMAT, ON_INTERVENTION, SETTINGS_FILE,
-};
+use crate::{is_outcome, File, Machine, Programs, DOT_FILE, ON_INTERVENTION, SETTINGS_FILE};
 
 /// The codes of what is wrong with a list of outcomes (`Checks::outcome_list`).
 struct OutcomeCodes {
     /// The names spore keeps for itself in this list.
     reserved_names: &'static [&'static str],
+    /// Whether the dialect's reserved outcomes count too (`unmet` from 0.3 on).
+    follows_dialect: bool,
     empty: &'static str,
     reserved: &'static str,
     bad: &'static str,
@@ -38,6 +42,7 @@ struct OutcomeCodes {
 /// An action's `outcomes`: how a step can end.
 const ACTION_OUTCOMES: OutcomeCodes = OutcomeCodes {
     reserved_names: &[OUTCOME_FAILED, OUTCOME_EXHAUSTED],
+    follows_dialect: true,
     empty: "action.no-outcomes",
     reserved: "action.reserved-outcome",
     bad: "action.bad-outcome",
@@ -47,6 +52,7 @@ const ACTION_OUTCOMES: OutcomeCodes = OutcomeCodes {
 /// The workflow's `outcomes`: how a run can end.
 const WORKFLOW_OUTCOMES: OutcomeCodes = OutcomeCodes {
     reserved_names: &[OUTCOME_FAILED, OUTCOME_EXHAUSTED, OUTCOME_UNMET],
+    follows_dialect: false,
     empty: "workflow.no-outcomes",
     reserved: "workflow.reserved-outcome",
     bad: "workflow.bad-outcome",
@@ -94,6 +100,8 @@ const OPERATORS: [Operator; 4] = [
     ("$join", Some((2, true)), "[list, separator]"),
 ];
 const ROOTS: [&str; 4] = ["input", "nodes", "run", "from"];
+/// 0.3: a gather's mappings read `arrivals` too (kernel.md §4).
+const ROOTS_0_3: [&str; 5] = ["input", "nodes", "run", "from", "arrivals"];
 /// What a command's `result` block reads (spec/host.md §3, `command`).
 const RESULT_ROOTS: [&str; 5] = ["stdout", "input", "params", "run", "step"];
 /// What an action's own mappings read: its `argv`, and its probe's, watch's and
@@ -143,6 +151,9 @@ pub(crate) struct Checks<'a> {
     closure: &'a Closure,
     /// The child this folder is, by its folder's name; `None` for the root.
     here: Option<&'a str>,
+    /// 0.3: each gather's optional branches, from the `optional=true` arrows into it,
+    /// once the splits are established.
+    optional: BTreeMap<String, Vec<String>>,
 }
 
 impl<'a> Checks<'a> {
@@ -178,6 +189,44 @@ impl<'a> Checks<'a> {
             misspelt: BTreeSet::new(),
             closure,
             here,
+            optional: BTreeMap::new(),
+        }
+    }
+
+    /// Whether the dialect has splits (0.3).
+    fn splits(&self) -> bool {
+        self.graph.is_some_and(|g| g.dialect.splits())
+    }
+
+    /// The outcomes no action declares and no schema names: `failed`, `exhausted`
+    /// and, with splits, `unmet`.
+    fn reserved(&self, outcome: &str) -> bool {
+        outcome == OUTCOME_FAILED
+            || outcome == OUTCOME_EXHAUSTED
+            || (self.splits() && outcome == OUTCOME_UNMET)
+    }
+
+    /// What a step's mappings may read.
+    fn roots(&self) -> &'static [&'static str] {
+        if self.splits() {
+            &ROOTS_0_3
+        } else {
+            &ROOTS
+        }
+    }
+
+    /// The format `settings.json` should name: its dialect's. Without a readable
+    /// `workflow.dot`, the one it names when that is a format at all, else the newest.
+    fn expected_format(&self) -> &'static str {
+        match self.graph {
+            Some(graph) => graph.dialect.format(),
+            None => self
+                .value
+                .get("format")
+                .and_then(Value::as_str)
+                .and_then(Dialect::for_format)
+                .unwrap_or(Dialect::NEWEST)
+                .format(),
         }
     }
 
@@ -212,10 +261,12 @@ impl<'a> Checks<'a> {
                 nodes.remove(stray);
             }
         }
-        settings::shape(&pruned, self.found, &mut self.broken);
+        let format = self.expected_format();
+        settings::shape(&pruned, self.found, &mut self.broken, format);
         if !self.value.is_object() {
             return;
         }
+        self.format_agrees();
         self.input_schema();
         self.workflow_outcomes();
         self.ending_schemas();
@@ -238,7 +289,39 @@ impl<'a> Checks<'a> {
             });
             if !routes_broken {
                 self.reachability(graph);
+                if graph.dialect.splits()
+                    && !self
+                        .found
+                        .list
+                        .iter()
+                        .any(|d| severity(d) == Severity::Problem)
+                {
+                    self.parallel(graph);
+                }
             }
+        }
+    }
+
+    /// The settings' `format` is the one of the dialect of `workflow.dot`. Another
+    /// known format is `settings.format-mismatch`; one that is no format at all was
+    /// reported by the schema.
+    fn format_agrees(&mut self) {
+        let Some(graph) = self.graph else { return };
+        let Some(format) = self.value.get("format").and_then(Value::as_str) else {
+            return;
+        };
+        let expected = graph.dialect.format();
+        if format != expected && Dialect::for_format(format).is_some() {
+            self.push(
+                Diagnostic::new("settings.format-mismatch", At::value("/format"))
+                    .arg("format", Arg::Input("/format".to_string()))
+                    .arg("dialect", Arg::computed(graph.dialect.text()))
+                    .arg("expected", Arg::computed(expected))
+                    .fix(Fix::safe(vec![Edit::Set {
+                        at: "/format".to_string(),
+                        value: json!(expected),
+                    }])),
+            );
         }
     }
 
@@ -522,7 +605,9 @@ impl<'a> Checks<'a> {
             let Some(outcome) = outcome.as_str() else {
                 continue;
             };
-            if codes.reserved_names.contains(&outcome) {
+            if codes.reserved_names.contains(&outcome)
+                || (codes.follows_dialect && self.reserved(outcome))
+            {
                 unusable = true;
                 self.push(
                     Diagnostic::new(codes.reserved, At::value(&at))
@@ -1163,7 +1248,8 @@ impl<'a> Checks<'a> {
                 Some("signal"),
             ),
             "complete" => (&["output"], None),
-            _ => (&["error"], Some("error")),
+            "fail" => (&["error"], Some("error")),
+            _ => (&[], None),
         };
         let entry = self.value.pointer(&here).cloned();
         let Some(entry) = entry else {
@@ -1237,14 +1323,14 @@ impl<'a> Checks<'a> {
             if let Some(value) = entry.get(field) {
                 let at = pointer(&here, field);
                 if allowed.contains(&field) && !self.broken.touches(&at) {
-                    self.mapping(&at, value, Some(field), id, &ROOTS);
+                    self.mapping(&at, value, Some(field), id, self.roots());
                 }
             }
         }
         if let Some(output) = entry.get("output") {
             let at = pointer(&here, "output");
             if allowed.contains(&"output") && !self.broken.touches(&at) {
-                self.mapping(&at, output, None, id, &ROOTS);
+                self.mapping(&at, output, None, id, self.roots());
             }
         }
         if kind == "activity" {
@@ -1445,14 +1531,14 @@ impl<'a> Checks<'a> {
                                 e.spot.at().of_step(id),
                             ));
                         }
-                    } else if e.on != OUTCOME_FAILED && !declared.contains(&e.on) && child {
+                    } else if !self.reserved(&e.on) && !declared.contains(&e.on) && child {
                         self.push(
                             Diagnostic::new("dot.unknown-child-outcome", e.spot.at().of_step(id))
                                 .arg("outcome", Arg::computed(e.on.clone()))
                                 .arg("child", Arg::Input(child_at.clone()))
                                 .arg("declared", Arg::computed(declared.clone())),
                         );
-                    } else if e.on != OUTCOME_FAILED && !declared.contains(&e.on) {
+                    } else if !self.reserved(&e.on) && !declared.contains(&e.on) {
                         let mut with = declared.clone();
                         with.push(e.on.clone());
                         self.push(
@@ -1601,7 +1687,7 @@ impl<'a> Checks<'a> {
                 sound = false;
                 continue;
             }
-            if outcome == OUTCOME_FAILED || outcome == OUTCOME_EXHAUSTED {
+            if self.reserved(outcome) {
                 self.push(
                     Diagnostic::new("node.schema-reserved-outcome", At::key(&at))
                         .arg("outcome", Arg::Key(at.clone()))
@@ -1612,9 +1698,10 @@ impl<'a> Checks<'a> {
             }
             if let Some(produced) = &produced {
                 if !produced.contains(outcome) {
-                    let candidates = produced.iter().map(String::as_str).filter(|o| {
-                        *o != OUTCOME_FAILED && *o != OUTCOME_EXHAUSTED && !schemas.contains_key(*o)
-                    });
+                    let candidates = produced
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|o| !self.reserved(o) && !schemas.contains_key(*o));
                     let near = closest(outcome, candidates.clone());
                     let mut order: Vec<&str> = near.into_iter().collect();
                     order.extend(candidates.filter(|o| Some(*o) != near));
@@ -2210,7 +2297,7 @@ impl<'a> Checks<'a> {
         let mut ending: BTreeSet<&str> = graph
             .nodes
             .iter()
-            .filter(|(_, n)| matches!(n.kind, "complete" | "fail"))
+            .filter(|(_, n)| matches!(n.kind, "complete" | "fail" | "drop"))
             .map(|(id, _)| id.as_str())
             .collect();
         loop {
@@ -2338,6 +2425,309 @@ impl<'a> Checks<'a> {
     }
 
     // ------------------------------------------------------------------
+    // Splits and gathers (0.3)
+    // ------------------------------------------------------------------
+
+    /// Splits and gathers (spec/dot.md §3, Splits; kernel.md §2, Splits and gathers).
+    /// Each split's gather is found from the shape of the graph. The `optional=true`
+    /// arrows from a branch into its gather name the branch in the gather's
+    /// `optional`, and every arrow from one branch must agree. Then each rule of the
+    /// kernel's P2–P15 is checked and worded for the author.
+    fn parallel(&mut self, graph: &Graph) {
+        let Some((workflow, _)) = self.workflow(graph) else {
+            return;
+        };
+        let splits = match parallel::find(&workflow) {
+            Ok(splits) => splits,
+            Err(broken) => {
+                for violation in &broken {
+                    self.violation(graph, &[], violation);
+                }
+                return;
+            }
+        };
+        let mut sound = true;
+        for split in &splits {
+            let mut optional = Vec::new();
+            for branch in &split.targets {
+                let region = &split.regions[branch];
+                let into: Vec<&crate::dot::Edge> = graph
+                    .edges
+                    .iter()
+                    .filter(|e| region.contains(&e.from) && e.to == split.gather)
+                    .collect();
+                let marked = into.iter().filter(|e| e.optional.is_some()).count();
+                if marked == 0 {
+                    continue;
+                }
+                if marked == into.len() {
+                    optional.push(branch.clone());
+                    continue;
+                }
+                sound = false;
+                if let Some(plain) = into.iter().find(|e| e.optional.is_none()) {
+                    self.push(
+                        Diagnostic::new(
+                            "dot.optional-disagrees",
+                            plain.spot.at().of_step(&split.gather),
+                        )
+                        .arg("branch", Arg::computed(branch.clone()))
+                        .arg(
+                            "arrow",
+                            Arg::Code(arrow_text(&plain.from, &plain.to, &plain.on)),
+                        ),
+                    );
+                }
+            }
+            if !optional.is_empty() {
+                self.optional.insert(split.gather.clone(), optional);
+            }
+        }
+        for e in &graph.edges {
+            let Some(spot) = e.optional else { continue };
+            let into_gather = splits
+                .iter()
+                .any(|s| s.gather == e.to && s.region_of(&e.from).is_some());
+            if !into_gather {
+                sound = false;
+                self.push(
+                    Diagnostic::new("dot.not-a-gather", spot.at().of_step(&e.to))
+                        .arg("attribute", Arg::Code("optional".to_string())),
+                );
+            }
+        }
+        if !sound {
+            return;
+        }
+        let Some((workflow, policies)) = self.workflow(graph) else {
+            return;
+        };
+        match parallel::find(&workflow) {
+            Ok(splits) => {
+                for violation in parallel::check(&workflow, &splits, &policies) {
+                    self.violation(graph, &splits, &violation);
+                }
+            }
+            Err(broken) => {
+                for violation in &broken {
+                    self.violation(graph, &[], violation);
+                }
+            }
+        }
+    }
+
+    /// The package as the kernel reads it, with each action's policy; `None` when the
+    /// package does not decode, which an earlier check has reported.
+    fn workflow(&self, graph: &Graph) -> Option<(Workflow, BTreeMap<String, ActionPolicy>)> {
+        let package = self.package(graph);
+        let workflow = Workflow::deserialize(&package).ok()?;
+        let policies = package
+            .get("actions")?
+            .as_object()?
+            .iter()
+            .filter_map(|(id, action)| {
+                ActionPolicy::deserialize(action)
+                    .ok()
+                    .map(|policy| (id.clone(), policy))
+            })
+            .collect();
+        Some((workflow, policies))
+    }
+
+    /// One rule of the kernel's P2–P15, worded with its place in `workflow.dot`.
+    fn violation(&mut self, graph: &Graph, splits: &[Split], broken: &Violation) {
+        use Violation as V;
+        let node_at = |id: &str| graph.nodes[id].spot_at().of_step(id);
+        let edge = |from: &str, to: &str| graph.edges.iter().find(|e| e.from == from && e.to == to);
+        let edge_at = |from: &str, to: &str| {
+            edge(from, to).map_or_else(|| node_at(from), |e| e.spot.at().of_step(from))
+        };
+        let arrow = |from: &str, to: &str| {
+            let on = edge(from, to).map_or(OUTCOME_OK, |e| e.on.as_str());
+            Arg::Code(arrow_text(from, to, on))
+        };
+        // The arrows of a split, drawn as one group: where the split is.
+        let split_at = |node: &str, outcome: &str| {
+            graph
+                .edges
+                .iter()
+                .find(|e| e.from == node && e.on == outcome && e.split.is_some())
+                .map_or_else(|| node_at(node), |e| e.spot.at().of_step(node))
+        };
+        let branches = |node: &str, outcome: &str| {
+            let mut targets: Vec<String> = graph
+                .edges
+                .iter()
+                .filter(|e| e.from == node && e.on == outcome)
+                .map(|e| e.to.clone())
+                .collect();
+            targets.sort();
+            targets.dedup();
+            Arg::computed(targets)
+        };
+        let member_at = |id: &str, member: &str| {
+            let node = &graph.nodes[id];
+            let spot = match member {
+                "need" => node.need.as_ref().map(|(_, s)| *s),
+                "losers" => node.losers.as_ref().map(|(_, s)| *s),
+                _ => None,
+            };
+            spot.map_or_else(|| node_at(id), |s| s.at().of_step(id))
+        };
+        let d = match broken {
+            // The build writes route arrays and `optional` itself.
+            V::ShortArray { .. }
+            | V::UnknownTargets { .. }
+            | V::UnorderedArray { .. }
+            | V::BadOptional { .. }
+            | V::BadLosers { .. }
+            | V::OptionalNotBranch { .. } => return,
+            V::BadNeed { gather, count } => {
+                let need = graph.nodes[gather]
+                    .need
+                    .as_ref()
+                    .map_or_else(String::new, |(v, _)| v.clone());
+                let spot = graph.nodes[gather].need.as_ref().map(|(_, s)| *s);
+                let mut d = Diagnostic::new("dot.need-too-high", member_at(gather, "need"))
+                    .arg("need", Arg::computed(need))
+                    .arg("count", Arg::computed(*count));
+                if let Some(spot) = spot {
+                    d = d.fix(Fix::review(vec![spot.replace("\"all\"")]));
+                }
+                d
+            }
+            V::NoGather { node, outcome }
+            | V::TargetIsGather { node, outcome, .. }
+            | V::NoPathToGather { node, outcome, .. }
+            | V::SharedNode { node, outcome, .. } => {
+                Diagnostic::new("dot.branches-never-meet", split_at(node, outcome))
+                    .arg("branches", branches(node, outcome))
+            }
+            // A complete node in a branch has no way out by these rules, and is
+            // reported as what it is.
+            V::NoWayOut { node, .. } if graph.nodes[node].kind == "complete" => return,
+            V::NoWayOut { node, .. } => Diagnostic::new("dot.no-way-out", node_at(node)),
+            V::RouteLeavesRegion {
+                from, to, branch, ..
+            }
+            | V::RouteIntoRegion { from, to, branch } => {
+                Diagnostic::new("dot.arrow-crosses-branch", edge_at(from, to))
+                    .arg("arrow", arrow(from, to))
+                    .arg("branch", Arg::computed(branch.clone()))
+            }
+            // An arrow into the gather of another split that shares it is that
+            // split's problem: one meeting step for two splits.
+            V::RouteIntoGather { from, gather, .. }
+                if splits
+                    .iter()
+                    .any(|s| s.gather == *gather && s.region_of(from).is_some()) =>
+            {
+                return
+            }
+            V::RouteIntoGather {
+                from,
+                gather,
+                split,
+            } => Diagnostic::new("dot.arrow-into-gather", edge_at(from, gather))
+                .arg("arrow", arrow(from, gather))
+                .arg("gather", Arg::computed(gather.clone()))
+                .arg("split", Arg::computed(split.clone())),
+            V::CompleteInRegion { node, branch } => {
+                Diagnostic::new("dot.complete-in-branch", node_at(node))
+                    .arg("branch", Arg::computed(branch.clone()))
+            }
+            V::ReadsOtherRegion { node, other } => {
+                Diagnostic::new("mapping.other-branch", At::key(pointer("/nodes", node)))
+                    .arg("other", Arg::computed(other.clone()))
+            }
+            V::StartInRegion { start, .. } | V::StartIsGather { start } => {
+                let at = graph
+                    .start
+                    .as_ref()
+                    .map_or_else(|| node_at(start), |(_, spot)| spot.at());
+                Diagnostic::new("dot.start-in-branch", at)
+                    .arg("start", Arg::computed(start.clone()))
+            }
+            V::UnmetCannotMiss { gather: node } | V::UnmetNotGather { node } => {
+                let at = graph
+                    .edges
+                    .iter()
+                    .find(|e| e.from == *node && e.on == OUTCOME_UNMET)
+                    .map_or_else(|| node_at(node), |e| e.spot.at().of_step(node));
+                Diagnostic::new("dot.unmet-arrow", at)
+            }
+            V::TerminalCanMiss { gather } => Diagnostic::new("dot.end-can-miss", node_at(gather)),
+            V::NoUnmetRoute { gather } => Diagnostic::new("dot.gather-can-miss", node_at(gather))
+                .fixes(self.arrow_fixes(graph, gather, OUTCOME_UNMET)),
+            V::OptionalBelowAll { gather } => {
+                let need = graph.nodes[gather]
+                    .need
+                    .as_ref()
+                    .map_or_else(String::new, |(v, _)| v.clone());
+                Diagnostic::new("dot.optional-with-need", member_at(gather, "need"))
+                    .arg("need", Arg::computed(need))
+            }
+            V::AllOptional { gather } => Diagnostic::new("dot.all-optional", node_at(gather)),
+            V::SharedSignal {
+                signal, waiters, ..
+            } => Diagnostic::new("dot.shared-signal", node_at(&waiters.1))
+                .arg("other", Arg::computed(waiters.0.clone()))
+                .arg("signal", Arg::computed(signal.clone())),
+            V::StopsUnsafe {
+                gather,
+                node,
+                action,
+            } => {
+                let line = format!("{} [losers=\"wait\"];", crate::dot::id_text(gather));
+                Diagnostic::new("dot.losers-stop-unsafe", node_at(gather))
+                    .arg("other", Arg::computed(node.clone()))
+                    .arg("action_name", Arg::computed(action.clone()))
+                    .fix(
+                        Fix::review(vec![graph.add_lines(self.dot, std::slice::from_ref(&line))])
+                            .arg("line", Arg::Code(line)),
+                    )
+            }
+            V::TwoSplits { gather, splits } => {
+                Diagnostic::new("dot.two-splits-one-gather", node_at(gather))
+                    .arg("splits", Arg::computed(splits.clone()))
+            }
+            // A nested split whose gather or branches leave the branch that holds it:
+            // its branches do not meet where they should.
+            V::NestedGatherOutside { node, .. } | V::NestedRegionOutside { split: node, .. } => {
+                let outcome = splits
+                    .iter()
+                    .find(|s| s.node_id == *node)
+                    .map_or(OUTCOME_OK, |s| s.outcome.as_str());
+                Diagnostic::new("dot.branches-never-meet", split_at(node, outcome))
+                    .arg("branches", branches(node, outcome))
+            }
+            V::MemberNotGather { node, member } => {
+                Diagnostic::new("dot.not-a-gather", member_at(node, member))
+                    .arg("attribute", Arg::Code(member.clone()))
+            }
+            V::ArrivalsNotGather { node } => Diagnostic::new(
+                "mapping.arrivals-not-gather",
+                At::key(pointer("/nodes", node)),
+            ),
+            V::DropOutsideRegion { from, to } => {
+                Diagnostic::new("dot.drop-outside-branch", edge_at(from, to))
+                    .arg("arrow", arrow(from, to))
+                    .arg("drop", Arg::computed(to.clone()))
+            }
+        };
+        // One arrow can break a rule twice over (leaving one branch, entering another).
+        if self
+            .found
+            .list
+            .iter()
+            .any(|other| other.code == d.code && other.at == d.at)
+        {
+            return;
+        }
+        self.push(d);
+    }
+
+    // ------------------------------------------------------------------
     // The package
     // ------------------------------------------------------------------
 
@@ -2392,18 +2782,24 @@ impl<'a> Checks<'a> {
                 fields.insert("outcome".into(), Value::String(outcome.clone()));
             }
             if matches!(node.kind, "activity" | "await-signal") {
-                let outcomes: Map<String, Value> = graph
-                    .edges
-                    .iter()
-                    .filter(|e| &e.from == id)
-                    .map(|e| (e.on.clone(), Value::String(e.to.clone())))
-                    .collect();
-                fields.insert("outcomes".into(), Value::Object(outcomes));
+                fields.insert("outcomes".into(), Value::Object(outcomes_of(graph, id)));
+            }
+            if let Some(need) = node.need_value() {
+                fields.insert("need".into(), need);
+            }
+            if let Some(optional) = self.optional.get(id) {
+                fields.insert("optional".into(), json!(optional));
+            }
+            if let Some((losers, _)) = &node.losers {
+                fields.insert("losers".into(), Value::String(losers.clone()));
             }
             package_nodes.insert(id.clone(), Value::Object(fields));
         }
         let mut package = Map::new();
-        package.insert("format".into(), Value::String(FORMAT.into()));
+        package.insert(
+            "format".into(),
+            Value::String(graph.dialect.format().into()),
+        );
         package.insert("name".into(), Value::String(graph.name.clone()));
         let start = graph
             .start
@@ -2446,6 +2842,27 @@ impl<'a> Checks<'a> {
 /// Whether an action of `settings.json` runs a child workflow.
 fn is_workflow_action(action: &Value) -> bool {
     action.get("kind").and_then(Value::as_str) == Some(runspore_types::model::KIND_WORKFLOW)
+}
+
+/// A step's `outcomes` for the package: each arrow's outcome to its target, and the
+/// arrows of one group to the sorted array of their targets, a split (0.3).
+fn outcomes_of(graph: &Graph, id: &str) -> Map<String, Value> {
+    let mut outcomes: Map<String, Value> = Map::new();
+    for e in graph.edges.iter().filter(|e| e.from == id) {
+        if e.split.is_none() {
+            outcomes.insert(e.on.clone(), Value::String(e.to.clone()));
+            continue;
+        }
+        let targets = outcomes
+            .entry(e.on.clone())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(list) = targets {
+            list.push(Value::String(e.to.clone()));
+            list.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+            list.dedup();
+        }
+    }
+    outcomes
 }
 
 /// Gives an action whose effect is repeatable and that sets no `retry.maxAttempts`

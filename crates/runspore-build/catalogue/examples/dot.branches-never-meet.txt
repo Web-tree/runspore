@@ -1,0 +1,10 @@
+── Branches that never meet ── dot.branches-never-meet/workflow.dot:9  dot.branches-never-meet
+The branches "lint" | "test" that start here from step "build" never all meet at one step.
+
+  9 │   build -> {lint test};
+    │   ^^^^^^^^^^^^^^^^^^^^
+
+To fix: draw every branch to one step where their results come together, before any other step they share.
+Why: a step after a split reads each branch's result from the step where the branches meet; without one, the run would not know when to go on.
+
+1 problem in release. Nothing was run.

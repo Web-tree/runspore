@@ -9,7 +9,6 @@ mod failure;
 mod graph;
 mod machine;
 pub mod mapping;
-mod parallel;
 mod pattern;
 mod snapshot;
 

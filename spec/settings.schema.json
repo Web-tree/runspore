@@ -299,8 +299,10 @@
       "type": "string"
     },
     "Format": {
+      "description": "The package formats, one per dialect of `workflow.dot` (spec/dot.md §3).",
       "enum": [
-        "runspore.workflow/0.2"
+        "runspore.workflow/0.2",
+        "runspore.workflow/0.3"
       ],
       "type": "string"
     },

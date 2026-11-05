@@ -5,6 +5,7 @@
 //! - [`canonical`]: the one JSON encoding used for anything hashed or stored.
 //! - [`digest`]: digests and derived identities.
 //! - [`model`]: workflow document, run state, event and command payloads.
+//! - [`parallel`]: splits and gathers, the static rules of 0.3 documents.
 //! - [`reducer`]: the pure kernel boundary (mirrors the WIT).
 //! - [`store`]: the semantic store protocol.
 //! - [`failpoint`]: crash injection for durability tests (native targets only).
@@ -19,6 +20,7 @@ pub mod digest;
 #[cfg(not(target_family = "wasm"))]
 pub mod failpoint;
 pub mod model;
+pub mod parallel;
 pub mod reducer;
 pub mod store;
 
