@@ -108,7 +108,7 @@ fn limits_and_actions_are_optional() {
 fn w01_format() {
     assert_valid(&edited("/format", json!(WORKFLOW_FORMAT)));
     assert_valid(&edited("/format", json!(WORKFLOW_FORMAT_0_2)));
-    assert_invalid(&edited("/format", json!("runspore.workflow/0.3")));
+    assert_invalid(&edited("/format", json!("runspore.workflow/9.9")));
     assert_invalid(&edited("/format", json!("")));
 }
 

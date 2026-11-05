@@ -149,14 +149,14 @@ impl<'a> Trail<'a> {
         for _ in 0..=self.workflow.nodes.len() {
             let node = self.workflow.nodes.get(&node_id)?;
             let outcome = taken(state, &node_id, node)?;
-            let target = node.outcomes()?.get(outcome)?;
+            let target = node.outcomes()?.get(outcome)?.single()?;
             if arrived(target, self.workflow.nodes.get(target)?) {
                 return Some(Arrow {
                     node_id,
                     outcome: outcome.to_string(),
                 });
             }
-            node_id = target.clone();
+            node_id = target.to_string();
         }
         None
     }

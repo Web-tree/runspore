@@ -119,7 +119,7 @@
         "kind": "signal.received",
         "payload": {"name": "note"}
       },
-      "snapshotRaw": "{\"activations\":1,\"format\":\"runspore.state/0.2\",\"input\":null,\"invocation\":{\"actionId\":\"work\",\"activationId\":\"work/1\",\"attempt\":1,\"inputDigest\":\"sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0\",\"invocationId\":\"inv_420dafa76792bf3b2b99b031ffb3d798\",\"nodeId\":\"work\",\"state\":\"scheduled\"},\"lastAcceptedAtMs\":\"1000\",\"lastSequence\":\"1\",\"nodes\":{},\"position\":{\"activationId\":\"work/1\",\"nodeId\":\"work\",\"visit\":1},\"result\":null,\"runId\":\"run_check_5\",\"semantics\":\"0.1\",\"signals\":[],\"status\":\"running\",\"tenant\":\"default\",\"visits\":{\"work\":1}}",
+      "snapshotRaw": "{\"activations\":1,\"format\":\"runspore.state/9.9\",\"input\":null,\"invocation\":{\"actionId\":\"work\",\"activationId\":\"work/1\",\"attempt\":1,\"inputDigest\":\"sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0\",\"invocationId\":\"inv_420dafa76792bf3b2b99b031ffb3d798\",\"nodeId\":\"work\",\"state\":\"scheduled\"},\"lastAcceptedAtMs\":\"1000\",\"lastSequence\":\"1\",\"nodes\":{},\"position\":{\"activationId\":\"work/1\",\"nodeId\":\"work\",\"visit\":1},\"result\":null,\"runId\":\"run_check_5\",\"semantics\":\"0.1\",\"signals\":[],\"status\":\"running\",\"tenant\":\"default\",\"visits\":{\"work\":1}}",
       "expect": {"failure": {"kind": "incompatible-version", "code": "version.state-format"}}
     },
     {

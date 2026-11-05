@@ -314,7 +314,7 @@ pub fn changes(
                 message: error.map(|e| first_line(&e.message)).unwrap_or_default(),
             });
         }
-        RunStatus::Completed | RunStatus::Failed => {}
+        RunStatus::Completed | RunStatus::Failed | RunStatus::Stopping | RunStatus::Cancelled => {}
     }
     changes
 }
@@ -382,7 +382,7 @@ fn outcomes(
         }
         let node = workflow.nodes.get(&node_id)?;
         let arrow = taken(after, &node_id, node)?;
-        let to = node.outcomes()?.get(arrow)?.clone();
+        let to = node.outcomes()?.get(arrow)?.single()?.to_string();
         changes.push(Change::Outcome {
             node_id: node_id.clone(),
             outcome: after.nodes[&node_id].outcome.clone(),

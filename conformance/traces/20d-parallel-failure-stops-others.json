@@ -1,0 +1,440 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "parallel-failure-stops-others",
+  "description": "A 0.3 document: b's attempts run out with unknown results and it parks (invocation.unknown) while c keeps running; c then fails with no failed route, which ends the run failed at once: b's parked invocation gets activity.cancel, and since its action is repeatable nothing holds the run stopping.",
+  "workflow": {
+    "actions": {
+      "step": {
+        "argv": ["step"],
+        "effect": "read-only",
+        "kind": "command",
+        "retry": {"maxAttempts": 2}
+      }
+    },
+    "format": "runspore.workflow/0.3",
+    "limits": {"maxActivations": 256, "maxVisitsPerNode": 16},
+    "name": "parallel-failure-stops-others",
+    "nodes": {
+      "a": {"action": "step", "kind": "activity", "outcomes": {"ok": ["b", "c"]}},
+      "b": {"action": "step", "kind": "activity", "outcomes": {"ok": "e"}},
+      "c": {"action": "step", "kind": "activity", "outcomes": {"ok": "e"}},
+      "e": {"kind": "complete"}
+    },
+    "start": "a"
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": null, "runId": "run_failure_stops", "tenant": "default"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1000",
+          "lastSequence": "1",
+          "nodes": {},
+          "positions": [
+            {
+              "activationId": "a/1",
+              "invocation": {
+                "actionId": "step",
+                "activationId": "a/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_533b749627ce1acbea0aafac3dcddeb3",
+                "nodeId": "a",
+                "state": "scheduled"
+              },
+              "nodeId": "a",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_failure_stops",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "running",
+          "tenant": "default",
+          "visits": {"a": 1}
+        },
+        "snapshotDigest": "sha256:fa2ef0ad5f582675be2d9b0efb77ba3421f411be2723c83faf3a457d13721857",
+        "commands": [
+          {
+            "commandId": "cmd_a5ac50d27e1371c8ecb690aa8d6ade5e",
+            "activationId": "a/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "step",
+              "activationId": "a/1",
+              "attempt": 1,
+              "effectKey": "inv_533b749627ce1acbea0aafac3dcddeb3",
+              "input": null,
+              "invocationId": "inv_533b749627ce1acbea0aafac3dcddeb3",
+              "nodeId": "a",
+              "notBeforeMs": "1000"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:0b4373e65e0bb041c993e9ab9fc3e6be31a096466147ad1723343ba0864616e9"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_533b749627ce1acbea0aafac3dcddeb3.1",
+        "sequence": "2",
+        "acceptedAtMs": "1100",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_533b749627ce1acbea0aafac3dcddeb3.1",
+          "invocationId": "inv_533b749627ce1acbea0aafac3dcddeb3",
+          "outcome": "ok",
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1100",
+          "lastSequence": "2",
+          "nodes": {"a": {"outcome": "ok", "output": null, "visit": 1}},
+          "positions": [
+            {
+              "activationId": "b/1",
+              "branch": "b",
+              "invocation": {
+                "actionId": "step",
+                "activationId": "b/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+                "nodeId": "b",
+                "state": "scheduled"
+              },
+              "nodeId": "b",
+              "split": "a/1",
+              "visit": 1
+            },
+            {
+              "activationId": "c/1",
+              "branch": "c",
+              "invocation": {
+                "actionId": "step",
+                "activationId": "c/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_9602dc4d95359908d7ba966f4c36fdc9",
+                "nodeId": "c",
+                "state": "scheduled"
+              },
+              "nodeId": "c",
+              "split": "a/1",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_failure_stops",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {
+            "a/1": {
+              "arrivals": {},
+              "gather": "e",
+              "nodeId": "a",
+              "outcome": "ok",
+              "targets": ["b", "c"],
+              "visit": 1
+            }
+          },
+          "status": "running",
+          "tenant": "default",
+          "visits": {"a": 1, "b": 1, "c": 1}
+        },
+        "snapshotDigest": "sha256:99b78af0f30318446978b14b94d4d809a45a57b4aa1b3d9938676723805628f4",
+        "commands": [
+          {
+            "commandId": "cmd_7ff3f74a70909726ec3719c597f19ca4",
+            "activationId": "b/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "step",
+              "activationId": "b/1",
+              "attempt": 1,
+              "effectKey": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+              "input": null,
+              "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+              "nodeId": "b",
+              "notBeforeMs": "1100"
+            }
+          },
+          {
+            "commandId": "cmd_ce778ace184012496ad40daa726d0fd4",
+            "activationId": "c/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "step",
+              "activationId": "c/1",
+              "attempt": 1,
+              "effectKey": "inv_9602dc4d95359908d7ba966f4c36fdc9",
+              "input": null,
+              "invocationId": "inv_9602dc4d95359908d7ba966f4c36fdc9",
+              "nodeId": "c",
+              "notBeforeMs": "1100"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:b411f778e0ce74753b04333ca348109ff06e3d4f11640e77355179c7683f4eb2"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_1b69b5402050c3ca75b4c80665cda7ca.1",
+        "sequence": "3",
+        "acceptedAtMs": "1200",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_1b69b5402050c3ca75b4c80665cda7ca.1",
+          "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+          "status": "unknown"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1200",
+          "lastSequence": "3",
+          "nodes": {"a": {"outcome": "ok", "output": null, "visit": 1}},
+          "positions": [
+            {
+              "activationId": "b/1",
+              "branch": "b",
+              "invocation": {
+                "actionId": "step",
+                "activationId": "b/1",
+                "attempt": 2,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+                "nodeId": "b",
+                "state": "scheduled"
+              },
+              "nodeId": "b",
+              "split": "a/1",
+              "visit": 1
+            },
+            {
+              "activationId": "c/1",
+              "branch": "c",
+              "invocation": {
+                "actionId": "step",
+                "activationId": "c/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_9602dc4d95359908d7ba966f4c36fdc9",
+                "nodeId": "c",
+                "state": "scheduled"
+              },
+              "nodeId": "c",
+              "split": "a/1",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_failure_stops",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {
+            "a/1": {
+              "arrivals": {},
+              "gather": "e",
+              "nodeId": "a",
+              "outcome": "ok",
+              "targets": ["b", "c"],
+              "visit": 1
+            }
+          },
+          "status": "running",
+          "tenant": "default",
+          "visits": {"a": 1, "b": 1, "c": 1}
+        },
+        "snapshotDigest": "sha256:88383cde877d6138534101a4096d5cd9ac6e247ede045450beb383ab08786e11",
+        "commands": [
+          {
+            "commandId": "cmd_f8b97c82965c80bcff83222f39243420",
+            "activationId": "b/1",
+            "kind": "activity.retry",
+            "payload": {
+              "attempt": 2,
+              "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+              "notBeforeMs": "1200"
+            }
+          }
+        ],
+        "diagnostics": [
+          {"code": "activity.retry-scheduled", "nodeId": "b", "details": {"attempt": 2}}
+        ],
+        "decisionDigest": "sha256:138567c967a10c0a448af5f1bdb06a44f076eb66d3301c339af3dbde83207f63"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_1b69b5402050c3ca75b4c80665cda7ca.2",
+        "sequence": "4",
+        "acceptedAtMs": "1300",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 2,
+          "attemptId": "inv_1b69b5402050c3ca75b4c80665cda7ca.2",
+          "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+          "status": "unknown"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1300",
+          "lastSequence": "4",
+          "nodes": {"a": {"outcome": "ok", "output": null, "visit": 1}},
+          "positions": [
+            {
+              "activationId": "b/1",
+              "branch": "b",
+              "invocation": {
+                "actionId": "step",
+                "activationId": "b/1",
+                "attempt": 2,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+                "nodeId": "b",
+                "state": "unknown"
+              },
+              "nodeId": "b",
+              "split": "a/1",
+              "visit": 1
+            },
+            {
+              "activationId": "c/1",
+              "branch": "c",
+              "invocation": {
+                "actionId": "step",
+                "activationId": "c/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_9602dc4d95359908d7ba966f4c36fdc9",
+                "nodeId": "c",
+                "state": "scheduled"
+              },
+              "nodeId": "c",
+              "split": "a/1",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_failure_stops",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {
+            "a/1": {
+              "arrivals": {},
+              "gather": "e",
+              "nodeId": "a",
+              "outcome": "ok",
+              "targets": ["b", "c"],
+              "visit": 1
+            }
+          },
+          "status": "needs-intervention",
+          "tenant": "default",
+          "visits": {"a": 1, "b": 1, "c": 1}
+        },
+        "snapshotDigest": "sha256:c475e27938440b9334b5bd8439cff47e77d4ed6c538b8fc371c84e6f3d4cad6f",
+        "commands": [],
+        "diagnostics": [
+          {
+            "code": "invocation.unknown",
+            "nodeId": "b",
+            "details": {
+              "attempt": 2,
+              "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+              "status": "unknown"
+            }
+          }
+        ],
+        "decisionDigest": "sha256:8d682e8f93dba415935221ce5c5e976887f1cd8f780ff9eb65c0477f702defe8"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_9602dc4d95359908d7ba966f4c36fdc9.1",
+        "sequence": "5",
+        "acceptedAtMs": "1400",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_9602dc4d95359908d7ba966f4c36fdc9.1",
+          "error": {"code": "boom", "details": null, "message": "c broke", "nodeId": null},
+          "invocationId": "inv_9602dc4d95359908d7ba966f4c36fdc9",
+          "retryable": false,
+          "status": "failure"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1400",
+          "lastSequence": "5",
+          "nodes": {"a": {"outcome": "ok", "output": null, "visit": 1}},
+          "positions": [],
+          "result": {
+            "error": {"code": "boom", "details": null, "message": "c broke", "nodeId": "c"}
+          },
+          "runId": "run_failure_stops",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "failed",
+          "tenant": "default",
+          "visits": {"a": 1, "b": 1, "c": 1}
+        },
+        "snapshotDigest": "sha256:aa204f974ff3342cf73df6651a499728c915d52e39f7dfbeccc760b550d58586",
+        "commands": [
+          {
+            "commandId": "cmd_31c800926e214c046a393606e5100b34",
+            "activationId": "b/1",
+            "kind": "activity.cancel",
+            "payload": {
+              "activationId": "b/1",
+              "attempt": 2,
+              "invocationId": "inv_1b69b5402050c3ca75b4c80665cda7ca",
+              "nodeId": "b"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:06176786cd65906a6c50933ca4198a7540d7afdc6b14de8a2c2e4fb0418e04c0"
+      }
+    }
+  ]
+}

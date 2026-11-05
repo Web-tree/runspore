@@ -280,7 +280,7 @@ fn check_5_snapshot_undecodable() {
 fn check_5_snapshot_of_another_version() {
     let run = running();
     let edits: [fn(&mut Value); 4] = [
-        |state| set(state, "/format", json!("runspore.state/0.2")),
+        |state| set(state, "/format", json!("runspore.state/0.3")),
         |state| set(state, "/semantics", json!(SEMANTICS_VERSION_0_2)),
         |state| set(state, "/semantics", json!("0.3")),
         |state| {

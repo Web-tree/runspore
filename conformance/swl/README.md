@@ -1,0 +1,37 @@
+# SWL conformance fixtures
+
+`fixtures/` is a copy of the [SWL](https://github.com/Web-tree/spore-workflow-language) repository's `fixtures/` folder at commit `cd8cba07d4bbe3cdc7c004308d7ca78279308934` (2026-11-05, the commit that made the `parallel` profile normative). The format is SWL `spec/fixtures.md`. The files are not edited here: a fixture Runspore fails is either a non-conformance or a question for the standard, and the question goes to the SWL repository.
+
+`crates/runspore-kernel/tests/swl.rs` runs the `definition` and `trace` fixtures against the native kernel. The `dot` fixtures are for the build (`runspore-build`), which reads SWL-DOT; they are reported as skipped until it runs them.
+
+## What the runner translates
+
+A fixture speaks SWL, the kernel speaks `runspore.workflow/0.3`. The runner is the adapter, and this is all it does:
+
+| SWL | Runspore |
+| --- | --- |
+| A definition with `language`, `requires`, `routes` | A package with `format: runspore.workflow/0.3` and `outcomes`; the format says which profiles run, so `requires` is checked by the runner (`requires.unsupported`, P1) and dropped |
+| A definition's shape: unknown members, an unknown kind, a missing `routes`, `signal` or `error` | Checked by the runner, because the kernel refuses to decode such a document and names no code for it |
+| Every other validation code | Read from the kernel's `workflow.invalid` failure, whose details start with the rule and the SWL code: `W08 route.incomplete: …`, `P9 parallel.p9: …` |
+| An event naming an invocation by `{node, visit}` | The invocation ID the kernel derived for `<node>/<visit>`, remembered from the invoke command that created it |
+| A `result` or `resolve` with `error: "<text>"` | An `ErrorInfo` whose `message` is the text (code `action.failed` or `resolved.failed`) |
+| `start` without `input` | `input: {}` |
+| `cancel` | `run.cancelled` |
+| Portable `invoke` for an attempt after the first | Written from the `activity.retry` command and what the first `activity.schedule` carried, since a retry repeats the same action and input |
+| `cancel` command | `activity.cancel` |
+| Diagnostic `signal.unmatched` | `signal.buffered` (no position waits for the signal, so the kernel keeps it) or `signal.outcome-unrouted` (the waiter does not route that outcome) |
+| Diagnostic `event.duplicate-start` | The kernel's request failure `state.unexpected-start`, which leaves the state as it was |
+| `nodes.<id>.output.error` as the string the event gave | The kernel records the `ErrorInfo`; the runner compares the string with its `message` |
+
+Everything the fixtures assert about routing, positions, commands, records, results and errors comes from the kernel's decisions unchanged.
+
+## Fixtures the kernel does not pass as written
+
+| Fixture | Why | Status |
+| --- | --- | --- |
+| `definition/core-route-target-and-incomplete.json` | Expects `route.target` and `route.incomplete` reported together. The kernel reports the first violation only (`spec/kernel.md` §2), by design | To raise with SWL: should a fixture require several codes at once? |
+
+## Questions for the standard found while running them
+
+- The fixture format types a result's `error` as a string, while a `fail` node's and a run's `error` are `{code, message}`. Runspore records an `ErrorInfo` everywhere. SWL could define the result error as an object too, and the failed route's output as `{"error": {code, message}}`.
+- Runspore buffers a signal no position waits for and consumes it when a waiter for its name is entered (`spec/kernel.md` §7.3). SWL core reports it `signal.unmatched` and leaves buffering to a profile it has not written. No fixture depends on a buffered signal being dropped, so both readings pass today.
