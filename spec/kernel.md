@@ -487,7 +487,7 @@ operands in index order, which fixes which error is reported when there are seve
 | --- | --- | --- |
 | `activity.schedule` | `ScheduleActivity` | Create the invocation and authorize attempt 1 |
 | `activity.retry` | `RetryActivity` | Authorize attempt `n` of an existing invocation, same input and effect key |
-| `activity.cancel` | `CancelActivity` (0.3) | Stop the attempt of an invocation the run no longer waits for: a loser, or any open invocation when the run ends. A request, not proof of a stop; its command ordinal is 0 |
+| `activity.cancel` | `CancelActivity` (0.3): `{invocationId, activationId, nodeId, attempt, awaited}` | Stop the attempt of an invocation: a loser, or any open invocation when the run ends. A request, not proof of a stop; its command ordinal is 0. `awaited` (absent means false) marks an `unsafe` invocation a stopping run keeps (§7.4, Stop): the run still waits for its result, so the host asks the step to stop but does not fence it out |
 
 `Command.activationId` is the activation that owns the invocation.
 
@@ -716,7 +716,7 @@ version. In 0.3 they end the run through *stop*, like a `fail` node.
 **Stop(end)** (0.3) — the run is about to end `failed` with an error or `cancelled`.
 Every open invocation, scheduled or parked, gets an `activity.cancel` command, in
 position order. A position whose action is `unsafe` is kept, outside every split, and
-every other position is gone; `splits` is cleared. With nothing kept the run ends:
+its cancel is `awaited`; every other position is gone; `splits` is cleared. With nothing kept the run ends:
 `status = end`, `result = {error}` for `failed` and none for `cancelled`. Otherwise
 `pending = end` and the run is `stopping` (or `needs-intervention` while a kept
 invocation is parked). While it stops:

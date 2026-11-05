@@ -1,7 +1,7 @@
 //! The `status` of one run (spec/cli.md, `status`): read once into a typed view that
 //! its JSON and its text both render, and from which `continue` says what comes next.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use runspore_host::disk::DiskFull;
 use runspore_host::needs::{Need, Needs};
@@ -9,11 +9,11 @@ use runspore_host::{
     Arrival, Arrow, AsyncStep, Candidate, CutOff, CutOffReason, HeldSlot, StepState,
 };
 use runspore_types::model::{
-    ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, InvocationState, Node, NodeResult,
-    Position, RunResult, State, Workflow, OUTCOME_EXHAUSTED, OUTCOME_OK,
+    ActivityResult, AttemptStatus, Branch, ErrorInfo, InvocationPhase, InvocationState, Node,
+    NodeRecord, PendingEnd, RunResult, RunState, Workflow, OUTCOME_EXHAUSTED, OUTCOME_OK,
 };
 use runspore_types::store::{
-    InvocationStatus, InvocationView, ProcessRecord, RunKey, RunView, STATUS_CANCELLED,
+    InvocationStatus, InvocationView, ProcessRecord, RunCancel, RunKey, RunView, STATUS_CANCELLED,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -42,19 +42,24 @@ pub fn exit_for(view: &RunView, step: Option<&AsyncStep>) -> u8 {
     }
 }
 
-/// What `status` reads of a run beside its view, all at one time: the arrow into its
+/// What `status` reads of a run beside its view, all at one time: the arrow into each
 /// position and when it came to stand there, its state, workflow and invocations, what
-/// it needs, the latest result of its outstanding invocation, the runs below it, the
+/// it needs, the latest result of each invocation that waits for a person, its cancel
+/// record, the runs below it, the
 /// steps that take workers' slots and how many slots a worker has, the steps that wait
 /// for a slot in the order a worker takes them, and the worker's disk.
 pub struct Shown {
     pub arrival: Arrival,
-    pub state: Option<State>,
+    pub state: Option<RunState>,
     pub workflow: Option<Workflow>,
     pub invocations: Vec<InvocationView>,
     /// What the run needs, with its async step and its cut-off try.
     pub needs: Needs,
-    pub last_result: Option<ActivityResult>,
+    /// The latest applied result of each invocation that waits for a person, by
+    /// invocation ID.
+    pub last_results: HashMap<String, ActivityResult>,
+    /// The run's cancel record: the store's, or (0.3) its `run.cancelled` event.
+    pub cancel: Option<RunCancel>,
     pub children: Tree,
     pub slots: Vec<HeldSlot>,
     pub slot_limit: usize,
@@ -113,7 +118,7 @@ fn max_attempts(workflow: &Workflow, action_id: &str) -> u32 {
         .map_or(1, |policy| policy.retry.max_attempts)
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ArrowJson<'a> {
     node_id: &'a str,
@@ -136,12 +141,45 @@ impl<'a> ArrowJson<'a> {
     }
 }
 
+/// Where a run stands: the node, its activation and visit, the split instance and
+/// branch it belongs to (0.3, inside a split), and the arrow into it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PositionJson<'a> {
-    #[serde(flatten)]
-    at: &'a Position,
+    node_id: &'a str,
+    activation_id: &'a str,
+    visit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    split: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<&'a str>,
     from: Option<ArrowJson<'a>>,
+}
+
+impl<'a> PositionJson<'a> {
+    fn of(at: &'a Branch, from: Option<ArrowJson<'a>>) -> Self {
+        Self {
+            node_id: &at.node_id,
+            activation_id: &at.activation_id,
+            visit: at.visit,
+            split: at.split.as_deref(),
+            branch: at.branch.as_deref(),
+            from,
+        }
+    }
+}
+
+/// One position of `status` (0.3: one per open branch) with what it waits for: the one
+/// of `waiting`, `intervention` and `running` that fits it; the other two are null.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PositionStatus<'a> {
+    #[serde(flatten)]
+    at: PositionJson<'a>,
+    invocation: Option<InvocationJson<'a>>,
+    waiting: Option<Waiting<'a>>,
+    intervention: Option<Intervention<'a>>,
+    running: Option<Running<'a>>,
 }
 
 #[derive(Serialize)]
@@ -379,6 +417,8 @@ pub struct Status<'a> {
     waiting: Option<Waiting<'a>>,
     intervention: Option<Intervention<'a>>,
     running: Option<Running<'a>>,
+    positions: Vec<PositionStatus<'a>>,
+    pending: Option<&'a PendingEnd>,
     slots: Slots<'a>,
     streaks: Option<BTreeMap<&'a str, StreakJson<'a>>>,
     result: Option<&'a RunResult>,
@@ -386,7 +426,7 @@ pub struct Status<'a> {
     /// none); null for any other run.
     outcome: Option<&'a str>,
     end: Option<EndJson<'a>>,
-    nodes: Option<&'a BTreeMap<String, NodeResult>>,
+    nodes: Option<&'a BTreeMap<String, NodeRecord>>,
     quarantine: Option<QuarantineJson<'a>>,
     cancel: Option<CancelJson<'a>>,
     step: Option<StepJson<'a>>,
@@ -399,20 +439,29 @@ impl<'a> Status<'a> {
         let state = shown.state.as_ref();
         let workflow = shown.workflow.as_ref();
         let arrival = &shown.arrival;
-        let invocation = state.and_then(|s| s.invocation.as_ref()).map(|i| {
-            let process = shown
-                .invocations
+        let each = |s: &'a RunState| -> Vec<PositionStatus<'a>> {
+            s.positions
                 .iter()
-                .find(|stored| stored.invocation_id == i.invocation_id)
-                .and_then(|stored| stored.process.as_ref());
-            InvocationJson {
-                state: i,
-                max_attempts: workflow.map(|w| max_attempts(w, &i.action_id)),
-                process,
-            }
+                .map(|p| PositionStatus::new(view, s, p, shown))
+                .collect()
+        };
+        let positions = state.map(each).unwrap_or_default();
+        // `position`, `invocation`, `waiting`, `intervention` and `running` describe the
+        // first position, so a run with one position reads as it always did.
+        let first = state.and_then(|s| {
+            let p = s.positions.first()?;
+            Some(PositionStatus::new(view, s, p, shown))
         });
-        let stands = state.map(|s| Stands::new(view, s, shown));
-        let detail = |status: &str| stands.as_ref().filter(|_| view.status == status);
+        let (position, invocation, waiting, intervention, running) = match first {
+            Some(p) => (
+                Some(p.at),
+                p.invocation,
+                p.waiting,
+                p.intervention,
+                p.running,
+            ),
+            None => (None, None, None, None, None),
+        };
         let held = shown.slots.iter().map(|slot| {
             let (since_ms, for_ms) = since(slot.claimed_at_ms, shown.now_ms);
             SlotJson {
@@ -437,23 +486,20 @@ impl<'a> Status<'a> {
             package_digest: &view.package_digest,
             artifact_digest: view.artifact_digest.as_deref(),
             parent: parent_json(view),
-            position: state
-                .and_then(|s| s.position.as_ref())
-                .map(|at| PositionJson {
-                    at,
-                    from: ArrowJson::of(arrival.from.as_ref()),
-                }),
+            position,
             invocation,
-            waiting: detail("waiting").map(Stands::waiting),
-            intervention: detail("needs-intervention").and_then(Stands::intervention),
-            running: detail("running").and_then(Stands::running),
+            waiting,
+            intervention,
+            running,
+            positions,
+            pending: state.and_then(|s| s.pending.as_ref()),
             slots: Slots {
                 limit: shown.slot_limit,
                 held: held.collect(),
             },
             streaks: state.map(|s| streaks(s, workflow)),
             result: state.and_then(|s| s.result.as_ref()),
-            outcome: state.and_then(State::ending),
+            outcome: state.and_then(RunState::ending),
             end: arrival.end.as_ref().map(|end| EndJson {
                 node_id: &end.node_id,
                 from: ArrowJson::of(end.from.as_ref()),
@@ -465,7 +511,7 @@ impl<'a> Status<'a> {
                 at_ms: q.at_ms.to_string(),
                 commands: vec![release_command(view)],
             }),
-            cancel: view.cancel.as_ref().map(CancelJson::of),
+            cancel: shown.cancel.as_ref().map(CancelJson::of),
             step: shown.step().map(|s| StepJson::of(s, shown.now_ms)),
             children: shown.children.json(),
             paused: paused_json(shown.paused_for()),
@@ -473,9 +519,53 @@ impl<'a> Status<'a> {
     }
 }
 
+impl<'a> PositionStatus<'a> {
+    fn new(view: &'a RunView, state: &'a RunState, position: &'a Branch, shown: &'a Shown) -> Self {
+        let from = ArrowJson::of(shown.arrival.arrow_into(&position.activation_id));
+        let invocation = position.invocation.as_ref().map(|i| {
+            let process = shown
+                .invocations
+                .iter()
+                .find(|stored| stored.invocation_id == i.invocation_id)
+                .and_then(|stored| stored.process.as_ref());
+            InvocationJson {
+                state: i,
+                max_attempts: shown
+                    .workflow
+                    .as_ref()
+                    .map(|w| max_attempts(w, &i.action_id)),
+                process,
+            }
+        });
+        let stands = Stands::new(view, state, position, shown);
+        // A cancelled 0.2 run keeps its position, but waits for nothing any more.
+        let ended = view.ended();
+        let phase = match ended {
+            true => None,
+            false => position.invocation.as_ref().map(|i| i.state),
+        };
+        Self {
+            at: PositionJson::of(position, from),
+            invocation,
+            waiting: match phase {
+                None if !ended => Some(stands.waiting()),
+                _ => None,
+            },
+            intervention: match phase {
+                Some(InvocationPhase::Unknown | InvocationPhase::Stuck) => stands.intervention(),
+                _ => None,
+            },
+            running: match phase {
+                Some(InvocationPhase::Scheduled) => stands.running(),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// The state's streaks, each with its node's loop limit for that outcome.
 fn streaks<'a>(
-    state: &'a State,
+    state: &'a RunState,
     workflow: Option<&'a Workflow>,
 ) -> BTreeMap<&'a str, StreakJson<'a>> {
     state
@@ -495,25 +585,32 @@ fn streaks<'a>(
         .collect()
 }
 
-/// How a run that is not terminal stands, read from its state, its workflow and the
-/// store: what it waits for, since when, and the commands that move it on.
+/// How one position of a run that is not terminal stands, read from its state, its
+/// workflow and the store: what it waits for, since when, and the commands that move
+/// it on.
 struct Stands<'a> {
     run_id: &'a str,
-    state: &'a State,
+    position: &'a Branch,
     shown: &'a Shown,
-    /// The node the run is parked at, from the workflow.
+    /// The node the position is parked at, from the workflow.
     node: Option<&'a Node>,
+    /// Whether the run holds more than one invocation (0.3), so that `spore resolve`
+    /// must name the one it answers.
+    several: bool,
 }
 
 impl<'a> Stands<'a> {
-    fn new(view: &'a RunView, state: &'a State, shown: &'a Shown) -> Self {
-        let node_id = state.position.as_ref().map_or("", |p| p.node_id.as_str());
-        let node = shown.workflow.as_ref().and_then(|w| w.nodes.get(node_id));
+    fn new(view: &'a RunView, state: &'a RunState, position: &'a Branch, shown: &'a Shown) -> Self {
+        let node = shown
+            .workflow
+            .as_ref()
+            .and_then(|w| w.nodes.get(&position.node_id));
         Self {
             run_id: &view.key.run,
-            state,
+            position,
             shown,
             node,
+            several: state.invocations().nth(1).is_some(),
         }
     }
 
@@ -564,7 +661,7 @@ impl<'a> Stands<'a> {
             .collect();
         let (since_ms, for_ms) = self.since(self.shown.arrival.since_ms);
         Waiting {
-            node_id: self.state.position.as_ref().map(|p| p.node_id.as_str()),
+            node_id: Some(self.position.node_id.as_str()),
             signal,
             since_ms,
             for_ms,
@@ -575,13 +672,13 @@ impl<'a> Stands<'a> {
     }
 
     fn intervention(&self) -> Option<Intervention<'a>> {
-        let invocation = self.state.invocation.as_ref()?;
+        let invocation = self.position.invocation.as_ref()?;
         let reason = match invocation.state {
             InvocationPhase::Stuck => InterventionReason::Stuck,
             InvocationPhase::Unknown => InterventionReason::Unknown,
             InvocationPhase::Scheduled => return None,
         };
-        let last = self.shown.last_result.as_ref();
+        let last = self.shown.last_results.get(&invocation.invocation_id);
         let workflow = self.shown.workflow.as_ref();
         let outcomes = workflow
             .and_then(|w| w.policy(&invocation.action_id))
@@ -589,7 +686,10 @@ impl<'a> Stands<'a> {
                 || vec![runspore_types::model::OUTCOME_OK.to_string()],
                 |p| p.outcomes,
             );
-        let resolve = format!("spore resolve {}", self.run_id);
+        let resolve = match self.several {
+            true => format!("spore resolve {} {}", self.run_id, invocation.invocation_id),
+            false => format!("spore resolve {}", self.run_id),
+        };
         let mut commands = vec![format!("{resolve} --retry")];
         for outcome in &outcomes {
             let output = self.data_flag("--output", outcome);
@@ -617,7 +717,7 @@ impl<'a> Stands<'a> {
     }
 
     fn running(&self) -> Option<Running<'a>> {
-        let invocation = self.state.invocation.as_ref()?;
+        let invocation = self.position.invocation.as_ref()?;
         let shown = self.shown;
         let stored = shown
             .invocations
@@ -853,13 +953,22 @@ impl Status<'_> {
         if let Some(parent) = &view.parent {
             text += &format!("parent     {} at {}\n", parent.run_id, parent.node_id);
         }
-        if let Some(p) = &self.position {
+        // An external step waits for an actor, and a capability-missing one for a spore
+        // that can run it, not for a worker's slot; a quarantined run waits for a release.
+        let waits = shown.step().map(|step| step.state);
+        for position in &self.positions {
+            text += &self.position_text(position, waits);
+        }
+        if let Some(pending) = self.pending {
+            let steps: Vec<&str> = self.positions.iter().map(|p| p.at.node_id).collect();
             text += &format!(
-                "position   {} ({}{})\n",
-                p.at.node_id,
-                p.at.activation_id,
-                ArrowJson::text(p.from.as_ref())
+                "stopping   the run ends {} once {} has finished\n",
+                pending.status.as_str(),
+                steps.join(" and ")
             );
+            if let Some(error) = &pending.error {
+                text += &error_text(error);
+            }
         }
         if let Some(end) = &self.end {
             text += &format!(
@@ -871,40 +980,6 @@ impl Status<'_> {
         // A named ending is shown; the default `ok` reads as before.
         if let Some(outcome) = self.outcome.filter(|o| *o != OUTCOME_OK) {
             text += &format!("outcome    {outcome}\n");
-        }
-        if let Some(i) = &self.invocation {
-            text += &format!(
-                "invocation {} attempt {}{} {}\n",
-                i.state.invocation_id,
-                i.state.attempt,
-                of_text(i.max_attempts),
-                phase_text(i.state.state)
-            );
-            if let Some(error) = &i.state.error {
-                text += &error_text(error);
-            }
-            if let Some(p) = i.process {
-                let gone = self
-                    .running
-                    .as_ref()
-                    .and_then(|r| r.cut_off.as_ref())
-                    .filter(|c| c.reason == CutOffReason::ProcessGone.as_str())
-                    .map_or("", |_| ", gone");
-                text += &format!("process    group {} on {}{gone}\n", p.pgid, p.host);
-            }
-        }
-        text += &self.waiting_text();
-        text += &self.intervention_text();
-        // An external step waits for an actor, and a capability-missing one for a spore
-        // that can run it, not for a worker's slot; a quarantined run waits for a release.
-        let waits = shown.step().map(|step| step.state);
-        if view.quarantine.is_none() {
-            if let Some(running) = &self.running {
-                text += &running.text(waits);
-                if waits.is_none() {
-                    text += &self.slots_text();
-                }
-            }
         }
         for (node, streak) in self.streaks.iter().flatten() {
             let limit = streak
@@ -920,7 +995,7 @@ impl Status<'_> {
             text += &format!("result     {result}\n");
             text += &tails_text(&result["error"], "");
         }
-        if let Some(cancel) = &view.cancel {
+        if let Some(cancel) = &shown.cancel {
             text += &format!(
                 "cancelled  {}{}\n",
                 utc_text(cancel.at_ms),
@@ -936,10 +1011,63 @@ impl Status<'_> {
         text
     }
 
-    /// The signal and since when, each outcome with the schema its data must fit, and
-    /// the `spore signal` commands.
-    fn waiting_text(&self) -> String {
-        let Some(waiting) = &self.waiting else {
+    /// One position as text: the position and the arrow into it (and, in a split, its
+    /// branch), its invocation, its process, and what it waits for. A run with one
+    /// position shows what it always did.
+    fn position_text(&self, p: &PositionStatus, waits: Option<StepState>) -> String {
+        let branch = match (p.at.split, p.at.branch) {
+            (Some(split), Some(branch)) => format!(", branch {branch} of {split}"),
+            _ => String::new(),
+        };
+        let mut text = format!(
+            "position   {} ({}{}{branch})\n",
+            p.at.node_id,
+            p.at.activation_id,
+            ArrowJson::text(p.at.from.as_ref())
+        );
+        if let Some(i) = &p.invocation {
+            text += &format!(
+                "invocation {} attempt {}{} {}\n",
+                i.state.invocation_id,
+                i.state.attempt,
+                of_text(i.max_attempts),
+                phase_text(i.state.state)
+            );
+            if let Some(error) = &i.state.error {
+                text += &error_text(error);
+            }
+            if let Some(process) = i.process {
+                let gone = p
+                    .running
+                    .as_ref()
+                    .and_then(|r| r.cut_off.as_ref())
+                    .filter(|c| c.reason == CutOffReason::ProcessGone.as_str())
+                    .map_or("", |_| ", gone");
+                text += &format!(
+                    "process    group {} on {}{gone}\n",
+                    process.pgid, process.host
+                );
+            }
+        }
+        text += &waiting_text(p.waiting.as_ref());
+        text += &intervention_text(p.intervention.as_ref(), p.invocation.as_ref());
+        if self.view.quarantine.is_none() {
+            if let Some(running) = &p.running {
+                text += &running.text(waits);
+                if waits.is_none() {
+                    text += &self.slots_text();
+                }
+            }
+        }
+        text
+    }
+}
+
+/// The signal and since when, each outcome with the schema its data must fit, and the
+/// `spore signal` commands.
+fn waiting_text(waiting: Option<&Waiting>) -> String {
+    {
+        let Some(waiting) = waiting else {
             return String::new();
         };
         let header = format!(
@@ -959,11 +1087,16 @@ impl Status<'_> {
             + &lines_text("outcomes", outcomes)
             + &lines_text("answer", waiting.commands.iter().cloned())
     }
+}
 
-    /// Why the step needs resolving and since when, the last error when it is not the
-    /// kept one shown with the invocation, and the `spore resolve` commands.
-    fn intervention_text(&self) -> String {
-        let Some(intervention) = &self.intervention else {
+/// Why the step needs resolving and since when, the last error when it is not the kept
+/// one shown with the invocation, and the `spore resolve` commands.
+fn intervention_text(
+    intervention: Option<&Intervention>,
+    invocation: Option<&InvocationJson>,
+) -> String {
+    {
+        let Some(intervention) = intervention else {
             return String::new();
         };
         let why = match (intervention.reason, intervention.attempt_status) {
@@ -981,16 +1114,15 @@ impl Status<'_> {
                 intervention.for_ms.as_deref()
             )
         );
-        let kept = self
-            .invocation
-            .as_ref()
-            .and_then(|i| i.state.error.as_ref());
+        let kept = invocation.and_then(|i| i.state.error.as_ref());
         if let Some(error) = intervention.error.filter(|e| Some(*e) != kept) {
             text += &error_text(error);
         }
         text + &lines_text("resolve", intervention.commands.iter().cloned())
     }
+}
 
+impl Status<'_> {
     /// Per worker, how many of its slots are in use and the step in each; or that no
     /// worker runs a step.
     fn slots_text(&self) -> String {
@@ -1061,7 +1193,7 @@ impl Shown {
         let s = self.status(view);
         let run = &view.key.run;
         let needs = self.needs.need;
-        let node = s.position.as_ref().map_or("-", |p| p.at.node_id.as_str());
+        let node = s.position.as_ref().map_or("-", |p| p.node_id);
         let error = |error: Option<&ErrorInfo>| {
             error.map_or_else(String::new, |e| format!(": {}: {}", e.code, e.message))
         };
@@ -1080,7 +1212,7 @@ impl Shown {
                 (format!("run {run} completed{}{outcome}", at()), Vec::new())
             }
             None if view.status == STATUS_CANCELLED => {
-                let why = reason_text(view.cancel.as_ref());
+                let why = reason_text(self.cancel.as_ref());
                 (format!("run {run} was cancelled{why}"), Vec::new())
             }
             None => {
@@ -1104,7 +1236,9 @@ impl Shown {
             Some(Need::Signal) => {
                 let mut commands = vec![format!("spore step show {run}")];
                 let signal = s.waiting.as_ref().map_or("-", |w| w.signal);
-                commands.extend(s.waiting.iter().flat_map(|w| w.commands.iter().cloned()));
+                // Every waiting position's answers (0.3: one per open branch).
+                let waiting = s.positions.iter().filter_map(|p| p.waiting.as_ref());
+                commands.extend(waiting.flat_map(|w| w.commands.iter().cloned()));
                 (
                     format!("run {run} waits at {node} for signal {signal}"),
                     commands,

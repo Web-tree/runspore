@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use runspore_types::canonical;
 use runspore_types::digest::{self, ids};
 use runspore_types::failpoint;
-use runspore_types::model::{ActivityResult, AttemptStatus, RetryActivity, ScheduleActivity};
+use runspore_types::model::{
+    ActivityResult, AttemptStatus, CancelActivity, RetryActivity, ScheduleActivity,
+};
 use runspore_types::reducer::Diagnostic;
 use runspore_types::store::*;
 
@@ -474,34 +476,47 @@ fn settle(
     })
 }
 
-/// Expires every running attempt of the run as `expire_attempt` does with reason
-/// `cancelled`; returns each with its holder handle.
-fn cancel_attempts(c: &Connection, key: &RunKey, now: u64) -> R<Vec<CancelledAttempt>> {
+/// The running attempts of the run, or with `invocation_id` of that invocation alone,
+/// each with its holder handle and its attempt number.
+fn running_attempts(
+    c: &Connection,
+    key: &RunKey,
+    invocation_id: Option<&str>,
+) -> R<Vec<(CancelledAttempt, u32)>> {
     let mut stmt = c
         .prepare(
             "SELECT invocation_id, attempt_id, owner, fence, attempt_number, holder FROM attempts
-             WHERE tenant = ?1 AND run_id = ?2 AND status = 'running' ORDER BY attempt_id",
+             WHERE tenant = ?1 AND run_id = ?2 AND status = 'running'
+               AND (?3 IS NULL OR invocation_id = ?3) ORDER BY attempt_id",
         )
         .map_err(db)?;
-    let running: Vec<(CancelledAttempt, u32)> = stmt
-        .query_map(params![key.tenant, key.run], |r| {
-            let attempt = AttemptRef {
-                key: key.clone(),
-                invocation_id: r.get(0)?,
-                attempt_id: r.get(1)?,
-                owner: r.get(2)?,
-                fence: r.get::<_, i64>(3)? as u64,
-            };
-            Ok((
-                CancelledAttempt {
-                    attempt,
-                    holder: r.get(5)?,
-                },
-                r.get(4)?,
-            ))
-        })
-        .and_then(Iterator::collect)
-        .map_err(db)?;
+    stmt.query_map(params![key.tenant, key.run, invocation_id], |r| {
+        let attempt = AttemptRef {
+            key: key.clone(),
+            invocation_id: r.get(0)?,
+            attempt_id: r.get(1)?,
+            owner: r.get(2)?,
+            fence: r.get::<_, i64>(3)? as u64,
+        };
+        Ok((
+            CancelledAttempt {
+                attempt,
+                holder: r.get(5)?,
+            },
+            r.get(4)?,
+        ))
+    })
+    .and_then(Iterator::collect)
+    .map_err(db)
+}
+
+/// Expires each of `running` as `expire_attempt` does with reason `cancelled`; returns
+/// each with its holder handle.
+fn expire_cancelled(
+    c: &Connection,
+    running: Vec<(CancelledAttempt, u32)>,
+    now: u64,
+) -> R<Vec<CancelledAttempt>> {
     let audit = Evidence::from_canonical(encode(
         &json!({"reason": ExpireReason::Cancelled.as_str()}),
     )?);
@@ -514,6 +529,62 @@ fn cancel_attempts(c: &Connection, key: &RunKey, now: u64) -> R<Vec<CancelledAtt
         expired.push(cancelled);
     }
     Ok(expired)
+}
+
+/// Expires every running attempt of the run as `expire_attempt` does with reason
+/// `cancelled`; returns each with its holder handle.
+fn cancel_attempts(c: &Connection, key: &RunKey, now: u64) -> R<Vec<CancelledAttempt>> {
+    let running = running_attempts(c, key, None)?;
+    expire_cancelled(c, running, now)
+}
+
+/// The effect of an `activity.cancel` command (spec/store.md §2, `commit_turn`). For a
+/// result the run no longer waits for: the invocation's running attempt is expired
+/// with reason `cancelled`, as `cancel_run` expires one, and a pending invocation is
+/// settled so that no worker claims it. For an `awaited` one, which the run keeps
+/// waiting for: a running attempt is left to finish and report, and a pending
+/// invocation, which never started, is settled with a `failure` result that says so.
+/// An invocation that is already settled is left as it is: its result is in.
+fn cancel_invocation(
+    c: &Connection,
+    key: &RunKey,
+    cancel: &CancelActivity,
+    now: u64,
+) -> R<Vec<CancelledAttempt>> {
+    let invocation_id = cancel.invocation_id.as_str();
+    let status: Option<String> = c
+        .query_row(
+            "SELECT status FROM invocations WHERE tenant = ?1 AND run_id = ?2 AND invocation_id = ?3",
+            params![key.tenant, key.run, invocation_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db)?;
+    match (status.as_deref(), cancel.awaited) {
+        (None, _) => Err(conflict("invocation.not-found")),
+        (Some("pending"), awaited) => {
+            c.execute(
+                "UPDATE invocations SET status = 'settled'
+                 WHERE tenant = ?1 AND run_id = ?2 AND invocation_id = ?3",
+                params![key.tenant, key.run, invocation_id],
+            )
+            .map_err(db)?;
+            if awaited {
+                let body = encode(&ActivityResult::never_started(
+                    invocation_id,
+                    cancel.attempt,
+                ))?;
+                let event = ids::event_for_attempt(&ids::attempt(invocation_id, cancel.attempt));
+                push_event(c, key, &event, "activity.result", &body, now)?;
+            }
+            Ok(Vec::new())
+        }
+        (Some("running"), false) => {
+            let running = running_attempts(c, key, Some(invocation_id))?;
+            expire_cancelled(c, running, now)
+        }
+        (Some(_), _) => Ok(Vec::new()),
+    }
 }
 
 fn cursor_value(cursor: Option<String>) -> R<Option<Value>> {
@@ -914,6 +985,7 @@ fn apply_commit(c: &Connection, q: &CommitTurn, now: u64) -> R<CommitReceipt> {
     )
     .map_err(db)?;
     let invalid = |_| conflict("command.payload-invalid");
+    let mut cancelled = Vec::new();
     for (ordinal, command) in q.commands.iter().enumerate() {
         c.execute(
             "INSERT INTO commands VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -960,6 +1032,11 @@ fn apply_commit(c: &Connection, q: &CommitTurn, now: u64) -> R<CommitReceipt> {
                     return Err(conflict("invocation.retry-invalid"));
                 }
             }
+            "activity.cancel" => {
+                let cancel: CancelActivity =
+                    canonical::decode(&command.payload).map_err(invalid)?;
+                cancelled.extend(cancel_invocation(c, &q.key, &cancel, now)?);
+            }
             _ => {
                 return Err(fail(
                     StoreFailureKind::Incompatible,
@@ -977,6 +1054,7 @@ fn apply_commit(c: &Connection, q: &CommitTurn, now: u64) -> R<CommitReceipt> {
         revision,
         applied_sequence: q.event_sequence,
         decision_digest: q.decision_digest.clone(),
+        cancelled,
     })
 }
 

@@ -143,6 +143,11 @@ pub mod ids {
         format!("res:{request_id}")
     }
 
+    /// 0.3: the event ID of a `run.cancelled` event appended for a cancel request.
+    pub fn event_for_cancel(request_id: &str) -> String {
+        format!("can:{request_id}")
+    }
+
     /// Commit request identity: deterministic, so competing coordinators that
     /// compute the same decision collapse into one receipt.
     pub fn commit_request(resulting_revision: u64, event_id: &str) -> String {

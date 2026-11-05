@@ -1070,7 +1070,7 @@ impl<'a> Machine<'a> {
             .collect();
         for loser in &losers {
             if let Some(invocation) = &loser.invocation {
-                self.cancel(invocation)?;
+                self.cancel(invocation, false)?;
             }
         }
         let gone: Vec<String> = self
@@ -1281,11 +1281,11 @@ impl<'a> Machine<'a> {
             let Some(invocation) = &branch.invocation else {
                 continue;
             };
-            self.cancel(invocation)?;
             let irreversible = self
                 .graph
                 .node_policy(&branch.node_id)
                 .is_some_and(|policy| !policy.effect.repeatable());
+            self.cancel(invocation, irreversible)?;
             if irreversible {
                 kept.push(branch);
             }
@@ -1332,13 +1332,15 @@ impl<'a> Machine<'a> {
         self.state.pending = None;
     }
 
-    /// Emits the cancel command for an invocation that is out.
-    fn cancel(&mut self, invocation: &InvocationState) -> Result<(), Failure> {
+    /// Emits the cancel command for an invocation that is out; `awaited` when the run
+    /// keeps waiting for its result.
+    fn cancel(&mut self, invocation: &InvocationState, awaited: bool) -> Result<(), Failure> {
         let payload = CancelActivity {
             invocation_id: invocation.invocation_id.clone(),
             activation_id: invocation.activation_id.clone(),
             node_id: invocation.node_id.clone(),
             attempt: invocation.attempt,
+            awaited,
         };
         self.command(
             &invocation.activation_id,

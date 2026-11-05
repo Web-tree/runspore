@@ -8,14 +8,14 @@ use std::path::PathBuf;
 use runspore_types::canonical;
 use runspore_types::capabilities::STORE_CHANNEL;
 use runspore_types::model::{
-    ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, OUTCOME_EXHAUSTED,
+    ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, InvocationState, OUTCOME_EXHAUSTED,
 };
 use runspore_types::store::*;
 use serde_json::{json, Value};
 
 use super::held::{now_ms, outcomes};
 use super::{
-    cut_off, evidence, mutation, retry, CutOff, Engine, TickReport, Undeliverable,
+    cut_off, evidence, mutation, retry, CutOff, Engine, Package, TickReport, Undeliverable,
     ARTIFACT_UNREADABLE, FILES_DIR_MISSING, FILES_UNWRITABLE,
 };
 use crate::arrival::Arrow;
@@ -280,13 +280,32 @@ impl Engine {
     /// held, or an async command's held attempt.
     pub async fn async_step(&self, view: &RunView) -> Result<Option<AsyncStep>, HostError> {
         let state = view.state();
-        let Some(scheduled) = state
-            .and_then(|s| s.invocation)
-            .filter(|i| i.state == InvocationPhase::Scheduled)
-        else {
-            return Ok(None);
-        };
+        // With several positions (0.3), the first scheduled invocation that is an
+        // async step is the step shown and claimed; the next one follows it.
+        let scheduled: Vec<InvocationState> = state
+            .map(|s| {
+                s.invocations()
+                    .filter(|i| i.state == InvocationPhase::Scheduled)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
         let package = self.inner.package(&view.package_digest).await?;
+        for scheduled in scheduled {
+            if let Some(step) = self.async_step_of(view, &package, &scheduled).await? {
+                return Ok(Some(step));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The async step `scheduled` is, if it is one (see `async_step`).
+    async fn async_step_of(
+        &self,
+        view: &RunView,
+        package: &Package,
+        scheduled: &InvocationState,
+    ) -> Result<Option<AsyncStep>, HostError> {
         let Some(action) = package.actions.get(&scheduled.action_id) else {
             return Ok(None);
         };
@@ -376,9 +395,10 @@ impl Engine {
             return Ok(None);
         }
         let state = view.state();
+        // With several positions (0.3), the first one is described.
         let Some(position) = state
             .filter(|s| !s.status.is_terminal())
-            .and_then(|s| s.position)
+            .and_then(|s| s.positions.into_iter().next())
         else {
             return Ok(None);
         };
@@ -418,6 +438,11 @@ impl Engine {
                 .find_map(Candidate::of),
             _ => None,
         };
+        let from = self
+            .arrival(view)
+            .await?
+            .arrow_into(&position.activation_id)
+            .cloned();
         Ok(Some(StepDescription {
             key: view.key.clone(),
             node_id: position.node_id,
@@ -432,7 +457,7 @@ impl Engine {
                 .unwrap_or_else(|| json!({})),
             files: files.as_ref().map(|f| f.dir.clone()),
             instructions: files.and_then(|f| f.instructions),
-            from: self.arrival(view).await?.from,
+            from,
             candidate,
         }))
     }
@@ -465,17 +490,24 @@ impl Engine {
         })
     }
 
-    /// The run's claimed try when nothing works it any more.
+    /// The run's claimed try when nothing works it any more. With several positions
+    /// (0.3), the first cut-off try.
     async fn cut_off_try(&self, view: &RunView) -> Result<Option<CutOff>, HostError> {
-        let state = view.state();
-        let Some(invocation) = state.and_then(|s| s.invocation) else {
+        let Some(state) = view.state() else {
             return Ok(None);
         };
+        if state.invocations().next().is_none() {
+            return Ok(None);
+        }
         let invocations = self.list_invocations(&view.key).await?;
-        Ok(invocations
-            .iter()
-            .find(|i| i.invocation_id == invocation.invocation_id)
-            .and_then(|i| cut_off(i, now_ms())))
+        let now = now_ms();
+        let cut = state.invocations().find_map(|invocation| {
+            let stored = invocations
+                .iter()
+                .find(|i| i.invocation_id == invocation.invocation_id)?;
+            cut_off(stored, now)
+        });
+        Ok(cut)
     }
 
     /// Claims a ready external step whose action's label is `actor` (both absent counts

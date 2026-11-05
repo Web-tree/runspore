@@ -33,14 +33,14 @@ marked **0.2** below are new since 0.1.
 | `start <workflow> [--input <json> \| --input-file <path>] [--key <startKey>] [--base-dir <dir>]` | Creates a run and returns its run ID. A missing key is generated; the same key always names the same run in this database. `--base-dir` (0.2) overrides the run's base folder. The input is checked against the workflow's `inputSchema` (0.2) |
 | `run <workflow> [--input …] [--key …] [--base-dir …]` | `start`, then works until the run is terminal or parked |
 | `worker [--run <runId>] [--until-parked]` | Works on all runs until interrupted. With `--run --until-parked`, on one run until it is terminal or parked |
-| `status <runId> [--no-probe]` | Status, position and the arrow into it, result and the end node, quarantine reason, outstanding invocation. **0.2:** what a waiting, stuck or running run waits for, since when, and the commands that move it on; the run's parent and the runs below it (§Runs that start runs). It first probes a held async step; `--no-probe` reads the store only (§Steps outside the worker) |
+| `status <runId> [--no-probe]` | Status, position and the arrow into it, result and the end node, quarantine reason, outstanding invocation. **0.2:** what a waiting, stuck or running run waits for, since when, and the commands that move it on; the run's parent and the runs below it (§Runs that start runs). It first probes a held async step; `--no-probe` reads the store only (§Steps outside the worker). **0.3:** every position of a run that stands at several, each with what it waits for (§JSON output) |
 | `list [--unfinished]` | All runs with status. **0.2:** as a tree, parents first, each unfinished run with its node and how long it has been there (§Runs that start runs); each with its workflow and what it needs. `--unfinished`: only the unfinished runs, newest first (§What a run needs) |
 | `continue [<runId>] [--wait [--exit-status]]` | **0.2.** Does the next thing a run needs, then prints exactly what to type next. With `--wait`, follows the run past held async steps until it needs something from outside the worker or has ended; with `--json` it then exits 0, or with the run's code under `--exit-status` (§What a run needs) |
 | `events <runId>` | The run's events in order, with the revision that consumed each and its diagnostics. **0.2:** in text, each with its time, its node, its outcome, the arrow the run took and the first line of its error or output (§JSON output) |
 | `signal <runId> <name> [--outcome <o>] [--data <json>] [--id <messageId>]` | Delivers a signal. A missing ID is generated; repeating an ID is a no-op |
-| `resolve <runId> [<invocationId>] (--complete <outcome> [--output <json>] \| --retry \| --fail <message>) [--id <requestId>]` | Answers a stuck step, or an invocation whose outcome is unknown. Without an invocation ID it answers the run's outstanding invocation; a run with none exits 2 (`run.no-invocation`) |
+| `resolve <runId> [<invocationId>] (--complete <outcome> [--output <json>] \| --retry \| --fail <message>) [--id <requestId>]` | Answers a stuck step, or an invocation whose outcome is unknown. Without an invocation ID it answers the run's outstanding invocation; a run with none exits 2 (`run.no-invocation`). **0.3:** a run with several steps waiting for a person exits 2 (`run.several-invocations`, details `{"runId", "invocations"}`) until one is named |
 | `release <runId>` | Lifts a quarantine |
-| `cancel <runId> [--reason <text>] [--id <requestId>]` | **0.2.** Ends an unfinished run as `cancelled`, stops its running command and runs its held step's stop (§Cancelling a run) |
+| `cancel <runId> [--reason <text>] [--id <requestId>]` | **0.2.** Ends an unfinished run as `cancelled`, stops its running command and runs its held step's stop (§Cancelling a run). **0.3:** a kernel event, which lets a step that must not be interrupted finish first |
 | `step claim [<runId>] [--actor <label>] [--holder <json>]` | **0.2.** Claims a ready external step and prints what the actor needs (§Steps outside the worker) |
 | `step renew <token>` | **0.2.** Extends the claimed attempt's lease, never past its deadline |
 | `step complete <token> --outcome <o> [--output <json>]` | **0.2.** Reports the step done with an outcome |
@@ -590,6 +590,20 @@ that ran, `exit` null when it did not exit by itself. Text: `run <runId> cancell
 (request ID <id>)` and a line per stop, or for a `duplicate` `run <runId> had already
 <status>; nothing changed` (`been cancelled` for a cancelled run).
 
+**0.3.** For a run of a 0.3 document the cancel is an event of the run, `run.cancelled`
+(kernel.md §5), not a store record (host.md §2, `cancel`): `spore cancel` appends it
+and takes the run's turns itself, claiming no step, so the kernel stops the open
+steps (their running commands are told to stop and their held steps' stops run, as
+above) and ends the run `cancelled` before `cancel` returns. A step whose action is
+`unsafe` is not interrupted: the run is `stopping` until it has reported, then ends
+`cancelled` with that step's result in `nodes`; while its result is unknown the run
+needs a person, and `resolve` ends it (kernel.md §7.4, Stop). `cancel` then prints
+`status: "stopping"` and the text `run <runId> is stopping: a step that must not be
+interrupted finishes first, then the run is cancelled`. The event is listed by
+`events` like any other, and the cancel record `status` and `events` show is read from
+it, `requestId` being `cancel/<id>`. Repeats, reused IDs and ended runs behave as
+above.
+
 `run`, `worker --until-parked` and `continue` working a run that is cancelled
 meanwhile stop once their in-flight attempts of it have stopped, print its `status`,
 and exit 7; `continue` on a cancelled run works nothing and exits 7. A cancelled run
@@ -912,7 +926,10 @@ error code and the first line of its message; a node's outcome and the arrow the
 took (`took exhausted` when the outcome used up a loop limit), one line per node the
 run left in that transition; waiting at an await-signal node, with the signal's name;
 needs intervention, with the reason (a stuck step's error, or an unknown outcome);
-completed, at its complete node; failed, with the error that ended it; quarantined,
+completed, at its complete node; failed, with the error that ended it; **0.3:** a
+step stopped (`step <node> stopped, attempt <n> no longer needed`), stopping
+(`stopping: the run ends <end> once <node> has finished`) and cancelled
+(`cancelled: <reason>`), and a split's outcome once per branch it starts; quarantined,
 with its code and details; and paused, while the worker's disk is full (§A full disk):
 `paused: disk full (<free> free on <mount>)` for a run whose step it did not take,
 `paused at <node>: …` for a run whose try it set aside. Paused is told once per pause
@@ -930,8 +947,11 @@ With `--json` each line is one JSON object instead: `format`, `atMs`, `runId`,
 | `outcome` | `nodeId`, `outcome`, `arrow`, `to` |
 | `waiting` | `nodeId`, `signal` |
 | `needs-intervention` | `nodeId`, `reason` |
+| `step-stopped` | **0.3.** `nodeId`, `attempt`: the run stopped the step without waiting for its result, a branch the step where the branches meet no longer needs, or an open step of a run that ends |
+| `stopping` | **0.3.** `nodeId`, `end` (`failed` or `cancelled`): the run ends so once the step at `nodeId`, which must not be interrupted, has finished |
 | `completed` | `nodeId` (null when not known) |
 | `failed` | `nodeId` (null when not known), `error: {code, message}` |
+| `cancelled` | **0.3.** `reason` (null unless the event that ended the run was the cancel itself) |
 | `quarantined` | `code`, `details` |
 | `running-elsewhere` | `nodeId`, `attempt`, `worker`, `pid`, `forMs` (`pid` and `forMs` null when not known); printed once by `continue --wait` before it waits on a step another worker runs (§What a run needs) |
 | `paused` | `nodeId` (null when no try was set aside), `reason` |
@@ -1089,6 +1109,23 @@ JSON numbers. `status` output:
 **0.3:** `needs` is what the run needs, as `list` and `continue` show it (§What a run
 needs), null for a finished run.
 
+**0.3: several positions.** A run of a 0.3 document stands at one position per open
+branch of a split (kernel.md §3). `positions` lists them in position order, each
+`{"nodeId", "activationId", "visit", "from", "invocation", "waiting", "intervention",
+"running"}` and, inside a split, `"split"` (the split instance, `<node>/<visit>`) and
+`"branch"` (its first node). `from` is the arrow into that position, `null` at a
+step where branches meet, whose mappings read `from` as `null`; the one of
+`waiting`, `intervention` and `running` that fits the position is an object, as
+below, and the other two are null, whatever the run's status. `position`,
+`invocation`, `waiting`, `intervention` and `running` at the top describe the first
+position, so a run with one position reads as it always did; `positions` then has
+one entry. `pending` is `{"status", "error"}` while the run is `stopping`, the end it
+takes once its unsafe step has reported, else null. Text mode prints each position's
+block in turn (`position`, `invocation`, `process`, `waiting`, `needs`, `running`),
+the position line ending `, branch <branch> of <split>` inside a split, and
+`stopping   the run ends <status> once <node> has finished` while it stops. `list`
+shows a run at several nodes as `a, b`.
+
 `position.from` is the arrow the run took into its position: the node whose result
 routed there and the outcome it routed on, the same arrow a mapping reads as `from`
 (kernel.md §4). It is `null` at the start node's first activation. `end` is `null`
@@ -1206,7 +1243,9 @@ the reason `cancel` was given (or null) and when the run was cancelled, a decima
 string of milliseconds. `position`, `invocation`, `streaks` and `nodes` stay as the run
 had them when it was cancelled; `waiting`, `intervention`, `running`, `step`, `result`
 and `end` are null. Text mode shows `cancelled  <time> UTC: <reason>`. `cancel` is null
-for every other run.
+for every other run. **0.3:** the kernel ends the run, so `position`, `invocation`
+and `positions` are gone (null and `[]`); `cancel` is read from the run's
+`run.cancelled` event, `at` being when it was accepted.
 
 **0.2:** a quarantined run keeps its kernel status in `status` and shows
 `quarantine: {"code", "details", "atMs", "commands"}`, `commands` being

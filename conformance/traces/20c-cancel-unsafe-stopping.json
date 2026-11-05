@@ -137,6 +137,7 @@
             "payload": {
               "activationId": "charge/1",
               "attempt": 1,
+              "awaited": true,
               "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
               "nodeId": "charge"
             }
@@ -149,7 +150,7 @@
             "details": {"reason": "no longer needed"}
           }
         ],
-        "decisionDigest": "sha256:7625da349292a80ce09d92f9eb511e69c0d4f8d86f73d753dc2a709c1bc83c61"
+        "decisionDigest": "sha256:6b81cd5681b50cdb8568ef2b685dfa1b89e65720d8ac98907c50fca97cbb73f5"
       }
     },
     {

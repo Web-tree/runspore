@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::canonical::{self, CanonError};
 use crate::digest::{self, Digest};
-use crate::model::{u64_str, State};
+use crate::model::{u64_str, RunState};
 use crate::reducer::{Command, Diagnostic};
 
 pub const STORE_PROTOCOL: &str = "0.2";
@@ -422,6 +422,11 @@ pub struct CommitReceipt {
     #[serde(with = "u64_str")]
     pub applied_sequence: u64,
     pub decision_digest: Digest,
+    /// 0.3: the running attempts the turn's `activity.cancel` commands expired, each
+    /// with its holder handle, so the host can run the action's stop. Absent when
+    /// there were none, so older receipts read as they were written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cancelled: Vec<CancelledAttempt>,
 }
 
 // --- attempts ---------------------------------------------------------------
@@ -793,9 +798,10 @@ impl RunView {
         self.applied_sequence + 1 < self.next_sequence
     }
 
-    /// The run's committed state; `None` before its first commit.
-    pub fn state(&self) -> Option<State> {
-        canonical::decode(self.snapshot.as_deref()?).ok()
+    /// The run's committed state, in either state format (see [`RunState::decode`]);
+    /// `None` before its first commit.
+    pub fn state(&self) -> Option<RunState> {
+        RunState::decode(self.snapshot.as_deref()?).ok()
     }
 }
 

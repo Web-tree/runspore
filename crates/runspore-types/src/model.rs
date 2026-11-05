@@ -888,6 +888,62 @@ impl RunState {
         (self.status == RunStatus::Completed).then(|| self.outcome.as_deref().unwrap_or(OUTCOME_OK))
     }
 
+    /// A snapshot in either state format as the kernel works on it: a
+    /// `runspore.state/0.2` snapshot as it is, a `runspore.state/0.1` one through
+    /// [`RunState::from_state`]. For a host or a tool reading a run's snapshot: it
+    /// neither checks that the bytes are canonical nor that the state is consistent,
+    /// which is the kernel's job.
+    pub fn decode(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let value: Value = serde_json::from_slice(bytes)?;
+        if value.get("format").and_then(Value::as_str) == Some(STATE_FORMAT_0_2) {
+            return serde_json::from_value(value);
+        }
+        serde_json::from_value::<State>(value).map(Self::from_state)
+    }
+
+    /// The first position, the only one of a run without a split.
+    pub fn first(&self) -> Option<&Branch> {
+        self.positions.first()
+    }
+
+    /// The outstanding invocation of each position, in position order.
+    pub fn invocations(&self) -> impl Iterator<Item = &InvocationState> {
+        self.positions
+            .iter()
+            .filter_map(|branch| branch.invocation.as_ref())
+    }
+
+    /// The position whose outstanding invocation is `invocation_id`.
+    pub fn holder(&self, invocation_id: &str) -> Option<&Branch> {
+        self.positions.iter().find(|branch| {
+            branch
+                .invocation
+                .as_ref()
+                .is_some_and(|invocation| invocation.invocation_id == invocation_id)
+        })
+    }
+
+    /// The positions whose invocation waits for a person: parked on an unknown
+    /// result, or stuck.
+    pub fn parked(&self) -> impl Iterator<Item = &Branch> {
+        self.positions.iter().filter(|branch| {
+            branch.invocation.as_ref().is_some_and(|invocation| {
+                matches!(
+                    invocation.state,
+                    InvocationPhase::Unknown | InvocationPhase::Stuck
+                )
+            })
+        })
+    }
+
+    /// Whether `node_id` is a gather that has been entered at `visit` and has not
+    /// routed yet, or routed from its arrivals: its record carries them.
+    pub fn is_gathered(&self, node_id: &str, visit: u32) -> bool {
+        self.nodes
+            .get(node_id)
+            .is_some_and(|record| record.visit == visit && record.arrivals.is_some())
+    }
+
     /// A 0.1 snapshot as the kernel works on it: its one position becomes the one
     /// branch.
     pub fn from_state(state: State) -> Self {
@@ -1041,6 +1097,27 @@ impl ActivityResult {
         true
     }
 
+    /// 0.3: the body a store appends for an `awaited` invocation cancelled before any
+    /// worker claimed it (store §2, `commit_turn`): a failure that is not retried, so
+    /// the run that kept waiting for it can end. Byte-identical across stores.
+    pub fn never_started(invocation_id: &str, attempt: u32) -> Self {
+        Self {
+            invocation_id: invocation_id.to_string(),
+            attempt_id: crate::digest::ids::attempt(invocation_id, attempt),
+            attempt,
+            status: AttemptStatus::Failure,
+            outcome: None,
+            output: Value::Null,
+            error: Some(ErrorInfo {
+                code: "attempt.cancelled".to_string(),
+                message: "the step was cancelled before it started".to_string(),
+                node_id: None,
+                details: Value::Null,
+            }),
+            retryable: false,
+        }
+    }
+
     /// The body every store appends when it expires a lease. Byte-identical across stores.
     pub fn expired(invocation_id: &str, attempt: u32) -> Self {
         Self {
@@ -1124,6 +1201,13 @@ pub struct CancelActivity {
     pub node_id: String,
     /// The attempt that was out when the cancel was decided.
     pub attempt: u32,
+    /// Whether the run still waits for the invocation's result: an `unsafe` step a
+    /// stopping run keeps (kernel §7.4, Stop). The host then asks the step to stop
+    /// but does not fence it out, and reports what it reports; a result the run no
+    /// longer waits for is `false`, and the host stops the attempt. Absent means
+    /// `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaited: bool,
 }
 
 /// The command ordinal of an `activity.cancel`; attempts count from 1.

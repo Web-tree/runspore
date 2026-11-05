@@ -180,6 +180,21 @@ process on its own.
   Returns the run's status, its cancel record, the disposition, and for each stop that
   ran, the invocation, the attempt number and how the stop exited. A cancelled run
   parks `run_until_parked` (below). A run that does not exist is `run.not-found`.
+
+  **0.3.** For a run of a `runspore.workflow/0.3` document the cancel is a kernel
+  event, not a store record (kernel.md §5, §7.4 *Stop*): the host appends
+  `run.cancelled` `{reason}` with event ID `can:<request_id>` under the same request
+  ID `cancel/<request_id>`, then takes that run's turns alone, claiming nothing
+  (`tick`, below, for that run only), until the event is consumed or the run is
+  parked another way. The kernel's `activity.cancel` commands stop the open steps
+  through the store (store.md §2, `commit_turn`) and their stops run as the turns
+  commit, so the same output lists them. The run ends `cancelled` at once, or is
+  `stopping` while an `unsafe` step finishes: that step is not fenced out, and the
+  run ends once its result is known, or waits for a person when it is unknown. The
+  cancel record `status` and `events` show is read from the event: its reason, its
+  accepted time and `cancel/<request_id>`. A run that has already ended changes
+  nothing and is `duplicate`; the same request ID with another reason is still
+  `request.digest-mismatch`.
 - Read-through views: `get_run`, `get_package`, `get_artifact` (0.2), `list_runs`,
   `list_events`, `list_invocations`.
 
@@ -217,7 +232,9 @@ One bounded pass. It never blocks on an activity.
      `unknown-commit`: retry the identical request. A turn counts only when the
      receipt is `applied`. **0.2:** an `applied` turn that moved the run into
      `needs-intervention` or `failed` starts the workflow's `onIntervention` action
-     (Telling a person, below).
+     (Telling a person, below). **0.3:** an `applied` turn whose `activity.cancel`
+     commands expired held attempts (the receipt's `cancelled`) then runs each one's
+     `async.stop` once, as `cancel` does; the tick report lists the stops.
    - on a failure: `quarantine_run` with its code and details.
    The decision's commands are **never** acted on directly. Only committed work,
    read back through `scan_due`, is dispatched.
@@ -1443,6 +1460,7 @@ kernel either authorizes a new attempt of the same invocation or parks the run i
 | H41 | **0.2.** A `component` action whose runner starts a detached process and returns its handle; the worker SIGKILLed after `hold_attempt`; a second worker | The attempt is held with the handle; the process survives the worker; the second worker's `probe_step` answers `alive` through the runner, its `cancel` runs the runner's `stop`, which ends the process, and a probe then answers `dead` |
 | H42 | **0.2.** Runners that start a program, reach a socket and read a file outside their grants; one granted each | Each ungranted call fails the step with `component.not-granted` naming the grant and the value, not retryable, with nothing started; a granted one works; an ungranted probe answers `unknown` |
 | H43 | **0.2.** `validate_workflow`, `start` and `start_artifact` with a `component` action whose grants name another kind, without an artifact, whose module the artifact lacks, that is not a component, and that imports an interface outside `runner` | Each is refused with its code and no run |
+| H45 | **0.3.** A split whose branches wait for two signals, and one whose branches are a running command and a signal, through the binary; the signal of the second branch; a cancel of a waiting 0.3 run, repeated, with a reused ID and on the ended run; a cancel while an `unsafe` command runs | `status` lists both positions with their branches and arrows and the first one at the top; the signal reaches its branch whatever the run's status; the first arrival decides the gather, the other branch's command is gone within the heartbeat and its expired result is `result.stale`; the cancel is applied, consumed, and shown as the cancel record, the repeat is `duplicate`, the other reason `cancel.id-reused`; the unsafe step is not interrupted, the run is `stopping` and ends `cancelled` with its result recorded |
 | H44 | **0.2.** Crash at `host.component.after-spawn` and `host.component.after-start` during a run whose `component` step follows a command step, then restart | The run completes; the command step ran once; the runner's start ran at most once per try, and the step completed once |
 | H45 | **0.2.** A runner's `write-file` into a granted folder, over an existing file of another mode, into `$RUNSPORE_WORK_DIR`, outside the grant, through a link out of it, into a missing folder inside the grant and outside it, and into a granted folder it may only read; a `read-file` and a `list-folder` of a missing path inside a grant; `passToken: false` and the default, with the worker's environment holding a `RUNSPORE_TOKEN`; and a runner built for `runspore:runner@0.1.0` | The file holds the bytes, has mode `0600`, and a reader polling it meanwhile only ever sees the old bytes or the new; each write outside the grant fails the step with `component.not-granted`, grant `writeFolders`, nothing written; the missing paths inside a grant are the call's `err`, which the runner gets back, and no trap; with `passToken: false` the started program has no `RUNSPORE_TOKEN` and still `RUNSPORE_DB`, without it the attempt's token; the `0.1.0` runner loads, starts, probes and stops as before |
 | H46 | **0.2.** Candidate answers: a held step's candidate proposed, replaced and withdrawn; a misfit proposal; probes that answer `stopped`, `dead`, `alive` and `unknown`, each with and without a candidate, from a `component` runner of the 0.2 track and from a `command` probe; a 0.1 runner's `dead` with a candidate; a crash at `host.candidate.before-commit`, then restart; two engines that commit at once; a proposal and a withdrawal after the attempt ended; an expiry, an abandon and a cancel with a candidate held | Only a fitting proposal is stored, replacing the last, and a misfit is refused with `complete_step`'s error and leaves the last; `async_step` shows its outcome and time; `stopped` and `dead` complete the attempt with the candidate held at the commit, never a withdrawn or replaced one; `stopped` with none fails it, retryable, `step.no-answer`; `alive` and `unknown` leave it held with its candidate; after the crash the next probe commits it once; the two engines append one result; the late calls are `lease.lost`; the expiry, the abandon and the cancel commit nothing, and the next attempt holds no candidate |
