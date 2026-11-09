@@ -1,8 +1,21 @@
 # Multi-input nodes: SWL standard and Runspore
 
-Design record of the grill held from 2026-11-02 to 2026-11-04. A step can now take input from several branches that run at the same time, and it says how many of them it needs before it starts. The workflow writes this with plain DOT arrows and one setting on the step, with no separate fork or join step: `{a b} -> d; d [need="all"];`. The first version offers `all`, `any` and a number. A failed step with no `failed` arrow now fails the run at once, in every workflow written for the new version. This is a design, and nothing in it has been built or run. The diagram is at [multi-input-nodes-visual.html](multi-input-nodes-visual.html).
+Design record of the grill held from 2026-11-02 to 2026-11-04. A step can now take input from several branches that run at the same time, and it says how many of them it needs before it starts. The workflow writes this with plain DOT arrows and one setting on the step, with no separate fork or join step: `{a b} -> d; d [need="all"];`. The first version offers `all`, `any` and a number. A failed step with no `failed` arrow now fails the run at once, in every workflow written for the new version. Runspore implements it on the branch `multi-input-node`; see Implementation status. The diagram is at [multi-input-nodes-visual.html](multi-input-nodes-visual.html).
 
 Input documents: the research handoff [`2026-11-01-swl-multiple-incoming-handoff.md`](https://github.com/Web-tree/make-local/blob/main/docs/research/2026-11-01-swl-multiple-incoming-handoff.md) in make-local, and [`parallel-branch-failure-default.md`](../research/parallel-branch-failure-default.md) in this repository. The proposal to SWL is [RFC 0001](https://github.com/Web-tree/spore-workflow-language/pull/7), for [issue #6](https://github.com/Web-tree/spore-workflow-language/issues/6).
+
+## Implementation status (2026-11-09)
+
+Runspore runs the `parallel` profile for documents in the format `runspore.workflow/0.3`, written in the dialect `runspore/0.3`. Older documents and their runs are unchanged: the golden traces replay byte for byte.
+
+| Part | What works | Evidence |
+|---|---|---|
+| Kernel | Splits, gathers with `need`, `optional` and `losers`, `drop` steps, the outcome `unmet`, `run.cancelled` and `activity.cancel`, the statuses `stopping` and `cancelled`; state `runspore.state/0.2` | SWL kernel fixtures 83 of 84, golden traces |
+| Build | `a -> {b c}`, the gather found by graph shape, 22 diagnostic codes | SWL DOT fixtures 17 of 17 |
+| Store, host, CLI | `activity.cancel` in `commit_turn` (S36), `status` with `positions[]` and `pending`, cancel as a kernel event, `resolve` naming a step when several are open | store conformance 36 of 36, `crates/runspore-cli/tests/parallel.rs` |
+| ml-workflow plugin | The run line names each branch and needs you when any branch does; the skills act on each branch in `positions` | `test/view.spec.ts` |
+
+Not done yet: the live view lights one node, the first branch's, and the `author` skill does not yet write splits.
 
 ## Changes after review (2026-11-04)
 
@@ -250,7 +263,7 @@ Established by looking, not by asking.
   | Failed path waits for a person | 3 | Cylc, Camunda 8, ecFlow |
   | No complete answer in the source | 3 | BPMN 2.0, SCXML, XState |
 
-- **The single position runs through the code.** `State` holds one `position` and one `invocation` (`crates/runspore-types/src/model.rs`). They are used in the kernel, trace, host, CLI view and build. A new state format has to be added beside the old ones, and old runs must replay byte for byte (`spec/kernel.md`, Versions).
+- **The single position ran through the code.** `State` holds one `position` and one `invocation` (`crates/runspore-types/src/model.rs`), used in the kernel, trace, host, CLI view and build. The implementation added `RunState`, with one position per branch, beside it, so old runs still replay byte for byte (`spec/kernel.md`, Versions).
 - **Stopping one step has a base to build on.** `spore cancel` already stops every running attempt of a run (`spec/host.md`), and per-branch stopping is new.
 - **The mappings have no comparison operators.** They offer `$get`, `$literal`, `$if`, `$uuid`, `$json` and `$join` (`crates/runspore-kernel/src/mapping.rs`). SWL's expression profile is only a name so far. That is why a custom rule is deferred.
 
@@ -258,8 +271,7 @@ Established by looking, not by asking.
 
 - **Long work can be lost.** This is the cost of L5, which reverses C07 for new-version workflows. One unhandled failure ends the run, and a failed run can't be picked up again. C07 also rejected a drawn "what now?" waiting step as the workaround: every step grows an extra node, and going back through an arrow is a new visit, with a new effect key and a fresh conversation. Long Claude steps are the most exposed. Reference workflows and the plugin's guidance need updating to draw `failed` arrows deliberately.
 - **A hung unsafe step can hold a failing run open** when it has no timeout (L6). A hung branch with no timeout can also hold a gather forever. Timers are outside the first version.
-- **None of this has been run.** The build rules and the run behaviour come from the research's unbuilt proposal plus changes made here. Expect them to change once traces exist.
-- **Implementation is large.** Runspore's kernel state, store, worker, status, run view, trace tests and the plugin all assume one position.
+- **Little of this has run outside tests.** The behaviour is checked by SWL's fixtures and Runspore's own tests, not by real workflows yet.
 - **Criss-crossing graphs can't be drawn.** `a -> d; b -> d; b -> e` is rejected, so some overlap is lost. The rules can loosen later.
 - **Two branches can't share a step.** The work needs a second step, which can reuse the same action.
 - **Mixed rules need an extra step**, and every activity needs an action, so the extra gather needs a trivial one.

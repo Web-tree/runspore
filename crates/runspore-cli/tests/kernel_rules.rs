@@ -81,7 +81,8 @@ fn every_kernel_rule_is_the_builds_own_problem() {
         let draft = checked.draft.as_ref().expect("the folder reads");
         let refused = kernel(draft);
         assert!(
-            refused.contains(&format!("{rule}:")),
+            // `W08 route.target: …`: the rule, then the SWL code.
+            refused.contains(&format!("{rule} ")),
             "{rule}: the kernel does not refuse the package of {code} by it: {refused:?}"
         );
         let codes = checked.report.codes();

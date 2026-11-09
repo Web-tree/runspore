@@ -1175,7 +1175,9 @@ here is recorded for `status`: it is read from the state, the package and the st
   error, null when it has none (an expired lease); its `details` carry the stream
   tails. `outcomes` are the action's, with the node's `outputSchemas`; `commands` are
   `spore resolve <runId> --retry`, one `--complete <o>` per outcome (with ` --output
-  <json>` when it has a schema) and `--fail <message>`.
+  <json>` when it has a schema) and `--fail <message>`. **0.3:** while the run holds
+  more than one invocation, each command names this one, `spore resolve <runId>
+  <invocationId> …`, since `resolve` without it would exit 2 (`run.several-invocations`).
 - `running`, at an activity: `{"nodeId", "actionId", "invocationId", "attempt",
   "maxAttempts", "claimed", "state", "worker", "pid", "queue", "cutOff", "sinceMs",
   "forMs"}`. `claimed`

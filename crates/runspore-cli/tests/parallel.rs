@@ -376,6 +376,92 @@ fn a_cancel_of_a_0_3_run_is_an_event_that_ends_it() {
     );
 }
 
+/// `plan` splits into `left` and `right`, two unsafe steps; `join` needs both.
+const TWO_STUCK: &str = r#"digraph "stuck" {
+  dialect = "runspore/0.3";
+  start = "plan";
+  plan [kind=activity];
+  left [kind=activity];
+  right [kind=activity];
+  join [kind=activity];
+  done [kind=complete];
+  plan -> {left right};
+  left -> join;
+  right -> join;
+  join -> done;
+}
+"#;
+
+#[test]
+fn each_branch_with_an_unknown_outcome_gets_resolve_commands_that_name_its_step() {
+    let slow = |name: &str| {
+        json!({"kind": "command", "effect": "unsafe",
+               "argv": ["/bin/sh", "-c", format!("touch {name}; sleep 5")]})
+    };
+    let ok = json!({"kind": "command", "effect": "pure", "argv": ["/bin/sh", "-c", "true"]});
+    let settings = json!({
+        "format": "runspore.workflow/0.3",
+        "actions": {"plan": ok, "left": slow("left"), "right": slow("right"), "join": ok},
+        "nodes": {"plan": {"action": "plan"}, "left": {"action": "left"},
+                  "right": {"action": "right"}, "join": {"action": "join"}, "done": {}}
+    });
+    let dir = folder("parallel-unknown", TWO_STUCK, &settings);
+    // Both unsafe steps start; the worker dies; the next run finds both leases out.
+    let leased = ["--lease-ms", "500"];
+    let mut child = dir.spawn(&args(&[&leased[..], &["run", "wf", "--key", "k"]].concat()));
+    wait_for(&dir, "left");
+    wait_for(&dir, "right");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // The run parks once one branch is unknown; driving it again sweeps the other.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let parked = loop {
+        let (code, parked) = json(&dir, &[&leased[..], &["run", "wf", "--key", "k"]].concat());
+        assert_eq!(code, Some(4), "{parked}");
+        assert_eq!(parked["status"], "needs-intervention", "{parked}");
+        let positions = parked["positions"].as_array().unwrap();
+        assert_eq!(positions.len(), 2, "{parked}");
+        if positions.iter().all(|p| p["intervention"].is_object()) {
+            break parked;
+        }
+        assert!(Instant::now() < deadline, "{parked}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let run = parked["runId"].as_str().unwrap().to_string();
+    let positions = parked["positions"].as_array().unwrap();
+    for position in positions {
+        let intervention = &position["intervention"];
+        let id = intervention["invocationId"].as_str().unwrap();
+        assert_eq!(
+            intervention["commands"][0],
+            format!("spore resolve {run} {id} --retry"),
+            "{intervention}"
+        );
+    }
+
+    // Without the invocation ID, `resolve` cannot tell which step is meant.
+    let (code, refused) = json(&dir, &["resolve", &run, "--complete", "ok"]);
+    assert_eq!(
+        (code, &refused["error"]["code"]),
+        (Some(2), &json!("run.several-invocations")),
+        "{refused}"
+    );
+    // Each listed command works as printed.
+    for position in positions {
+        let command = position["intervention"]["commands"][1].as_str().unwrap();
+        let words: Vec<&str> = command.split(' ').skip(1).collect();
+        assert_eq!(words[3..], ["--complete", "ok"], "{command}");
+        let (code, out) = json(&dir, &words);
+        assert_eq!(code, Some(0), "{command}: {out}");
+    }
+    let (code, finished) = json(&dir, &["worker", "--run", &run, "--until-parked"]);
+    assert_eq!(
+        (code, &finished["status"]),
+        (Some(0), &json!("completed")),
+        "{finished}"
+    );
+}
+
 #[test]
 fn a_cancel_lets_an_unsafe_step_finish_first() {
     let settings = unsafe_step_settings(json!(["/bin/sh", "-c", "echo $$ > pid; sleep 2"]));
