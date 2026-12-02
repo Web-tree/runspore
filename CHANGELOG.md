@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.3](https://github.com/Web-tree/runspore/compare/v0.11.2...v0.11.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate jsonschema to 0.64.0 ([#356](https://github.com/Web-tree/runspore/issues/356)) ([837b2c4](https://github.com/Web-tree/runspore/commit/837b2c4a873018d02a278d8506c14a5da6905a3a))
+
 ## [0.11.2](https://github.com/Web-tree/runspore/compare/v0.11.1...v0.11.2) (2026-11-23)
 
 
