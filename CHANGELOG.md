@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.4](https://github.com/Web-tree/runspore/compare/v0.11.3...v0.11.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate wit-bindgen to 0.64.0 ([#360](https://github.com/Web-tree/runspore/issues/360)) ([d5980a0](https://github.com/Web-tree/runspore/commit/d5980a0e4cb45dba163d8288b76dacf3f7b9ee1e))
+
 ## [0.11.3](https://github.com/Web-tree/runspore/compare/v0.11.2...v0.11.3) (2026-12-02)
 
 
