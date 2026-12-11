@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/Web-tree/runspore/compare/v0.11.5...v0.12.0) (2026-12-11)
+
+
+### Features
+
+* publish spore to crates.io as `runspore` ([#346](https://github.com/Web-tree/runspore/issues/346)) ([49c6503](https://github.com/Web-tree/runspore/commit/49c65032757bc85cea1b50002b3aacabbcb7e419))
+
+
+### Bug Fixes
+
+* **deps:** update rust crate rusqlite to 0.44.0 ([#370](https://github.com/Web-tree/runspore/issues/370)) ([ae05529](https://github.com/Web-tree/runspore/commit/ae05529592f13956afbdaa902732041dfcc53874))
+
 ## [0.11.5](https://github.com/Web-tree/runspore/compare/v0.11.4...v0.11.5) (2026-12-08)
 
 

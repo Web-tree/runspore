@@ -1372,7 +1372,7 @@ dependencies = [
 
 [[package]]
 name = "runspore"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "clap",
  "hex",
@@ -1393,7 +1393,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-build"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "jsonschema",
  "runspore-schema",
@@ -1410,7 +1410,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-component"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "runspore-kernel",
  "runspore-types",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-conformance-export"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "hex",
  "runspore-kernel",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-host"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "getrandom 0.4.4",
@@ -1457,7 +1457,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-kernel"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "runspore-trace",
  "runspore-types",
@@ -1467,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-schema"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "runspore-types",
  "serde_json",
@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-store-conformance"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "runspore-types",
  "serde_json",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-store-sqlite"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "runspore-store-conformance",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-test-runner"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "serde_json",
  "wit-bindgen 0.64.0",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-trace"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "runspore-kernel",
  "runspore-types",
@@ -1515,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-types"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "hex",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "runspore-wasmtime"
-version = "0.11.5"
+version = "0.12.0"
 dependencies = [
  "runspore-build",
  "runspore-kernel",
