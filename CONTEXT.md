@@ -159,11 +159,11 @@ The shape of the input a workflow accepts, declared with the workflow and checke
 _Avoid_: parameters (node parameters belong to one node), arguments
 
 **Project folder**:
-The `.spore/` folder at a repository's root. It holds the repository's workflows and optional worker settings, which can be committed. New run databases normally live outside the checkout under `$SPORE_HOME/db/`; an existing `.spore/runspore.db` remains supported and must not be committed.
+The `.spore/` folder at a repository's root. It holds the repository's workflows and optional worker settings, and the project's author manifest and lock when it has them, all of which can be committed. It is the project's spore root; a repository that is only a spore has no project folder. New run databases normally live outside the checkout under `$SPORE_HOME/db/`; an existing `.spore/runspore.db` remains supported and must not be committed.
 _Avoid_: workspace, config dir
 
 **Base folder**:
-The folder a run's commands run from, recorded when the run starts: the folder holding the project folder, unless the person starting it names another. A run keeps it wherever it is continued from.
+The folder a run's commands run from, recorded when the run starts: the folder holding the project folder (or, in a repository that is only a spore, its spore root), unless the person starting it names another. A run keeps it wherever it is continued from.
 _Avoid_: working directory (that is one command's), project root
 
 **Diagnostic**:
@@ -179,7 +179,7 @@ A concrete change to the author's files that removes a diagnostic, marked safe, 
 _Avoid_: suggestion, quick fix, autofix
 
 **Decision record**:
-One map ticket's decisions, in `docs/design/` (C02, C03, C06–C19), with rule IDs such as C13 R2 (L locked, R routine). The architecture decisions A01–A12 are in `docs/02` and the freeze decisions M01–M12 in `spec/README.md`.
+One map ticket's decisions, in `docs/design/` (C02, C03, C06–C19, C22), with rule IDs such as C13 R2 (L locked, R routine). The architecture decisions A01–A12 are in `docs/02` and the freeze decisions M01–M12 in `spec/README.md`.
 _Avoid_: ADR for a C record, "M12 in docs/02"
 
 ### Steps and their actors
@@ -270,7 +270,7 @@ _Avoid_: response format, answer type
 
 ### Distribution
 
-These terms name how workflows and Wasm actions are shared and installed (C19). "Package" keeps its meaning above.
+These terms name how workflows and Wasm actions are shared and installed (C19), and where spores sit in a repository (C22). "Package" keeps its meaning above.
 
 **Spore**:
 A versioned unit of distribution that provides workflows, Wasm actions, or both, under one name and version. A person installs it from a registry; its author describes it in an author manifest. Written in code, `spore` is the CLI and never the unit.
@@ -284,12 +284,24 @@ _Avoid_: action (alone), function, step runner, plugin, module
 `spore.toml`, the TOML file an author writes to describe a spore, or a project that only consumes spores: what it is, what it exports and what it depends on.
 _Avoid_: manifest (alone), artifact manifest, config, Cargo.toml
 
+**Spore root**:
+The folder that holds a spore's author manifest, with the spore's workflows beside it. In a project it is the project folder; in a repository that is only a spore it is the repository's top folder.
+_Avoid_: spore folder, package root, workflow folder (one workflow's)
+
+**Project**:
+What `spore` commands act on: one spore root together with every local spore it lists, sharing one lock. A repository with a project folder and no author manifest is a project that exports nothing and depends on nothing. A bare workflow name is looked up in the spore the person stands in, never across the project.
+_Avoid_: workspace, monorepo, root spore
+
+**Local spore**:
+A spore whose folder a project's author manifest names by path, as opposed to one installed from a registry. Nothing is found by scanning: a spore nobody lists is its own project.
+_Avoid_: member, sub-spore, vendored spore
+
 **Artifact manifest**:
 The list inside a workflow artifact of its package, named by digest, and every file it holds, each by path and digest (`spec/artifact.md` §2). A build writes it; nobody edits it. It is neither an author manifest nor a lock.
 _Avoid_: manifest (alone), lockfile
 
 **Lock**:
-`spore.lock`, which resolution writes: the exact version, digest and real source of every spore in the dependency graph. Changing it never changes an unfinished run.
+`spore.lock`, which resolution writes: the exact version, digest and real source of every spore in the dependency graph. A project has one, beside its author manifest. Changing it never changes an unfinished run.
 _Avoid_: lockfile (alone), artifact manifest, pin file
 
 **Registry**:

@@ -10,7 +10,7 @@ Jco transpiles components to core Wasm plus JavaScript glue. Build those files i
 
 Cloudflare's standard Worker profile restricts dynamic Wasm compilation. Deploy a fixed kernel and accept new validated graph IR as data. A graph containing new custom Wasm code requires a new supported deployment or a remote activity worker. This is a useful constraint: changing workflow data need not redeploy the kernel. [6]
 
-Workflows and Wasm actions are shared as **spores**: versioned units whose workflows are built into artifacts as above, published to a registry, and installed into the spore cache before anything runs. Their names are in [C19](design/c19-distribution-terms.md) and the work is on the spore distribution map (#240).
+Workflows and Wasm actions are shared as **spores**: versioned units whose workflows are built into artifacts as above, published to a registry, and installed into the spore cache before anything runs. Their names are in [C19](design/c19-distribution-terms.md), their place in a repository in [C22](design/c22-project-layout.md), and the work is on the spore distribution map (#240).
 
 ## Supported profiles and promotion order
 
