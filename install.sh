@@ -34,7 +34,6 @@ esac
 need curl
 need tar
 if ! command -v ssh-keygen >/dev/null 2>&1; then
-	# Name the package that holds ssh-keygen on the distributions that leave it out.
 	install=
 	if [ -r "$OS_RELEASE" ]; then
 		# shellcheck disable=SC1090

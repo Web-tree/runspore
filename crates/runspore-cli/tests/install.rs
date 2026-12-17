@@ -417,8 +417,6 @@ fn sha256sums_with_two_lines_for_the_archive_is_refused() {
     release.refused(&[], "no single line");
 }
 
-/// Without `ssh-keygen`, `install.sh` names the package holding it on the distributions
-/// it knows from `/etc/os-release`, and only says what it needs on any other.
 #[test]
 fn without_ssh_keygen_it_names_the_package() {
     let release = Release::new("no-ssh-keygen");

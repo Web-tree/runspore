@@ -731,8 +731,6 @@ fn machine() -> Machine {
     Machine::here().offering(registry().capabilities())
 }
 
-/// `completions`: the shell's completion script for every command and option. Reads no
-/// database.
 fn completions(shell: clap_complete::Shell) -> Result<Output, Fail> {
     use clap::CommandFactory;
     let mut script = Vec::new();

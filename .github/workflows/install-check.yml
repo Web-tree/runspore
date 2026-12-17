@@ -1,7 +1,5 @@
-# Installs the newest release the way a user does, through every route the install
-# guide names, and fails when a route installs nothing or another version
-# (spec/release.md section 10). It checks what is public, not this checkout, so it runs
-# on a schedule and by hand rather than on a change.
+# Checks what users get from each install route, not this checkout, so it runs on a
+# schedule rather than on a change (spec/release.md section 10).
 name: install-check
 
 on:
