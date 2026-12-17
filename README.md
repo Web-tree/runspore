@@ -23,12 +23,19 @@ key's signature and the archive's checksum. Run it again to update. The
 [installation guide](docs/guide/getting-started.md#install-spore) covers its options
 and prerequisites.
 
-Or with Homebrew, or from crates.io with your own Rust toolchain:
+Or with Homebrew, mise or cargo-binstall, which install the same release archives,
+or from crates.io with your own Rust toolchain:
 
 ```sh
 brew install web-tree/tap/runspore
+mise use -g github:Web-tree/runspore
+cargo binstall runspore
 cargo install runspore --locked
 ```
+
+The installation guide also covers
+[shell completions](docs/guide/getting-started.md#shell-completions) and
+[uninstalling](docs/guide/getting-started.md#uninstall).
 
 To build from a checkout instead, with Git, Rust managed by `rustup`, and a native C
 toolchain:

@@ -15,6 +15,7 @@ set -eu
 RELEASE_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGy3mjvtp10UZgB9Y8u3KNBOh66DHPo3bdbZEszh9b1k runspore-release'
 REPO='Web-tree/runspore'
 NAMESPACE='runspore-release'
+OS_RELEASE=/etc/os-release
 
 die() {
 	printf 'install.sh: %s\n' "$*" >&2
@@ -32,7 +33,25 @@ esac
 
 need curl
 need tar
-need ssh-keygen
+if ! command -v ssh-keygen >/dev/null 2>&1; then
+	# Name the package that holds ssh-keygen on the distributions that leave it out.
+	install=
+	if [ -r "$OS_RELEASE" ]; then
+		# shellcheck disable=SC1090
+		ids=$(set +u && . "$OS_RELEASE" && printf ' %s %s ' "${ID:-}" "${ID_LIKE:-}") || ids=
+		case $ids in
+		*' alpine '*) install='apk add openssh-keygen' ;;
+		*' debian '* | *' ubuntu '*) install='apt-get install openssh-client' ;;
+		*' fedora '* | *' rhel '* | *' centos '*) install='dnf install openssh-clients' ;;
+		*' suse '* | *' opensuse '*) install='zypper install openssh-clients' ;;
+		*' arch '*) install='pacman -S openssh' ;;
+		esac
+	fi
+	if [ -n "$install" ]; then
+		die "needs ssh-keygen to check the release signature; install it with: $install"
+	fi
+	die "needs ssh-keygen (OpenSSH 8.1 or newer) to check the release signature"
+fi
 if command -v sha256sum >/dev/null 2>&1; then
 	sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
 elif command -v shasum >/dev/null 2>&1; then
@@ -86,8 +105,15 @@ ssh-keygen -Y verify -f "$tmp/allowed_signers" -I "$NAMESPACE" -n "$NAMESPACE" \
 	die "SHA256SUMS is not signed by the runspore release key"
 
 # 2. The archive matches its line in SHA256SUMS.
-want=$(awk -v n="$asset" '$2 == n { print $1; c++ } END { exit (c != 1) }' "$tmp/SHA256SUMS") ||
-	die "SHA256SUMS has no single line for $asset"
+want=
+lines=0
+while read -r sum name; do
+	if [ "$name" = "$asset" ]; then
+		want=$sum
+		lines=$((lines + 1))
+	fi
+done <"$tmp/SHA256SUMS"
+[ "$lines" -eq 1 ] || die "SHA256SUMS has no single line for $asset"
 [ "$(sha256 "$tmp/$asset")" = "$want" ] || die "$asset does not match SHA256SUMS"
 
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then

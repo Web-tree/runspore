@@ -401,3 +401,80 @@ fn readme_and_spec_pin_the_key_install_sh_pins() {
         );
     }
 }
+
+#[test]
+fn sha256sums_with_two_lines_for_the_archive_is_refused() {
+    let release = Release::new("duplicate-line");
+    let sums = release.assets.join("SHA256SUMS");
+    let text = std::fs::read_to_string(&sums).unwrap();
+    let doubled: String = text
+        .lines()
+        .flat_map(|l| [l, l])
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&sums, doubled).unwrap();
+    release.sign(&release.key);
+    release.refused(&[], "no single line");
+}
+
+/// Without `ssh-keygen`, `install.sh` names the package holding it on the distributions
+/// it knows from `/etc/os-release`, and only says what it needs on any other.
+#[test]
+fn without_ssh_keygen_it_names_the_package() {
+    let release = Release::new("no-ssh-keygen");
+    let tools = release.dir.file("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    for tool in ["curl", "tar"] {
+        let found = Command::new("sh")
+            .args(["-c", &format!("command -v {tool}")])
+            .output()
+            .unwrap();
+        let path = String::from_utf8(found.stdout).unwrap();
+        std::os::unix::fs::symlink(path.trim(), tools.join(tool)).unwrap();
+    }
+    let os_release = release.dir.file("os-release");
+    let script = std::fs::read_to_string(release.dir.file("install.sh")).unwrap();
+    let script = script.replace(
+        "OS_RELEASE=/etc/os-release",
+        &format!("OS_RELEASE='{}'", os_release.display()),
+    );
+    std::fs::write(release.dir.file("install.sh"), script).unwrap();
+
+    let cases = [
+        ("ID=fedora\n", "dnf install openssh-clients"),
+        (
+            "ID=ubuntu\nID_LIKE=debian\n",
+            "apt-get install openssh-client",
+        ),
+        (
+            "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n",
+            "dnf install openssh-clients",
+        ),
+        ("ID=alpine\n", "apk add openssh-keygen"),
+        (
+            "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n",
+            "zypper install openssh-clients",
+        ),
+        ("ID=arch\n", "pacman -S openssh"),
+        ("ID=plan9\n", "needs ssh-keygen (OpenSSH 8.1 or newer)"),
+    ];
+    for (content, why) in cases {
+        std::fs::write(&os_release, content).unwrap();
+        let out = Command::new("/bin/sh")
+            .arg(release.dir.file("install.sh"))
+            .env("PATH", &tools)
+            .env("SPORE_INSTALL_DIR", release.install_dir())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{content}: {stderr}");
+        assert!(
+            stderr.starts_with("install.sh: needs ssh-keygen")
+                && stderr.lines().count() == 1
+                && stderr.contains(why),
+            "{content}: {stderr}"
+        );
+    }
+    assert!(!release.install_dir().exists());
+}
