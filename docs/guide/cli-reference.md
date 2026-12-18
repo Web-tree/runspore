@@ -107,6 +107,7 @@ Guide: [External and asynchronous steps](external-steps.md).
 | --- | --- |
 | `spore --version` | Reports the software version |
 | `spore capabilities` | Reports version, contract versions, action kinds, async support, result channels, and component worlds |
+| `spore completions SHELL` | Prints the shell completion script for `bash`, `zsh`, `fish`, `elvish`, or `powershell` |
 | `spore migrate` | Explicitly upgrades an older supported database schema; refuses incompatible versions or live workers from another version |
 
 Guide: [Projects and settings](project-settings.md#upgrade-the-cli-and-database).

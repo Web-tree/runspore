@@ -51,6 +51,7 @@ marked **0.2** below are new since 0.1.
 | `step show [<runId>]` | **0.2.** Describes the step the run is at, without claiming, probing or changing anything (§What a run needs) |
 | `workflows` | **0.2.** Lists the workflows `start` takes by name, each with its folder and the schema of its input |
 | `capabilities` | **0.2.** Prints what this `spore` runs: its version, the version of each contract, and its capability set (§Capabilities) |
+| `completions <shell>` | Prints the completion script of `spore` for `bash`, `zsh`, `fish`, `elvish` or `powershell` on stdout. Reads no database. With `--json`: `{"shell", "script"}`. Another shell is a usage error (exit 2) |
 | `migrate` | **0.2.** Upgrades a database an earlier 0.2 `spore` wrote to this `spore`'s schema; refused while a worker of another `spore` uses it (§Databases from another version) |
 
 A `<workflow>` is a workflow folder or its `workflow.dot`, which is built in memory

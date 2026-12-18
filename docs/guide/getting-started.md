@@ -15,8 +15,10 @@ curl -fsSL https://raw.githubusercontent.com/Web-tree/runspore/main/install.sh |
 
 The installer targets macOS and Linux on arm64 and x86_64; on Windows, run it in WSL.
 It needs `curl`, `tar`, `ssh-keygen` with SSH signature verification, and `sha256sum`
-or `shasum`. It checks the checksum file's signature and the archive's checksum before
-installing the newest release to `~/.local/bin`. If an authenticated `gh` CLI is
+or `shasum`. Minimal Linux images often leave `ssh-keygen` out; the installer then
+names the package to add, such as `openssh-client` on Debian and Ubuntu or
+`openssh-clients` on Fedora. It checks the checksum file's signature and the
+archive's checksum before installing the newest release to `~/.local/bin`. If an authenticated `gh` CLI is
 available, it also verifies the build attestation.
 
 Run the same command again to update: it replaces the installed `spore` with the
@@ -57,17 +59,25 @@ native C compiler for the bundled SQLite. No WebAssembly target is needed: the
 published crate carries the kernel component the release builds. Cargo puts `spore`
 in `~/.cargo/bin`.
 
-Make sure the installation directory is on `PATH`, then check the installation:
+### cargo binstall
 
 ```sh
-spore --version
-spore capabilities
-spore --help
+cargo binstall runspore
 ```
 
-`--version` identifies the installed software. `capabilities` reports its contract
-versions, action kinds, and asynchronous result channels. This guide uses the
-`runspore/0.2` workflow dialect; the software version is a separate number.
+[cargo-binstall](https://github.com/cargo-bins/cargo-binstall) installs the release
+archive for your machine from GitHub instead of building it, into `~/.cargo/bin`.
+It does not check the release key's signature; use the release installer for that.
+
+### mise
+
+```sh
+mise use -g github:Web-tree/runspore
+```
+
+[mise](https://mise.jdx.dev) installs the release archive from GitHub and puts `spore`
+on `PATH` wherever mise is activated. Like cargo binstall, it does not check the
+release key's signature. Update with `mise up github:Web-tree/runspore`.
 
 ### From source
 
@@ -83,8 +93,57 @@ cd runspore
 cargo install --path crates/runspore-cli --locked
 ```
 
-Cargo puts the executable in `~/.cargo/bin` by default. Make sure that directory is
-on `PATH`.
+Cargo puts the executable in `~/.cargo/bin` by default.
+
+### Check the installation
+
+Make sure the installation directory is on `PATH`, then check the installation:
+
+```sh
+spore --version
+spore capabilities
+spore --help
+```
+
+`--version` identifies the installed software. `capabilities` reports its contract
+versions, action kinds, and asynchronous result channels. This guide uses the
+`runspore/0.2` workflow dialect; the software version is a separate number.
+
+### Shell completions
+
+`spore completions SHELL` prints the completion script for `bash`, `zsh`, `fish`,
+`elvish`, or `powershell`. Install it where your shell loads completions, for example:
+
+```sh
+# bash, with the bash-completion package
+mkdir -p ~/.local/share/bash-completion/completions
+spore completions bash > ~/.local/share/bash-completion/completions/spore
+
+# zsh: then add `fpath=(~/.zfunc $fpath)` before `compinit` in ~/.zshrc
+mkdir -p ~/.zfunc
+spore completions zsh > ~/.zfunc/_spore
+
+# fish
+spore completions fish > ~/.config/fish/completions/spore.fish
+```
+
+Run the command again after an update, so new commands and options complete.
+
+### Uninstall
+
+Remove `spore` the way you installed it:
+
+| Installed with | Remove with |
+| --- | --- |
+| Release installer | `rm ~/.local/bin/spore`, or the file in your `SPORE_INSTALL_DIR` |
+| Homebrew | `brew uninstall runspore` |
+| crates.io, cargo binstall, or from source | `cargo uninstall runspore` |
+| mise | `mise unuse -g github:Web-tree/runspore`, then `mise uninstall --all github:Web-tree/runspore` |
+
+Removing the binary keeps your runs. Shared databases are under `~/.spore/`
+(`$SPORE_HOME`), and a project's `.spore/` folder holds its workflows and any
+project database; delete them only if you no longer need those runs. Remove any
+completion script you installed.
 
 ## Create a project
 

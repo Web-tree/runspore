@@ -111,7 +111,9 @@ curl -fsSL https://raw.githubusercontent.com/Web-tree/runspore/main/install.sh |
 ```
 
 It needs `curl`, `tar`, `ssh-keygen` (OpenSSH 8.1 or newer) and `sha256sum` or
-`shasum`. In order, it:
+`shasum`. Without `ssh-keygen` it names the package holding it when `/etc/os-release`
+names a distribution it knows: `openssh-client` (Debian, Ubuntu), `openssh-clients`
+(Fedora, RHEL, openSUSE), `openssh-keygen` (Alpine) or `openssh` (Arch). In order, it:
 
 1. Refuses to run when its pinned key is not an `ssh-ed25519` key line.
 2. Picks the archive for the machine from `uname -s` and `uname -m`: `Darwin` or
@@ -298,4 +300,20 @@ throwaway key pinned into a copy of `install.sh`:
   by another key; a missing signature; a failing attestation check when `gh` is
   present and signed in;
 - `install.sh` with no key pinned refuses to run;
+- a `SHA256SUMS` with two lines for the archive is refused;
+- without `ssh-keygen`, `install.sh` refuses with the package to install for each
+  distribution it knows, and without one for any other;
 - the pinned line in the README and in §4 equals the one in `install.sh`.
+
+## 10. The install check
+
+`.github/workflows/install-check.yml` installs the newest release every day, and when
+run by hand, through each route the install guide names: `install.sh`, Homebrew,
+`cargo binstall`, mise, on Linux and macOS, and `cargo install` on Linux. Each must
+install a `spore` whose `--version` names that release and whose `capabilities` runs.
+A route that installs another version fails the check, except in the release's first
+12 hours, when it only warns: the Homebrew tap follows a release within six hours.
+
+It checks what users get, not the checkout, so it is not a check of a change. A failed
+run is the signal that a release reached some routes and not others, as 0.12.0 reached
+GitHub and Homebrew but not crates.io.

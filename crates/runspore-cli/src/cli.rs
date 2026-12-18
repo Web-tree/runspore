@@ -232,6 +232,11 @@ pub enum Command {
     /// Upgrade a database an earlier 0.2 spore wrote to this spore's schema. Refused
     /// while a worker of another spore uses it.
     Migrate,
+    /// Print the shell completion script for bash, zsh, fish, elvish or powershell.
+    Completions {
+        /// The shell to complete in.
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Subcommand)]
@@ -454,6 +459,7 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
         }
         Command::Explain { code } => return explain(code.as_deref()),
         Command::Capabilities => return capabilities(),
+        Command::Completions { shell } => return completions(*shell),
         Command::Workflows => return workflows(&cwd),
         Command::Build {
             folder,
@@ -530,6 +536,7 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
         | Command::Validate { .. }
         | Command::Explain { .. }
         | Command::Capabilities
+        | Command::Completions { .. }
         | Command::Workflows
         | Command::Migrate
         | Command::Build { .. }
@@ -722,6 +729,19 @@ fn registry() -> ActivityRegistry {
 /// engine offers.
 fn machine() -> Machine {
     Machine::here().offering(registry().capabilities())
+}
+
+fn completions(shell: clap_complete::Shell) -> Result<Output, Fail> {
+    use clap::CommandFactory;
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "spore", &mut script);
+    Ok(Output {
+        json: json!({"shell": shell.to_string(), "script": String::from_utf8_lossy(&script)}),
+        text: String::new(),
+        raw: Some(script),
+        stderr: String::new(),
+        exit: 0,
+    })
 }
 
 /// `spore capabilities`: the version, the contract versions, and the capability set

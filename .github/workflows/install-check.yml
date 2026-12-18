@@ -1,0 +1,93 @@
+# Checks what users get from each install route, not this checkout, so it runs on a
+# schedule rather than on a change (spec/release.md section 10).
+name: install-check
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      fresh: ${{ steps.release.outputs.fresh }}
+    steps:
+      # A route may trail a release: the Homebrew tap follows within six hours. For the
+      # first 12 hours an older version only warns.
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r tag published < <(gh release view -R "$GITHUB_REPOSITORY" --json tagName,publishedAt --jq '"\(.tagName) \(.publishedAt)"')
+          age=$(( $(date +%s) - $(date -d "$published" +%s) ))
+          fresh=false
+          [ "$age" -lt 43200 ] && fresh=true
+          echo "version=${tag#v}" >>"$GITHUB_OUTPUT"
+          echo "fresh=$fresh" >>"$GITHUB_OUTPUT"
+          echo "newest release $tag, published $published (fresh: $fresh)"
+
+  install:
+    needs: latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        route: [install.sh, homebrew, cargo-binstall, mise, cargo-install]
+        exclude:
+          # The slowest route builds the same source on either system; Linux is enough.
+          - os: macos-latest
+            route: cargo-install
+    name: ${{ matrix.route }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.latest.outputs.version }}
+      FRESH: ${{ needs.latest.outputs.fresh }}
+      ROUTE: ${{ matrix.route }}
+    steps:
+      - name: Install
+        run: |
+          case $ROUTE in
+          install.sh)
+            curl -fsSL https://raw.githubusercontent.com/Web-tree/runspore/main/install.sh | sh
+            echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+            ;;
+          homebrew)
+            if [ "$RUNNER_OS" = Linux ]; then
+              eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+            fi
+            brew install web-tree/tap/runspore
+            dirname "$(brew --prefix)/bin/spore" >>"$GITHUB_PATH"
+            ;;
+          cargo-binstall)
+            curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
+            cargo binstall -y runspore
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            ;;
+          mise)
+            curl -fsSL https://mise.run | sh
+            "$HOME/.local/bin/mise" use -g github:Web-tree/runspore
+            "$HOME/.local/bin/mise" where github:Web-tree/runspore >>"$GITHUB_PATH"
+            ;;
+          cargo-install)
+            cargo install runspore --locked
+            echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            ;;
+          esac
+      - name: Check the version
+        run: |
+          got=$(spore --version)
+          echo "$ROUTE installed: $got ($(command -v spore))"
+          spore capabilities >/dev/null
+          if [ "$got" != "spore $VERSION" ]; then
+            if [ "$FRESH" = true ]; then
+              echo "::warning::$ROUTE installs $got; the newest release is $VERSION, published under 12 hours ago"
+            else
+              echo "::error::$ROUTE installs $got; the newest release is $VERSION"
+              exit 1
+            fi
+          fi
