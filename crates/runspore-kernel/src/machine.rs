@@ -382,12 +382,28 @@ impl<'a> Machine<'a> {
                         None => return Ok(()),
                     }
                 }
-                Node::Complete { output } => {
-                    if let Some(output) = self.evaluate(output, "output", node_id, from)? {
-                        self.state.status = RunStatus::Completed;
-                        self.state.result = Some(RunResult::Output(output));
-                        self.state.position = None;
+                Node::Complete { output, outcome } => {
+                    let Some(output) = self.evaluate(output, "output", node_id, from)? else {
+                        return Ok(());
+                    };
+                    let ending = node.ending().unwrap_or(OUTCOME_OK);
+                    let schema = self.graph.ending_schema(ending);
+                    if let Some(Err(misfit)) =
+                        schema.map(|schema| runspore_schema::fit(ending, schema, &output))
+                    {
+                        self.terminate(node_error(
+                            code::OUTPUT_INVALID,
+                            &misfit.message(),
+                            node_id,
+                            misfit.details(),
+                        ));
+                        return Ok(());
                     }
+                    self.state.status = RunStatus::Completed;
+                    self.state.result = Some(RunResult::Output(output));
+                    // `ok` is the default: the state never spells it.
+                    self.state.outcome = outcome.clone().filter(|o| o != OUTCOME_OK);
+                    self.state.position = None;
                     return Ok(());
                 }
                 Node::Fail { error } => {

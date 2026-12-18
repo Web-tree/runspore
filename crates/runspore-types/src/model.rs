@@ -37,6 +37,9 @@ pub const OUTCOME_EXHAUSTED: &str = "exhausted";
 /// Outcome of a success result or a signal that names none.
 pub const OUTCOME_OK: &str = "ok";
 pub const OUTCOME_RECEIVED: &str = "received";
+/// Reserved by SWL (its `parallel` profile) for a join whose inputs were not met. No
+/// Runspore node routes it yet; a workflow's `outcomes` may not list it (W16).
+pub const OUTCOME_UNMET: &str = "unmet";
 
 pub const MAX_NODES: usize = 256;
 pub const MAX_BUFFERED_SIGNALS: usize = 64;
@@ -123,6 +126,18 @@ pub struct Workflow {
         skip_serializing_if = "Option::is_none"
     )]
     pub on_intervention: Option<OnIntervention>,
+    /// 0.2: the outcomes a run may end with, each the `outcome` of a `complete` node
+    /// (W16). Absent means `["ok"]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcomes: Option<Vec<String>>,
+    /// 0.2: the schema a run's output must fit, per ending outcome. The kernel checks
+    /// a `complete` node's output against it (§7.4, *Complete*).
+    #[serde(
+        default,
+        rename = "outputSchemas",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub output_schemas: Option<BTreeMap<String, Value>>,
 }
 
 /// A workflow's `onIntervention`: an action of the workflow, and the params it gets,
@@ -224,6 +239,9 @@ pub enum Node {
         /// Mapping evaluated against the run context to build the run output.
         #[serde(default)]
         output: Value,
+        /// 0.2: the outcome the run ends with here. Absent means `ok`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
     },
     Fail {
         error: ErrorInfo,
@@ -236,6 +254,15 @@ impl Node {
         match self {
             Node::Activity { outcomes, .. } | Node::AwaitSignal { outcomes, .. } => Some(outcomes),
             Node::Complete { .. } | Node::Fail { .. } => None,
+        }
+    }
+
+    /// The outcome a run ends with at this node: a `complete` node's `outcome`, `ok`
+    /// when it names none; `None` for any other node.
+    pub fn ending(&self) -> Option<&str> {
+        match self {
+            Node::Complete { outcome, .. } => Some(outcome.as_deref().unwrap_or(OUTCOME_OK)),
+            _ => None,
         }
     }
 
@@ -368,6 +395,10 @@ pub struct State {
     /// Signals accepted but not yet consumed, in acceptance order.
     pub signals: Vec<BufferedSignal>,
     pub result: Option<RunResult>,
+    /// The outcome a completed run ended with, when its `complete` node names one;
+    /// absent means `ok`. Absent in every other state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
     #[serde(with = "u64_str")]
     pub last_sequence: u64,
     /// Logical time: the maximum accepted time seen so far. Never decreases.
@@ -387,6 +418,14 @@ pub enum RunStatus {
     NeedsIntervention,
     Completed,
     Failed,
+}
+
+impl State {
+    /// The outcome a completed run ended with, `ok` when the state names none; `None`
+    /// for a run that is not completed.
+    pub fn ending(&self) -> Option<&str> {
+        (self.status == RunStatus::Completed).then(|| self.outcome.as_deref().unwrap_or(OUTCOME_OK))
+    }
 }
 
 impl RunStatus {
@@ -686,6 +725,8 @@ pub mod code {
     pub const ACTIVITY_ATTEMPTS_EXHAUSTED: &str = "activity.attempts-exhausted";
     pub const ACTIVITY_FAILED: &str = "activity.failed";
     pub const OPERATOR_FAILED: &str = "operator.failed";
+    /// 0.2: a `complete` node's output does not fit its outcome's schema.
+    pub const OUTPUT_INVALID: &str = "output.invalid";
 }
 
 #[cfg(test)]
@@ -798,6 +839,7 @@ mod tests {
                 node_id: None,
                 details: Value::Null,
             })),
+            outcome: None,
             last_sequence: 3,
             last_accepted_at_ms: 1_700_000_000_000,
         };

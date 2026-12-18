@@ -1448,6 +1448,7 @@ dependencies = [
 name = "runspore-kernel"
 version = "0.13.0"
 dependencies = [
+ "runspore-schema",
  "runspore-trace",
  "runspore-types",
  "serde",

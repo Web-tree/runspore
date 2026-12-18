@@ -1,0 +1,9 @@
+── Workflow schema file that is not JSON ── workflow.schema-file-not-json/settings.json:4  workflow.schema-file-not-json
+The schema file "schemas/approved.json" for the outcome "approved" of workflow "review" is not JSON that spore can read.
+
+  4 │   "outputSchemas": { "approved": "schemas/approved.json" },
+    │                                  ^^^^^^^^^^^^^^^^^^^^^^^
+
+To fix: make it a JSON object, with whole numbers only.
+
+1 problem in review. Nothing was run.

@@ -54,6 +54,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`dot.no-way-out`](dot.no-way-out.md) | problem | No way to an end |
 | [`dot.number-id`](dot.number-id.md) | problem | Unquoted number |
 | [`dot.old-dialect`](dot.old-dialect.md) | problem | Old dialect |
+| [`dot.outcome-not-complete`](dot.outcome-not-complete.md) | problem | Outcome on a step that is not a complete step |
 | [`dot.repeated-arrow`](dot.repeated-arrow.md) | problem | Two arrows for one outcome |
 | [`dot.repeated-attribute`](dot.repeated-attribute.md) | problem | Attribute given twice |
 | [`dot.syntax`](dot.syntax.md) | problem | DOT syntax |
@@ -130,3 +131,12 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`spore.broken-message`](spore.broken-message.md) | problem | spore made a broken message |
 | [`spore.missed-check`](spore.missed-check.md) | problem | spore missed a check |
 | [`spore.unworded-shape`](spore.unworded-shape.md) | problem | spore has no words for a shape problem |
+| [`workflow.bad-outcome`](workflow.bad-outcome.md) | problem | Workflow outcome that is not an outcome name |
+| [`workflow.no-outcomes`](workflow.no-outcomes.md) | problem | Workflow with an empty "outcomes" |
+| [`workflow.repeated-outcome`](workflow.repeated-outcome.md) | problem | Workflow outcome listed twice |
+| [`workflow.reserved-outcome`](workflow.reserved-outcome.md) | problem | Workflow outcome spore keeps for itself |
+| [`workflow.schema-file-not-json`](workflow.schema-file-not-json.md) | problem | Workflow schema file that is not JSON |
+| [`workflow.schema-outside-subset`](workflow.schema-outside-subset.md) | problem | Workflow schema outside what spore checks |
+| [`workflow.schema-unknown-outcome`](workflow.schema-unknown-outcome.md) | problem | Schema for an outcome the workflow does not end with |
+| [`workflow.undeclared-outcome`](workflow.undeclared-outcome.md) | problem | Complete step ending with an outcome the workflow does not list |
+| [`workflow.unended-outcome`](workflow.unended-outcome.md) | problem | Workflow outcome no complete step ends with |

@@ -1,0 +1,10 @@
+── Workflow with an empty "outcomes" ── workflow.no-outcomes/settings.json:3  workflow.no-outcomes
+Workflow "release" lists no outcomes in "outcomes", so a run of it has no way to end.
+
+  2 │   "format": "runspore.workflow/0.2",
+  3 │   "outcomes": [],
+    │   ^^^^^^^^^^
+
+To fix: remove the empty list, so the workflow ends with "ok", or list the outcomes its complete steps end with.
+
+1 problem in release. Nothing was run.

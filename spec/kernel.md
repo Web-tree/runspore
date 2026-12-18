@@ -44,6 +44,7 @@ The rules marked 0.2 so far:
 | Loop limits: `loopLimits`, the reserved outcome `exhausted`, `streaks`, *Route* | §2 (W07–W09, W12), §3, §7.4 | documents in format `runspore.workflow/0.2`, under either semantics |
 | Every node is reachable from `start`, and an end from every node | §2 (W14, W15) | documents in format `runspore.workflow/0.2`, under either semantics |
 | Activity nodes may carry `params`; the operators `$if`, `$uuid`, `$json`, `$join` | §2 (W01, W10), §4, §7.4 | documents in format `runspore.workflow/0.2`, under either semantics |
+| Named endings: `outcomes` and `outputSchemas` at top level, `outcome` on a `complete` node, the state's `outcome`, the check of a run's output | §2 (W01, W16), §3, §7.4 | documents in format `runspore.workflow/0.2`, under either semantics |
 
 ## 1. Canonical data
 
@@ -121,12 +122,14 @@ of their IDs; the first violation is reported.
 | W13 | 0.2: `outputSchemas` (below) is non-empty; each key is an outcome the node produces, one of its action's `outcomes` for an activity node or a key of its `outcomes` for an await-signal node, and never `failed` or `exhausted`; each value is a JSON object. Await-signal nodes that wait for the same `signal` declare equal schemas, or none, for every outcome they both route |
 | W14 | (0.2) Every node is reachable from `start` by following `outcomes` |
 | W15 | (0.2) From every node, following `outcomes` reaches a `complete` or `fail` node |
+| W16 | (0.2) Endings: `outcomes` is non-empty, unique, matches the outcome pattern and holds none of `failed`, `exhausted` and `unmet` (which SWL reserves); each `complete` node's `outcome` (`ok` when absent) is one of `outcomes` (`["ok"]` when absent); each outcome a written `outcomes` lists is some `complete` node's; `outputSchemas` is non-empty, each key one of `outcomes` and each value a JSON object |
 
 A violation is `invalid-input` / `workflow.invalid`; its details name the node. An
 action with effect `reconcilable` is `incompatible-version` /
 `workflow.unsupported-effect`, checked as part of W07. In a `runspore.workflow/0.1`
-document, a node that carries `outputSchemas` or `params`, or a document that carries
-`inputSchema`, violates W01.
+document, a node that carries `outputSchemas` or `params`, a `complete` node that
+carries `outcome`, or a document that carries `inputSchema`, `outcomes` or
+`outputSchemas`, violates W01.
 
 **Params (0.2).** An `activity` node of a `runspore.workflow/0.2` document may carry
 `params`: a mapping (§4) saying how the node sets up its action, kept apart from
@@ -170,6 +173,29 @@ against the subset (`workflow.invalid-schema`). `{"$outputSchemas": {}}` left in
 mapping is a `$` key, so W10 already refuses it. `exhausted` takes no schema: the
 output it records is the real result's, which fits that outcome's schema.
 
+**Endings (0.2).** A `runspore.workflow/0.2` document may declare how a run of it can
+end, as an action declares how a step can: `outcomes` at top level, a list of outcome
+names (default `["ok"]`), and `outcome` on each `complete` node, the one the run ends
+with there (default `ok`). `outputSchemas` at top level maps an outcome of `outcomes`
+to the schema the run's output must fit when it ends with it ([schema.md](schema.md)).
+These are the definition members of the SWL `subworkflows` profile (its §2, rules S2
+to S6), so that a caller can route on how a workflow ended. W16 checks them; an
+`outcome` on another kind of node does not decode. A run records its ending outcome
+in the state (§3), and unlike a node's `outputSchemas`, the kernel reads the
+workflow's: *Complete* checks the run's output against its ending's schema (§7.4),
+because the kernel, not a host, computes that output. A document without these
+fields gives the same decisions, byte for byte, as before they existed.
+
+```json
+"outcomes": ["approved", "withdrawn"],
+"outputSchemas": {"approved": {"type": "object", "required": ["reviewer"]}},
+"nodes": {
+  "approved":  {"kind": "complete", "outcome": "approved",
+                "output": {"reviewer": {"$get": ["from", "output", "reviewer"]}}},
+  "withdrawn": {"kind": "complete", "outcome": "withdrawn"}
+}
+```
+
 **Input schema (0.2).** A `runspore.workflow/0.2` document may carry `inputSchema` at
 top level: a JSON object, the schema a run's input must fit ([schema.md](schema.md)
 §4). It is part of the document, so the package digest covers it: two workflows that
@@ -206,7 +232,11 @@ invocation keeps the error that made it stuck in `error`; no other invocation ha
 of a 0.1 document is `state.invalid`.
 
 `nodes[id]` holds the latest result of a node: `{visit, outcome, output}`. A later
-visit replaces it. `visits[id]` counts admitted entries.
+visit replaces it.
+
+`outcome` (0.2) is the outcome a `completed` run ended with, when the `complete` node
+it ended at names one other than `ok`; absent, the run ended `ok`. No other state has it: a snapshot
+with an `outcome` and a status other than `completed` is `state.invalid`. `visits[id]` counts admitted entries.
 
 `streaks` (0.2) maps a node ID to `{outcome, count}`: the limited outcome the node
 routed last and how many times in a row (*Route*, §7.4). An entry exists only for a
@@ -463,8 +493,12 @@ the state reacts to it. No diagnostic is emitted.
      its payload carries `params` only when the node has them. Stop.
    - `await-signal`: set `position`, status `waiting`, clear `invocation`. *Consume*;
      if it routed, continue this loop with the target node, else stop.
-   - `complete`: evaluate `output`; status `completed`, `result = {output}`, clear
-     `position`. Stop.
+   - `complete`: evaluate `output`. (0.2) When the workflow's `outputSchemas` has a
+     schema for the node's `outcome` (`ok` when absent) and the output does not fit it
+     ([schema.md](schema.md) §3): terminal `failed` with `output.invalid`, `nodeId`
+     set to this node, and details `{outcome, errors}` as a host gives them. Else
+     status `completed`, `result = {output}`, `outcome` set to the node's `outcome`
+     when it has one other than `ok`, clear `position`. Stop.
    - `fail`: status `failed`, `result = {error}` with `nodeId` set to this node, clear
      `position`. Stop.
 
@@ -606,8 +640,8 @@ and `runspore.workflow/0.2`, and require the same expectations, so a 0.1 documen
 accepted. The exceptions are the traces of a rule that names a format, which must change:
 the three 0.1 traces above, where a 0.2 step is stuck, which the `14*` traces pin, and
 the 0.2 traces of `from`, `$get` `default`, the stuck step, `outputSchemas`, loop limits,
-W12, W14, W15, `params` and the operators, and the 0.1 trace that refuses `params`
-(W01).
+W12, W14, W15, `params` and the operators, endings, and the 0.1 trace that refuses
+`params` (W01).
 
 The loop-limit traces: the limit used up takes `exhausted` with the real result
 recorded; another outcome resets the streak; taking `exhausted` resets it; a signal
@@ -631,3 +665,9 @@ operands is `workflow.invalid` (W10), and so is `params` in a 0.1 document (W01)
 schemas route as if no schema were declared, and two await-signal nodes that wait for
 one signal with different schemas for an outcome both route are `workflow.invalid`
 (W13).
+
+Endings have their own (`18*`): a run ending at a `complete` node with an `outcome`
+records it beside its output, the outcome having no schema; an output that does not
+fit its ending's schema ends the run `failed` with `output.invalid` and no outcome;
+and an outcome `outcomes` lists that no `complete` node ends with is
+`workflow.invalid` (W16).

@@ -17,6 +17,9 @@ use serde_json::{Map, Value};
 pub const ROOT_LEVEL: usize = 5;
 /// The level of the input schema's root object in a package: the package, the schema.
 pub const INPUT_LEVEL: usize = 2;
+/// The level of the root object of a workflow's output schema, one per ending, in a
+/// package: the package, `outputSchemas`, the schema.
+pub const ENDING_LEVEL: usize = 3;
 /// The largest result a step may report, in bytes; a schema must admit a smaller value.
 pub const MAX_RESULT_BYTES: u64 = 65_536;
 /// The most errors one check reports.

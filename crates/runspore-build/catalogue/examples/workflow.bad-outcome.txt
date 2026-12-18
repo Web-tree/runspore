@@ -1,0 +1,9 @@
+── Workflow outcome that is not an outcome name ── workflow.bad-outcome/settings.json:3  workflow.bad-outcome
+Outcome "Withdrawn" of workflow "review" is not an outcome name; an outcome has lowercase letters, digits and "-", and starts with a letter or digit.
+
+  3 │   "outcomes": ["approved", "Withdrawn"],
+    │                            ^^^^^^^^^^^
+
+To fix: rename it with those characters only.
+
+1 problem in review. Nothing was run.

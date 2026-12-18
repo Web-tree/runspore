@@ -1,0 +1,10 @@
+── Schema for an outcome the workflow does not end with ── workflow.schema-unknown-outcome/settings.json:6  workflow.schema-unknown-outcome
+Workflow "review" has an output schema for "expired", an outcome it does not list in "outcomes".
+
+  5 │     "approved": { "type": "object" },
+  6 │     "expired": { "type": "object" }
+    │     ^^^^^^^^^
+
+To fix: rename it to an outcome the workflow lists, or remove it.
+
+1 problem in review. Nothing was run.

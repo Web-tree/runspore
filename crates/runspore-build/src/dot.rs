@@ -64,7 +64,7 @@ impl Spot {
     }
 
     /// A text edit replacing this spot.
-    fn replace(self, text: impl Into<String>) -> Edit {
+    pub fn replace(self, text: impl Into<String>) -> Edit {
         let (end_line, end_col) = self.end.unwrap_or((self.line, self.col + self.len));
         Edit::Dot(TextEdit {
             line: self.line,
@@ -732,6 +732,9 @@ impl Parser {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub kind: &'static str,
+    /// The `outcome` attribute, and where its value is: the outcome a complete step
+    /// ends with.
+    pub outcome: Option<(String, Spot)>,
     /// The node's first mention.
     pub spot: Spot,
     pub mentions: Vec<Spot>,
@@ -902,6 +905,7 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
         nodes: BTreeMap::new(),
         order: Vec::new(),
         kinds: BTreeMap::new(),
+        outcomes: BTreeMap::new(),
         start: None,
         dialect: None,
         unsure: BTreeSet::new(),
@@ -930,6 +934,7 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
                 for a in attrs {
                     match a.name.as_str() {
                         "kind" => checker.kind(&id, &a),
+                        "outcome" => checker.outcome(&id, &a),
                         _ => checker.not_render(&a, "a step"),
                     }
                 }
@@ -984,6 +989,20 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
             node.kind = kind;
         }
     }
+    for (id, (outcome, spot)) in std::mem::take(&mut checker.outcomes) {
+        let Some(node) = nodes.get_mut(&id) else {
+            continue;
+        };
+        if node.kind == "complete" {
+            node.outcome = Some((outcome, spot));
+        } else if !checker.unsure.contains(&id) {
+            checker.found.push(
+                Diagnostic::new("dot.outcome-not-complete", spot.at().of_step(&id))
+                    .arg("outcome", Arg::computed(outcome))
+                    .arg("kind", Arg::computed(node.kind.to_string())),
+            );
+        }
+    }
     let graph = Graph {
         name,
         start: checker.start.take(),
@@ -1006,6 +1025,8 @@ struct Checker<'a> {
     nodes: BTreeMap<String, Node>,
     order: Vec<String>,
     kinds: BTreeMap<String, (&'static str, usize)>,
+    /// Each step's `outcome` attribute and where its value is.
+    outcomes: BTreeMap<String, (String, Spot)>,
     start: Option<(String, Spot)>,
     dialect: Option<Attr>,
     unsure: BTreeSet<String>,
@@ -1081,6 +1102,7 @@ impl Checker<'_> {
             id.to_string(),
             Node {
                 kind: "activity",
+                outcome: None,
                 spot,
                 mentions: vec![spot],
             },
@@ -1123,6 +1145,7 @@ impl Checker<'_> {
         let home = match name {
             "dialect" | "start" => Some("the graph"),
             "kind" => Some("a step"),
+            "outcome" => Some("a complete step"),
             "on" => Some("an arrow"),
             _ => None,
         };
@@ -1136,7 +1159,7 @@ impl Checker<'_> {
                 let known = RENDER
                     .iter()
                     .copied()
-                    .chain(["kind", "on", "start", "dialect"]);
+                    .chain(["kind", "outcome", "on", "start", "dialect"]);
                 match closest(name, known) {
                     Some(near) => Diagnostic::new("dot.attribute-typo", a.spot.at())
                         .arg("attribute", attribute)
@@ -1185,6 +1208,18 @@ impl Checker<'_> {
             }
         }
         self.kinds.insert(id.to_string(), (kind, a.spot.line));
+    }
+
+    /// A step's `outcome`; a second one that differs is a repeated attribute.
+    fn outcome(&mut self, id: &str, a: &Attr) {
+        match self.outcomes.get(id) {
+            Some((prev, _)) if *prev != a.value => self.repeated(a),
+            Some(_) => {}
+            None => {
+                self.outcomes
+                    .insert(id.to_string(), (a.value.clone(), a.value_spot));
+            }
+        }
     }
 
     /// The start: present, and a node of the graph; node IDs are well formed.

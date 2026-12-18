@@ -61,6 +61,16 @@ pub struct Settings {
     #[serde(default, rename = "onIntervention")]
     #[schemars(with = "OnIntervention")]
     pub on_intervention: Option<OnIntervention>,
+    /// How a run can end: the outcomes its complete steps end with, each named by a
+    /// step's `outcome` in `workflow.dot`. Default `["ok"]`.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>")]
+    pub outcomes: Option<Vec<String>>,
+    /// By outcome, the schema the run's output fits when it ends with it, inline or
+    /// as the path of a JSON file.
+    #[serde(default, rename = "outputSchemas")]
+    #[schemars(with = "BTreeMap<String, SchemaOrFile>", extend("minProperties" = 1))]
+    pub output_schemas: Option<BTreeMap<String, Value>>,
 }
 
 /// The action spore runs each time a run needs intervention or ends failed, to tell
@@ -997,9 +1007,11 @@ fn unexpected_key(value: &Value, at: &str, key: &str, schema_path: &str) -> Diag
         ([], "name" | "start") => Diagnostic::new("settings.from-dot", At::key(&child))
             .arg("key", Arg::Key(child.clone()))
             .fix(remove()),
-        (["nodes", _], "kind" | "outcomes") => Diagnostic::new("node.from-dot", At::key(&child))
-            .arg("key", Arg::Key(child.clone()))
-            .fix(remove()),
+        (["nodes", _], "kind" | "outcomes" | "outcome") => {
+            Diagnostic::new("node.from-dot", At::key(&child))
+                .arg("key", Arg::Key(child.clone()))
+                .fix(remove())
+        }
         (["actions", action], _) if step_fields.contains(&k) => {
             Diagnostic::new("action.step-field", At::key(&child))
                 .arg("key", Arg::Key(child.clone()))

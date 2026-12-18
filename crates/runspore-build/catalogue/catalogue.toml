@@ -1228,3 +1228,94 @@ title = '''spore has no words for a shape problem'''
 message = '''spore found a shape problem at {place} of {file} that it has no words for, please report it.'''
 fix = '''compare it with the schema at https://raw.githubusercontent.com/Web-tree/runspore/main/spec/settings.schema.json, and report it at https://github.com/Web-tree/runspore/issues.'''
 args = { place = "place" }
+
+[[code]]
+code = "workflow.no-outcomes"
+severity = "problem"
+title = '''Workflow with an empty "outcomes"'''
+message = '''Workflow {workflow} lists no outcomes in "outcomes", so a run of it has no way to end.'''
+fix = '''remove the empty list, so the workflow ends with "ok", or list the outcomes its complete steps end with.'''
+example = "workflow.no-outcomes"
+
+[[code]]
+code = "workflow.reserved-outcome"
+severity = "problem"
+title = '''Workflow outcome spore keeps for itself'''
+message = '''Workflow {workflow} lists {outcome} among the outcomes it ends with, an outcome spore keeps for itself.'''
+fix = '''remove it; a run that fails ends failed, with no outcome.'''
+args = { outcome = "input" }
+example = "workflow.reserved-outcome"
+
+[[code]]
+code = "workflow.bad-outcome"
+severity = "problem"
+title = '''Workflow outcome that is not an outcome name'''
+message = '''Outcome {outcome} of workflow {workflow} is not an outcome name; an outcome has lowercase letters, digits and "-", and starts with a letter or digit.'''
+fix = '''rename it with those characters only.'''
+args = { outcome = "input" }
+example = "workflow.bad-outcome"
+
+[[code]]
+code = "workflow.repeated-outcome"
+severity = "problem"
+title = '''Workflow outcome listed twice'''
+message = '''Workflow {workflow} lists the outcome {outcome} twice.'''
+fix = '''remove the second one.'''
+args = { outcome = "input" }
+example = "workflow.repeated-outcome"
+
+[[code]]
+code = "workflow.undeclared-outcome"
+severity = "problem"
+title = '''Complete step ending with an outcome the workflow does not list'''
+message = '''Step {step} ends the run with the outcome {outcome}, which workflow {workflow} does not list in "outcomes".'''
+fix = '''end it with one the workflow lists: {declared}, or add {outcome} to "outcomes".'''
+why = '''a caller routes every outcome a workflow lists, so a run must not end with another.'''
+args = { outcome = "computed", declared = "computed" }
+example = "workflow.undeclared-outcome"
+
+[[code]]
+code = "workflow.unended-outcome"
+severity = "problem"
+title = '''Workflow outcome no complete step ends with'''
+message = '''Workflow {workflow} lists the outcome {outcome}, but no complete step ends with it.'''
+fix = '''remove it, or give a complete step outcome={outcome} in workflow.dot.'''
+why = '''a caller has to route every outcome a workflow lists, so each must be one a run can end with.'''
+args = { outcome = "input" }
+example = "workflow.unended-outcome"
+
+[[code]]
+code = "workflow.schema-unknown-outcome"
+severity = "problem"
+title = '''Schema for an outcome the workflow does not end with'''
+message = '''Workflow {workflow} has an output schema for {outcome}, an outcome it does not list in "outcomes".'''
+fix = '''rename it to an outcome the workflow lists, or remove it.'''
+args = { outcome = "key" }
+example = "workflow.schema-unknown-outcome"
+
+[[code]]
+code = "workflow.schema-file-not-json"
+severity = "problem"
+title = '''Workflow schema file that is not JSON'''
+message = '''The schema file {path} for the outcome {outcome} of workflow {workflow} is not JSON that spore can read.'''
+fix = '''make it a JSON object, with whole numbers only.'''
+args = { path = "input", outcome = "key" }
+example = "workflow.schema-file-not-json"
+
+[[code]]
+code = "workflow.schema-outside-subset"
+severity = "problem"
+title = '''Workflow schema outside what spore checks'''
+message = '''The schema for the outcome {outcome} of workflow {workflow} is outside what spore checks, at {keyword}: {reason}.'''
+fix = '''use only the parts of JSON Schema that spec/schema.md lists.'''
+args = { outcome = "key", keyword = "computed", reason = "code" }
+example = "workflow.schema-outside-subset"
+
+[[code]]
+code = "dot.outcome-not-complete"
+severity = "problem"
+title = '''Outcome on a step that is not a complete step'''
+message = '''Step {step} has outcome={outcome}, but its kind is {kind}; only a complete step ends the run with an outcome.'''
+fix = '''remove the attribute; the arrows out of a step, with on=, give its outcomes.'''
+args = { outcome = "computed", kind = "computed" }
+example = "dot.outcome-not-complete"

@@ -134,6 +134,10 @@ _Avoid_: give-up edge, escape edge
 The kernel's count for one node of which limited outcome it took last and how many times in a row. It is kept in the run state and starts again on any other outcome and after the exhausted arrow.
 _Avoid_: counter, loop variable
 
+**Ending outcome**:
+How a completed run ended: the `outcome` of the complete step it ended at, `ok` when that step names none. A workflow lists the ones it can end with in `outcomes`, as an action lists its outcomes, so a caller can route on them; `outputSchemas` gives each its output's shape.
+_Avoid_: exit code, result status (a run's status is `completed` whatever its ending)
+
 **Safety net**:
 The workflow-wide limits, `maxVisitsPerNode` and `maxActivations`. Reaching one fails the run; no arrow can route it.
 _Avoid_: loop limit

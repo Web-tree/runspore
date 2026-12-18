@@ -1,0 +1,9 @@
+── Workflow outcome spore keeps for itself ── workflow.reserved-outcome/settings.json:3  workflow.reserved-outcome
+Workflow "review" lists "failed" among the outcomes it ends with, an outcome spore keeps for itself.
+
+  3 │   "outcomes": ["approved", "withdrawn", "failed"],
+    │                                         ^^^^^^^^
+
+To fix: remove it; a run that fails ends failed, with no outcome.
+
+1 problem in review. Nothing was run.

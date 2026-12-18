@@ -102,6 +102,7 @@ impl Reducer for Toy {
                 invocation: None,
                 signals: Vec::new(),
                 result: None,
+                outcome: None,
                 last_sequence: 1,
                 last_accepted_at_ms: event.accepted_at_ms,
             };
