@@ -5,8 +5,7 @@
 # published, never after. A tag v* pushed by hand starts it too, and so does a manual
 # run with a tag, which makes a release again after a failed run. The push of the tag
 # release-please made starts it as well, and that run does nothing. Called with no tag
-# (every other push to main), it builds and keeps the archives as workflow artifacts only,
-# and only when the push changes what goes into them.
+# (every other push to main), it builds and keeps the archives as workflow artifacts only.
 # Once the release is published, the crates job publishes the crates `cargo install
 # runspore` builds to crates.io (spec/release.md section 7).
 # The contract is spec/release.md; a failure at any step publishes nothing.
@@ -47,8 +46,6 @@ env:
   TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
 jobs:
-  # A push to main with no release builds the archives only when it changes what goes
-  # into them (scripts/ci-changes.sh): a change to the docs alone builds nothing.
   changes:
     if: github.event_name == 'push' && github.ref_type == 'branch' && !inputs.tag
     runs-on: ubuntu-latest
@@ -63,9 +60,8 @@ jobs:
 
   build:
     needs: changes
-    # The webtree-release App made this tag, and the release-please.yml run that made it
-    # publishes it. A PR builds only when it is the release PR. A push to main with no
-    # release builds unless the changes job said `false`; if it failed, the build runs.
+    # The webtree-release App made this tag, and the release-please.yml run that made it publishes it.
+    # `!= 'false'`: a skipped or failed changes job still builds.
     if: >-
       ${{ !cancelled()
        && !(github.ref_type == 'tag' && github.actor == 'webtree-release[bot]')

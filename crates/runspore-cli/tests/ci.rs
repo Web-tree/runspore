@@ -1,7 +1,3 @@
-//! `scripts/ci-changes.sh`, which says which CI jobs a change needs: each kind of
-//! change runs the jobs that check it and no others, and every file outside `crates/`
-//! that the code names runs the tests.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,7 +11,6 @@ fn repo() -> PathBuf {
 
 const JOBS: [&str; 5] = ["test", "crates", "install", "actionlint", "build"];
 
-/// The jobs `ci-changes.sh` runs for a change to `files`.
 fn jobs(files: &[&str]) -> Vec<&'static str> {
     let mut child = Command::new("sh")
         .arg(repo().join("scripts/ci-changes.sh"))
@@ -40,7 +35,6 @@ fn jobs(files: &[&str]) -> Vec<&'static str> {
 fn each_kind_of_change_runs_the_jobs_that_check_it() {
     let rust = vec!["test", "crates", "install", "build"];
     let cases: &[(&[&str], Vec<&str>)] = &[
-        // Prose no job reads.
         (&["docs/research/callable-signature.md"], vec![]),
         (
             &["docs/adr/0001-x.md", "spec/cli.md", "CHANGELOG.md"],
@@ -52,7 +46,6 @@ fn each_kind_of_change_runs_the_jobs_that_check_it() {
             vec![],
         ),
         (&["conformance/js/run.mjs"], vec![]),
-        // Docs the tests read.
         (&["docs/codes/action.no-effect.md"], vec!["test"]),
         (
             &["docs/validation.md", "spec/settings.schema.json"],
@@ -61,17 +54,14 @@ fn each_kind_of_change_runs_the_jobs_that_check_it() {
         (&["examples/hello/workflow.dot"], vec!["test"]),
         (&["conformance/traces/x.json"], vec!["test"]),
         (&["release-please-config.json"], vec!["test"]),
-        // What tests/install.rs reads.
         (&["install.sh"], vec!["test", "install"]),
         (
             &["README.md", "spec/release.md", "LICENSE"],
             vec!["test", "install"],
         ),
-        // Scripts.
         (&["scripts/check-pr-title.sh"], vec!["test"]),
         (&["scripts/stage-crates.sh"], vec!["test", "crates"]),
         (&[".gitignore"], vec!["crates"]),
-        // Rust, manifests, the toolchain, the contracts.
         (&["crates/runspore-kernel/src/lib.rs"], rust.clone()),
         (&["crates/runspore-cli/README.md"], rust.clone()),
         (
@@ -81,7 +71,6 @@ fn each_kind_of_change_runs_the_jobs_that_check_it() {
         (&["Cargo.lock"], rust.clone()),
         (&["rust-toolchain.toml"], rust.clone()),
         (&["contracts/wit/machine/machine.wit"], rust.clone()),
-        // Workflows.
         (&[".github/workflows/pr-title.yml"], vec!["actionlint"]),
         (&[".github/workflows/install-check.yml"], vec!["actionlint"]),
         (
@@ -94,10 +83,8 @@ fn each_kind_of_change_runs_the_jobs_that_check_it() {
         ),
         (&[".github/workflows/ci.yml"], JOBS.to_vec()),
         (&["scripts/ci-changes.sh"], JOBS.to_vec()),
-        // A file the script does not know, alone or beside docs.
         (&["something-new.toml"], rust.clone()),
         (&["docs/README.md", "something new/file.txt"], rust.clone()),
-        // A change of nothing.
         (&[], vec![]),
     ];
     let mut failures = Vec::new();
@@ -125,7 +112,6 @@ fn files_it_cannot_list_run_every_job() {
     }
 }
 
-/// The string literals of a Rust file, comments left out.
 fn literals(source: &str) -> Vec<String> {
     let mut found = Vec::new();
     for line in source.lines() {
@@ -164,11 +150,7 @@ fn files_under(path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A test that reads a new file outside `crates/` needs the script to run the tests
-/// when it changes. Every literal in the crates' code that names a file or folder of
-/// the repository with a `/`, or a file at its root, after any leading `../`, is such
-/// a read; each file it names must run the tests. A folder named by a bare word, such
-/// as `join("docs")`, is not caught.
+/// Blind spot: a folder named by a bare word, such as `join("docs")`, is not caught.
 #[test]
 fn every_file_the_code_names_runs_the_tests() {
     let repo = repo();

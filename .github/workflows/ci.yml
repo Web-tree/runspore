@@ -13,10 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Which jobs the change needs (scripts/ci-changes.sh): a PR's merge commit against
-  # the base it merges into, or a push against the commit before it. The others are
-  # skipped, and a skipped job passes a required check. Each job runs unless this one
-  # said `false`, so a failure here runs everything rather than nothing.
+  # Jobs test `!= 'false'`, so a failure here runs everything; a skipped job passes a required check.
   changes:
     runs-on: ubuntu-latest
     outputs:
