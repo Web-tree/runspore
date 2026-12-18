@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/Web-tree/runspore/compare/v0.12.1...v0.13.0) (2026-12-18)
+
+
+### Features
+
+* shell completions, install.sh package hints and a daily install check ([#379](https://github.com/Web-tree/runspore/issues/379)) ([a6cafa5](https://github.com/Web-tree/runspore/commit/a6cafa5576404d5230ad89482113e193464d9b05))
+
 ## [0.12.1](https://github.com/Web-tree/runspore/compare/v0.12.0...v0.12.1) (2026-12-14)
 
 
