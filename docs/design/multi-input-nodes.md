@@ -10,7 +10,7 @@ Runspore runs the `parallel` profile for documents in the format `runspore.workf
 
 | Part | What works | Evidence |
 |---|---|---|
-| Kernel | Splits, gathers with `need`, `optional` and `losers`, `drop` steps, the outcome `unmet`, `run.cancelled` and `activity.cancel`, the statuses `stopping` and `cancelled`; state `runspore.state/0.2` | SWL kernel fixtures 83 of 84, golden traces |
+| Kernel | Splits, gathers with `need`, `optional` and `losers`, `drop` steps, the outcome `unmet`, `run.cancelled` and `activity.cancel`, the statuses `stopping` and `cancelled`; state `runspore.state/0.2` | SWL kernel fixtures 84 of 85, golden traces |
 | Build | `a -> {b c}`, the gather found by graph shape, 22 diagnostic codes | SWL DOT fixtures 17 of 17 |
 | Store, host, CLI | `activity.cancel` in `commit_turn` (S36), `status` with `positions[]` and `pending`, cancel as a kernel event, `resolve` naming a step when several are open | store conformance 36 of 36, `crates/runspore-cli/tests/parallel.rs` |
 | ml-workflow plugin | The run line names each branch and needs you when any branch does; the skills act on each branch in `positions` | `test/view.spec.ts` |

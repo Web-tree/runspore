@@ -1,6 +1,6 @@
 # SWL conformance fixtures
 
-`fixtures/` is a copy of the [SWL](https://github.com/Web-tree/spore-workflow-language) repository's `fixtures/` folder at commit `cd8cba07d4bbe3cdc7c004308d7ca78279308934` (2026-11-05, the commit that made the `parallel` profile normative). The format is SWL `spec/fixtures.md`. The files are not edited here: a fixture Runspore fails is either a non-conformance or a question for the standard, and the question goes to the SWL repository.
+`fixtures/` is a copy of the [SWL](https://github.com/Web-tree/spore-workflow-language) repository's `fixtures/` folder at commit `d8c40a3cf38ea2183916303b32cbb31bf7595f5b` (2026-12-18, which adds the trace `parallel-required-drop-unmet` to the fixtures of `cd8cba0`, the commit that made the `parallel` profile normative). The format is SWL `spec/fixtures.md`. The files are not edited here: a fixture Runspore fails is either a non-conformance or a question for the standard, and the question goes to the SWL repository.
 
 `crates/runspore-kernel/tests/swl.rs` runs the `definition` and `trace` fixtures against the native kernel. `crates/runspore-build/tests/swl_dot.rs` runs the `dot` fixtures against the build, which reads SWL-DOT as dialect `runspore/0.3`, and hands every package the build gives to the kernel, so a package the kernel would refuse fails the fixture too.
 
