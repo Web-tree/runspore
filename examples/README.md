@@ -249,3 +249,4 @@ The reference coding loop as a workflow folder: Claude implements through a plai
 `watch-a-run/` holds the two workflows of
 [docs/guide/watch-a-run.md](../docs/guide/watch-a-run.md). `headless-agent/` is the
 superseded 0.1 research example behind C04; its README says what replaced it.
+
