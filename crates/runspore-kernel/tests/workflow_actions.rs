@@ -249,3 +249,35 @@ fn every_entry_is_validated_as_a_workflow() {
         "{details}"
     );
 }
+
+/// 0.3: `release` splits after the build into the child `review`, run as a step, and a
+/// changelog step; both meet at `publish`.
+fn parallel_release() -> Value {
+    let mut root = release();
+    root["format"] = json!("runspore.workflow/0.3");
+    root["actions"]["changelog"] =
+        json!({"kind": "command", "argv": ["true"], "effect": "idempotent"});
+    root["nodes"]["build"]["outcomes"] = json!({"ok": ["changelog", "review"]});
+    root["nodes"]["changelog"] =
+        json!({"kind": "activity", "action": "changelog", "outcomes": {"ok": "publish"}});
+    root["nodes"]["review"]["outcomes"] = json!({"approved": "publish", "withdrawn": "abandon"});
+    root
+}
+
+/// A workflow action can be a branch's step, and a 0.3 entry is held to the split
+/// rules as the root is.
+#[test]
+fn a_workflow_action_can_run_in_a_branch() {
+    check(&parallel_release()).unwrap();
+
+    let mut child = review();
+    child["format"] = json!("runspore.workflow/0.3");
+    child["nodes"]["wait"]["outcomes"] = json!({"approved": ["approved", "withdrawn"]});
+    let mut root = parallel_release();
+    root["workflows"]["review"] = child;
+    let details = refusal(&root);
+    assert!(
+        details.starts_with("workflows \"review\": P"),
+        "a split whose branches end at two complete nodes: {details}"
+    );
+}

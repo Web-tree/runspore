@@ -127,7 +127,8 @@ fn every_workflow_action_code_is_a_package_the_kernel_refuses() {
             checked.report.codes()
         );
         let refused = kernel(checked.draft.as_ref().expect("the folder reads"));
-        assert!(refused.contains(&format!("{rule}:")), "{code}: {refused:?}");
+        // `W17 subworkflows.w1: …`: the rule, then the SWL code.
+        assert!(refused.contains(&format!("{rule} ")), "{code}: {refused:?}");
     }
 }
 
