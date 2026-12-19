@@ -3,7 +3,7 @@
 use runspore_types::canonical;
 use runspore_types::model::{
     code, event_kind, u64_str, ActivityResult, InvocationResolved, OnInterventionFailed,
-    RunStarted, SignalReceived,
+    RunCancelled, RunStarted, SignalReceived,
 };
 use runspore_types::reducer::{Envelope, Failure};
 use serde::de::DeserializeOwned;
@@ -16,6 +16,8 @@ pub(crate) enum Event {
     Result(ActivityResult),
     Signal(SignalReceived),
     Resolved(InvocationResolved),
+    /// 0.3: a request to end the run as `cancelled`.
+    Cancelled(RunCancelled),
     /// A record the run keeps and the state does not react to:
     /// `on-intervention.failed`.
     Noted,
@@ -24,13 +26,15 @@ pub(crate) enum Event {
 impl Event {
     /// The kind must be known and the payload must be the canonical encoding of that
     /// kind's type. The envelope's sequence and time must fit the counter domain,
-    /// because both are recorded in the snapshot.
-    pub(crate) fn decode(envelope: &Envelope) -> Result<Self, Failure> {
+    /// because both are recorded in the snapshot. `run.cancelled` is a kind of 0.3
+    /// documents only; an older document knows no such event.
+    pub(crate) fn decode(envelope: &Envelope, cancellable: bool) -> Result<Self, Failure> {
         let event = match envelope.kind.as_str() {
             event_kind::RUN_STARTED => Event::Started(payload(envelope)?),
             event_kind::ACTIVITY_RESULT => Event::Result(payload(envelope)?),
             event_kind::SIGNAL_RECEIVED => Event::Signal(payload(envelope)?),
             event_kind::INVOCATION_RESOLVED => Event::Resolved(payload(envelope)?),
+            event_kind::RUN_CANCELLED if cancellable => Event::Cancelled(payload(envelope)?),
             event_kind::ON_INTERVENTION_FAILED => {
                 payload::<OnInterventionFailed>(envelope)?;
                 Event::Noted

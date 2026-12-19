@@ -1142,6 +1142,7 @@ mod tests {
                     assert!(declared.iter().all(|o| outcomes.contains_key(o)));
                     for (outcome, target) in outcomes {
                         assert!(outcome == "failed" || declared.contains(outcome));
+                        let target = target.single().expect("the generator writes plain routes");
                         assert!(workflow.nodes.contains_key(target));
                     }
                 }
@@ -1152,17 +1153,19 @@ mod tests {
                     assert!(!outcomes.is_empty());
                     for (outcome, target) in outcomes {
                         assert!(outcome_name(outcome));
+                        let target = target.single().expect("the generator writes plain routes");
                         assert!(workflow.nodes.contains_key(target));
                     }
                 }
                 Node::Complete { .. } => {}
-                Node::Fail { error } => {
+                Node::Fail { error, .. } => {
                     let head = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
                     assert!(matches(&error.code, 64, head, |c| {
                         c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-'
                     }));
                     assert_eq!(error.node_id, None);
                 }
+                Node::Drop => panic!("the generator writes no drop node"),
             }
         }
     }
@@ -1189,7 +1192,7 @@ mod tests {
             for (id, node) in &workflow.nodes {
                 match node {
                     Node::Activity { outcomes, .. } => {
-                        if outcomes.values().any(|target| target == id) {
+                        if outcomes.values().any(|target| target.single() == Some(id)) {
                             shapes.insert("self loop");
                         }
                         if outcomes.contains_key("failed") {

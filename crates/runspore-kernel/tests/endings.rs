@@ -234,3 +234,69 @@ fn only_a_completed_snapshot_has_an_outcome() {
     );
     assert_failure(result, InvalidInput, code::STATE_INVALID);
 }
+
+/// 0.3: two branches that each wait for a review, gathered at a named ending whose
+/// output reads both arrivals.
+fn two_reviews() -> Value {
+    json!({
+        "format": "runspore.workflow/0.3",
+        "name": "two-reviews",
+        "start": "ask",
+        "outcomes": ["approved"],
+        "outputSchemas": {
+            "approved": {"type": "object", "required": ["first", "second"],
+                         "properties": {"first": {"type": "string"},
+                                        "second": {"type": "string"}}}
+        },
+        "nodes": {
+            "ask": {"kind": "await-signal", "signal": "go", "outcomes": {"ok": ["first", "second"]}},
+            "first": {"kind": "await-signal", "signal": "first", "outcomes": {"ok": "approved"}},
+            "second": {"kind": "await-signal", "signal": "second", "outcomes": {"ok": "approved"}},
+            "approved": {"kind": "complete", "outcome": "approved",
+                         "output": {"first": {"$get": ["arrivals", "first", "output", "by"]},
+                                    "second": {"$get": ["arrivals", "second", "output", "by"]}}}
+        }
+    })
+}
+
+/// A gather can be a named ending: the run completes with its outcome once both
+/// branches have arrived, and the output it builds from the arrivals is checked
+/// against that ending's schema.
+#[test]
+fn a_gather_that_is_a_named_ending_records_its_outcome() {
+    let mut run = Run::started(&two_reviews(), json!({}));
+    run.signal("go", Some("ok"), json!(null), 1_000);
+    run.signal("first", Some("ok"), json!({"by": "ana"}), 1_500);
+    assert_eq!(run.status(), "waiting");
+    run.signal("second", Some("ok"), json!({"by": "bo"}), 2_000);
+    let state = run.state();
+    assert_eq!(state["status"], json!("completed"), "{state}");
+    assert_eq!(state["outcome"], json!("approved"));
+    assert_eq!(
+        state["result"],
+        json!({"output": {"first": "ana", "second": "bo"}})
+    );
+}
+
+#[test]
+fn a_gather_whose_output_misfits_its_ending_fails_the_run() {
+    let mut run = Run::started(&two_reviews(), json!({}));
+    run.signal("go", Some("ok"), json!(null), 1_000);
+    run.signal("first", Some("ok"), json!({"by": "ana"}), 1_500);
+    run.signal("second", Some("ok"), json!({"by": 7}), 2_000);
+    let state = run.state();
+    assert_eq!(state["status"], json!("failed"), "{state}");
+    assert!(state.get("outcome").is_none(), "{state}");
+    assert_eq!(
+        state["result"]["error"]["code"],
+        json!(code::OUTPUT_INVALID)
+    );
+    assert_eq!(state["result"]["error"]["nodeId"], json!("approved"));
+}
+
+/// `unmet` is reserved for a gather in 0.3, so no workflow ending may take the name.
+#[test]
+fn w16_unmet_is_no_ending_in_a_0_3_workflow() {
+    let workflow = with(two_reviews(), "/outcomes", json!(["approved", "unmet"]));
+    assert_eq!(rule(&workflow), "W16");
+}

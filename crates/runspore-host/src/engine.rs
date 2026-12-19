@@ -15,8 +15,8 @@ use runspore_types::digest::{self, ids};
 use runspore_types::failpoint;
 use runspore_types::model::{
     event_kind, ActivityResult, AttemptStatus, InvocationResolved, Resolution, RunStarted,
-    RunStatus, SignalReceived, State, Workflow, WorkflowLimits, KIND_WORKFLOW, OUTCOME_EXHAUSTED,
-    OUTCOME_RECEIVED, WORKFLOW_FORMAT_0_2,
+    RunState, RunStatus, SignalReceived, Workflow, WorkflowLimits, KIND_WORKFLOW,
+    OUTCOME_EXHAUSTED, OUTCOME_RECEIVED, WORKFLOW_FORMAT, WORKFLOW_FORMAT_0_3,
 };
 use runspore_types::reducer::{Envelope, Identity, Limits, Reducer, TransitionRequest};
 use runspore_types::store::*;
@@ -208,7 +208,7 @@ pub struct StartOutcome {
 }
 
 /// What one `tick` did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickReport {
     pub expired: usize,
     /// Commits whose receipt was `applied`.
@@ -218,6 +218,9 @@ pub struct TickReport {
     /// for the same event.
     pub diverged: usize,
     pub dispatched: usize,
+    /// 0.3: the stops run for the held attempts that committed `activity.cancel`
+    /// commands expired (spec/host.md §2, `tick`).
+    pub stopped: Vec<Stopped>,
 }
 
 impl TickReport {
@@ -277,17 +280,26 @@ enum Unrunnable {
 
 struct Package {
     bytes: Vec<u8>,
+    /// The workflow's `format`.
+    format: String,
     actions: Map<String, Value>,
     nodes: Map<String, Value>,
     /// `limits.maxVisitsPerNode`: no activation has a higher visit.
     max_visits: u32,
     /// The workflow's `onIntervention`, if it has one.
     on_intervention: Option<Value>,
-    /// A 0.2 workflow, where no signal takes the `exhausted` route (spec/kernel.md §7.4).
+    /// A 0.2 or later workflow, where no signal takes the `exhausted` route
+    /// (spec/kernel.md §7.4).
     reserves_exhausted: bool,
 }
 
 impl Package {
+    /// Whether a cancel of a run of this workflow is a kernel event, `run.cancelled`
+    /// (0.3), rather than the store's `cancel_run`.
+    fn cancels_by_event(&self) -> bool {
+        self.format == WORKFLOW_FORMAT_0_3
+    }
+
     /// The outcomes an await-signal node `node_id` waiting for `signal` lets a signal
     /// route, as *consume* decides (spec/kernel.md §7.4); `None` when it is no such node.
     fn signal_routes(&self, node_id: &str, signal: &str) -> Option<Vec<String>> {
@@ -437,11 +449,11 @@ where
 /// None when a snapshot or the package does not decode.
 fn turn_changes(package: &Package, turn: &Turn, after: &[u8]) -> Vec<Change> {
     let workflow: Option<Workflow> = canonical::decode(&package.bytes).ok();
-    let before: Option<Option<State>> = match &turn.snapshot {
-        Some(bytes) => canonical::decode(bytes).ok().map(Some),
+    let before: Option<Option<RunState>> = match &turn.snapshot {
+        Some(bytes) => RunState::decode(bytes).ok().map(Some),
         None => Some(None),
     };
-    let after: Option<State> = canonical::decode(after).ok();
+    let after: Option<RunState> = RunState::decode(after).ok();
     let (Some(workflow), Some(before), Some(after)) = (workflow, before, after) else {
         return Vec::new();
     };
@@ -457,15 +469,25 @@ fn snapshot_status(snapshot: &[u8]) -> Option<&'static str> {
 }
 
 /// The node a run waits at for `signal`, with the outcomes a signal may route there:
-/// `None` unless its committed state is `waiting` there and no event is pending, so the
-/// next signal is taken by that node.
+/// `None` unless a position of its committed state waits there, whatever the run's
+/// status (0.3: another branch may be running), and no event is pending, so the next
+/// signal is taken by that node.
 fn waiter(view: &RunView, package: &Package, signal: &str) -> Option<(String, Vec<String>)> {
-    if view.status != RunStatus::Waiting.as_str() || view.pending() {
+    if view.pending() {
         return None;
     }
-    let node_id = view.state()?.position?.node_id;
-    let outcomes = package.signal_routes(&node_id, signal)?;
-    Some((node_id, outcomes))
+    let state = view.state()?;
+    if state.status.is_terminal() {
+        return None;
+    }
+    state
+        .positions
+        .iter()
+        .filter(|position| position.invocation.is_none())
+        .find_map(|position| {
+            let outcomes = package.signal_routes(&position.node_id, signal)?;
+            Some((position.node_id.clone(), outcomes))
+        })
 }
 
 /// The visit `v` of the claimed node, at most `max_visits`, whose activation
@@ -1126,18 +1148,26 @@ impl Engine {
             .map(|body| body["input"].clone()))
     }
 
-    /// The latest applied result of the outstanding invocation of a run that needs
-    /// intervention: the error of an attempt whose outcome is unknown. `None` for any
-    /// other run.
-    pub async fn last_result(&self, view: &RunView) -> Result<Option<ActivityResult>, HostError> {
-        let Some(invocation) = view
+    /// The latest applied result of each invocation of the run that waits for a person
+    /// (0.3: one per such position), by invocation ID: the error of an attempt whose
+    /// outcome is unknown. Empty for a run that waits for nobody.
+    pub async fn last_results(
+        &self,
+        view: &RunView,
+    ) -> Result<HashMap<String, ActivityResult>, HostError> {
+        let parked: HashSet<String> = view
             .state()
-            .filter(|s| s.status == RunStatus::NeedsIntervention)
-            .and_then(|s| s.invocation)
-        else {
-            return Ok(None);
-        };
-        let (mut last, mut after) = (None, 0);
+            .map(|s| {
+                s.parked()
+                    .filter_map(|p| p.invocation.as_ref().map(|i| i.invocation_id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut last = HashMap::new();
+        if parked.is_empty() {
+            return Ok(last);
+        }
+        let mut after = 0;
         loop {
             let page = self.list_events(&view.key, after, PAGE).await?;
             let Some(end) = page.items.last() else {
@@ -1150,9 +1180,8 @@ impl Engine {
                     continue;
                 }
                 let result = serde_json::from_slice::<ActivityResult>(&event.body).ok();
-                if let Some(result) = result.filter(|r| r.invocation_id == invocation.invocation_id)
-                {
-                    last = Some(result);
+                if let Some(result) = result.filter(|r| parked.contains(&r.invocation_id)) {
+                    last.insert(result.invocation_id.clone(), result);
                 }
             }
         }
@@ -1210,7 +1239,7 @@ impl Engine {
         let Some(replay) = self.replay_of(view).await? else {
             return Ok(seen);
         };
-        let mut before: Option<State> = None;
+        let mut before: Option<RunState> = None;
         let mut nodes = HashMap::new();
         self.replay(view, &replay, |event, after| {
             let happened = progress::happened(
@@ -1222,7 +1251,7 @@ impl Engine {
                 &nodes,
             );
             seen.insert(event.sequence, happened);
-            if let Some(i) = &after.invocation {
+            for i in after.invocations() {
                 nodes.insert(i.invocation_id.clone(), i.node_id.clone());
             }
             before = Some(after);
@@ -1237,7 +1266,9 @@ impl Engine {
         let Some(current) = view.snapshot.as_deref() else {
             return Ok(None);
         };
-        let state: State = canonical::decode(current).map_err(undecodable)?;
+        let state = RunState::decode(current).map_err(|e| {
+            HostError::invalid("host.snapshot-invalid", format!("the run's snapshot: {e}"))
+        })?;
         let package = self.inner.package(&view.package_digest).await?;
         let workflow: Workflow = canonical::decode(&package.bytes).map_err(undecodable)?;
         let identity = Identity {
@@ -1257,7 +1288,7 @@ impl Engine {
         &self,
         view: &RunView,
         replay: &Replay,
-        mut each: impl FnMut(&Envelope, State),
+        mut each: impl FnMut(&Envelope, RunState),
     ) -> Result<(), HostError> {
         // Every replayed decision was committed once, so no budget can refuse it.
         let limits = Limits {
@@ -1293,10 +1324,10 @@ impl Engine {
                     frozen_limits: limits,
                 };
                 let decision = self.inner.reducer.transition(&request)?;
-                each(
-                    &request.input_event,
-                    canonical::decode(&decision.snapshot).map_err(undecodable)?,
-                );
+                let after = RunState::decode(&decision.snapshot).map_err(|e| {
+                    HostError::invalid("host.snapshot-invalid", format!("a replayed snapshot: {e}"))
+                })?;
+                each(&request.input_event, after);
                 snapshot = Some(decision.snapshot);
             }
         }
@@ -1608,10 +1639,15 @@ impl Inner {
             .and_then(|n| u32::try_from(n).ok())
             .unwrap_or(WorkflowLimits::default().max_visits_per_node);
         let on_intervention = workflow.get("onIntervention").cloned();
-        let reserves_exhausted =
-            workflow.get("format").and_then(Value::as_str) == Some(WORKFLOW_FORMAT_0_2);
+        let format = workflow
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let reserves_exhausted = format != WORKFLOW_FORMAT;
         let package = Arc::new(Package {
             bytes,
+            format,
             actions,
             nodes,
             max_visits,
@@ -1769,6 +1805,12 @@ impl Inner {
             match retry(true, || self.store.commit_turn(request.clone())).await {
                 Ok(receipt) if receipt.disposition == Disposition::Applied => {
                     report.turns += 1;
+                    // The turn's cancel commands expired held attempts: run their stops
+                    // (spec/host.md §2, `cancel`), as a cancel of the whole run does.
+                    if !receipt.value.cancelled.is_empty() {
+                        let stops = self.stop_expired(key, &receipt.value.cancelled).await;
+                        report.stopped.extend(stops);
+                    }
                     let before = turn.snapshot.as_deref().and_then(snapshot_status);
                     self.tell(&turn, &package, before, &request.snapshot);
                     if self.observer.get().is_some() {

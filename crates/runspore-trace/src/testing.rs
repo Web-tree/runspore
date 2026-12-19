@@ -255,7 +255,8 @@ impl Turn<'_> {
                 state.position = None;
                 state.invocation = None;
             }
-            Node::Fail { error } => finish(state, error.clone()),
+            Node::Fail { error, .. } => finish(state, error.clone()),
+            Node::Drop => unreachable!("a 0.2 document has no drop node"),
         }
     }
 
@@ -269,7 +270,7 @@ impl Turn<'_> {
             _ => return,
         };
         state.invocation = None;
-        match routes.get(outcome) {
+        match routes.get(outcome).and_then(|target| target.single()) {
             Some(target) => {
                 state.nodes.insert(
                     position.node_id,

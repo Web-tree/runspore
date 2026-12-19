@@ -1,0 +1,533 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "parallel-gather-all",
+  "description": "A 0.3 document: build splits into lint and test, which start together in array order; report is their gather and waits for both, reads arrivals in its input, and done reads nodes.report.arrivals. A signal no position waits for is buffered with signal.buffered.",
+  "workflow": {
+    "actions": {
+      "build": {"argv": ["step"], "effect": "read-only", "kind": "command"},
+      "lint": {"argv": ["step"], "effect": "read-only", "kind": "command"},
+      "report": {"argv": ["step"], "effect": "read-only", "kind": "command"},
+      "test": {"argv": ["step"], "effect": "read-only", "kind": "command"}
+    },
+    "format": "runspore.workflow/0.3",
+    "limits": {"maxActivations": 256, "maxVisitsPerNode": 16},
+    "name": "parallel-gather-all",
+    "nodes": {
+      "build": {"action": "build", "kind": "activity", "outcomes": {"ok": ["lint", "test"]}},
+      "done": {"kind": "complete", "output": {"$get": ["nodes", "report", "arrivals"]}},
+      "lint": {"action": "lint", "kind": "activity", "outcomes": {"ok": "report"}},
+      "report": {
+        "action": "report",
+        "input": {
+          "lint": {"$get": ["arrivals", "lint", "output"]},
+          "test": {"$get": ["arrivals", "test", "output"]}
+        },
+        "kind": "activity",
+        "outcomes": {"ok": "done"}
+      },
+      "test": {"action": "test", "kind": "activity", "outcomes": {"ok": "report"}}
+    },
+    "start": "build"
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": {"repo": "r"}, "runId": "run_gather_all", "tenant": "default"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": {"repo": "r"},
+          "lastAcceptedAtMs": "1000",
+          "lastSequence": "1",
+          "nodes": {},
+          "positions": [
+            {
+              "activationId": "build/1",
+              "invocation": {
+                "actionId": "build",
+                "activationId": "build/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_fb4522cc74b4b7576a0c1b951e1abb2f",
+                "nodeId": "build",
+                "state": "scheduled"
+              },
+              "nodeId": "build",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_gather_all",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "running",
+          "tenant": "default",
+          "visits": {"build": 1}
+        },
+        "snapshotDigest": "sha256:f38a72e77ef2202b1810fa751bc5ac6772edf6d47425e02834e99d5ee98a11dd",
+        "commands": [
+          {
+            "commandId": "cmd_954c9ef6329a5178b9deb10f5404a4dc",
+            "activationId": "build/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "build",
+              "activationId": "build/1",
+              "attempt": 1,
+              "effectKey": "inv_fb4522cc74b4b7576a0c1b951e1abb2f",
+              "input": null,
+              "invocationId": "inv_fb4522cc74b4b7576a0c1b951e1abb2f",
+              "nodeId": "build",
+              "notBeforeMs": "1000"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:bd49bb77d9521fa6a86b47643f26d46325c14b6cee12535644552aee1acc6ad8"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_fb4522cc74b4b7576a0c1b951e1abb2f.1",
+        "sequence": "2",
+        "acceptedAtMs": "1100",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_fb4522cc74b4b7576a0c1b951e1abb2f.1",
+          "invocationId": "inv_fb4522cc74b4b7576a0c1b951e1abb2f",
+          "outcome": "ok",
+          "output": {"commit": "abc"},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.2",
+          "input": {"repo": "r"},
+          "lastAcceptedAtMs": "1100",
+          "lastSequence": "2",
+          "nodes": {"build": {"outcome": "ok", "output": {"commit": "abc"}, "visit": 1}},
+          "positions": [
+            {
+              "activationId": "lint/1",
+              "branch": "lint",
+              "invocation": {
+                "actionId": "lint",
+                "activationId": "lint/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_ad64edb6f9cde60e70b2a855c24f03ee",
+                "nodeId": "lint",
+                "state": "scheduled"
+              },
+              "nodeId": "lint",
+              "split": "build/1",
+              "visit": 1
+            },
+            {
+              "activationId": "test/1",
+              "branch": "test",
+              "invocation": {
+                "actionId": "test",
+                "activationId": "test/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_2f56a9e731ad7b81168fd9f27e57fcf9",
+                "nodeId": "test",
+                "state": "scheduled"
+              },
+              "nodeId": "test",
+              "split": "build/1",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_gather_all",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {
+            "build/1": {
+              "arrivals": {},
+              "gather": "report",
+              "nodeId": "build",
+              "outcome": "ok",
+              "targets": ["lint", "test"],
+              "visit": 1
+            }
+          },
+          "status": "running",
+          "tenant": "default",
+          "visits": {"build": 1, "lint": 1, "test": 1}
+        },
+        "snapshotDigest": "sha256:b41bdce9a8e5a20026b8a18a664bffe87f3c29e913ac577ac12c1de6c1ef94c8",
+        "commands": [
+          {
+            "commandId": "cmd_e6f720f2c8f48fabbdda8ad77e5c4b8b",
+            "activationId": "lint/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "lint",
+              "activationId": "lint/1",
+              "attempt": 1,
+              "effectKey": "inv_ad64edb6f9cde60e70b2a855c24f03ee",
+              "input": null,
+              "invocationId": "inv_ad64edb6f9cde60e70b2a855c24f03ee",
+              "nodeId": "lint",
+              "notBeforeMs": "1100"
+            }
+          },
+          {
+            "commandId": "cmd_84d58fe61c7b06363280689455e748e9",
+            "activationId": "test/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "test",
+              "activationId": "test/1",
+              "attempt": 1,
+              "effectKey": "inv_2f56a9e731ad7b81168fd9f27e57fcf9",
+              "input": null,
+              "invocationId": "inv_2f56a9e731ad7b81168fd9f27e57fcf9",
+              "nodeId": "test",
+              "notBeforeMs": "1100"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:435fe727b80485a89b51f3a9f54b49c578c516fa8b3fea1491933b7dadd1c478"
+      }
+    },
+    {
+      "event": {
+        "eventId": "sig:m-1",
+        "sequence": "3",
+        "acceptedAtMs": "1200",
+        "kind": "signal.received",
+        "payload": {"name": "nothing", "outcome": "ok"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.2",
+          "input": {"repo": "r"},
+          "lastAcceptedAtMs": "1200",
+          "lastSequence": "3",
+          "nodes": {"build": {"outcome": "ok", "output": {"commit": "abc"}, "visit": 1}},
+          "positions": [
+            {
+              "activationId": "lint/1",
+              "branch": "lint",
+              "invocation": {
+                "actionId": "lint",
+                "activationId": "lint/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_ad64edb6f9cde60e70b2a855c24f03ee",
+                "nodeId": "lint",
+                "state": "scheduled"
+              },
+              "nodeId": "lint",
+              "split": "build/1",
+              "visit": 1
+            },
+            {
+              "activationId": "test/1",
+              "branch": "test",
+              "invocation": {
+                "actionId": "test",
+                "activationId": "test/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_2f56a9e731ad7b81168fd9f27e57fcf9",
+                "nodeId": "test",
+                "state": "scheduled"
+              },
+              "nodeId": "test",
+              "split": "build/1",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_gather_all",
+          "semantics": "0.2",
+          "signals": [
+            {
+              "data": null,
+              "eventId": "sig:m-1",
+              "name": "nothing",
+              "outcome": "ok",
+              "sequence": "3"
+            }
+          ],
+          "splits": {
+            "build/1": {
+              "arrivals": {},
+              "gather": "report",
+              "nodeId": "build",
+              "outcome": "ok",
+              "targets": ["lint", "test"],
+              "visit": 1
+            }
+          },
+          "status": "running",
+          "tenant": "default",
+          "visits": {"build": 1, "lint": 1, "test": 1}
+        },
+        "snapshotDigest": "sha256:98b7e609b4afd25c1ce9be04ffe18c5a37ca8121c4f16606d057fef9f8d33ebb",
+        "commands": [],
+        "diagnostics": [
+          {
+            "code": "signal.buffered",
+            "nodeId": null,
+            "details": {"eventId": "sig:m-1", "name": "nothing"}
+          }
+        ],
+        "decisionDigest": "sha256:87eddc141578ab2dc80348b61ef189ca42daceab78ed358a1da5cc148ce2fc55"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_2f56a9e731ad7b81168fd9f27e57fcf9.1",
+        "sequence": "4",
+        "acceptedAtMs": "1300",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_2f56a9e731ad7b81168fd9f27e57fcf9.1",
+          "invocationId": "inv_2f56a9e731ad7b81168fd9f27e57fcf9",
+          "outcome": "ok",
+          "output": {"passed": 12},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.2",
+          "input": {"repo": "r"},
+          "lastAcceptedAtMs": "1300",
+          "lastSequence": "4",
+          "nodes": {
+            "build": {"outcome": "ok", "output": {"commit": "abc"}, "visit": 1},
+            "test": {"outcome": "ok", "output": {"passed": 12}, "visit": 1}
+          },
+          "positions": [
+            {
+              "activationId": "lint/1",
+              "branch": "lint",
+              "invocation": {
+                "actionId": "lint",
+                "activationId": "lint/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_ad64edb6f9cde60e70b2a855c24f03ee",
+                "nodeId": "lint",
+                "state": "scheduled"
+              },
+              "nodeId": "lint",
+              "split": "build/1",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_gather_all",
+          "semantics": "0.2",
+          "signals": [
+            {
+              "data": null,
+              "eventId": "sig:m-1",
+              "name": "nothing",
+              "outcome": "ok",
+              "sequence": "3"
+            }
+          ],
+          "splits": {
+            "build/1": {
+              "arrivals": {"test": {"outcome": "ok", "output": {"passed": 12}}},
+              "gather": "report",
+              "nodeId": "build",
+              "outcome": "ok",
+              "targets": ["lint", "test"],
+              "visit": 1
+            }
+          },
+          "status": "running",
+          "tenant": "default",
+          "visits": {"build": 1, "lint": 1, "test": 1}
+        },
+        "snapshotDigest": "sha256:6fc57a05b6258ff672c8c01e3ecdf58edc75b7e49e9dab8298b91c46056005d8",
+        "commands": [],
+        "diagnostics": [],
+        "decisionDigest": "sha256:5b408bd8079b9c9424f92f2ed746c6b5991d7f5c8ee7f9aa4c53641b4b491a59"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_ad64edb6f9cde60e70b2a855c24f03ee.1",
+        "sequence": "5",
+        "acceptedAtMs": "1400",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_ad64edb6f9cde60e70b2a855c24f03ee.1",
+          "invocationId": "inv_ad64edb6f9cde60e70b2a855c24f03ee",
+          "outcome": "ok",
+          "output": {"warnings": 0},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 4,
+          "format": "runspore.state/0.2",
+          "input": {"repo": "r"},
+          "lastAcceptedAtMs": "1400",
+          "lastSequence": "5",
+          "nodes": {
+            "build": {"outcome": "ok", "output": {"commit": "abc"}, "visit": 1},
+            "lint": {"outcome": "ok", "output": {"warnings": 0}, "visit": 1},
+            "report": {
+              "arrivals": {
+                "lint": {"outcome": "ok", "output": {"warnings": 0}},
+                "test": {"outcome": "ok", "output": {"passed": 12}}
+              },
+              "visit": 1
+            },
+            "test": {"outcome": "ok", "output": {"passed": 12}, "visit": 1}
+          },
+          "positions": [
+            {
+              "activationId": "report/1",
+              "invocation": {
+                "actionId": "report",
+                "activationId": "report/1",
+                "attempt": 1,
+                "inputDigest": "sha256:c9e5062759f39d7b7be55f5739f13acc955fcaff0a03c96397a0fdf2c80c2606",
+                "invocationId": "inv_e29c187e05f60033ac6fb77d94c63147",
+                "nodeId": "report",
+                "state": "scheduled"
+              },
+              "nodeId": "report",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_gather_all",
+          "semantics": "0.2",
+          "signals": [
+            {
+              "data": null,
+              "eventId": "sig:m-1",
+              "name": "nothing",
+              "outcome": "ok",
+              "sequence": "3"
+            }
+          ],
+          "splits": {},
+          "status": "running",
+          "tenant": "default",
+          "visits": {"build": 1, "lint": 1, "report": 1, "test": 1}
+        },
+        "snapshotDigest": "sha256:a48f855a9368a27c098be42d4068775985c4650acde5c4c21ac4d3d476ac56e0",
+        "commands": [
+          {
+            "commandId": "cmd_e35d7f873562566b42d2df85700aa14e",
+            "activationId": "report/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "report",
+              "activationId": "report/1",
+              "attempt": 1,
+              "effectKey": "inv_e29c187e05f60033ac6fb77d94c63147",
+              "input": {"lint": {"warnings": 0}, "test": {"passed": 12}},
+              "invocationId": "inv_e29c187e05f60033ac6fb77d94c63147",
+              "nodeId": "report",
+              "notBeforeMs": "1400"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:78dcb5b6ceb78a290826243609091402ac36c4dc052cecc0110a5d65f34b8142"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_e29c187e05f60033ac6fb77d94c63147.1",
+        "sequence": "6",
+        "acceptedAtMs": "1500",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_e29c187e05f60033ac6fb77d94c63147.1",
+          "invocationId": "inv_e29c187e05f60033ac6fb77d94c63147",
+          "outcome": "ok",
+          "output": {"ok": true},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 5,
+          "format": "runspore.state/0.2",
+          "input": {"repo": "r"},
+          "lastAcceptedAtMs": "1500",
+          "lastSequence": "6",
+          "nodes": {
+            "build": {"outcome": "ok", "output": {"commit": "abc"}, "visit": 1},
+            "lint": {"outcome": "ok", "output": {"warnings": 0}, "visit": 1},
+            "report": {
+              "arrivals": {
+                "lint": {"outcome": "ok", "output": {"warnings": 0}},
+                "test": {"outcome": "ok", "output": {"passed": 12}}
+              },
+              "outcome": "ok",
+              "output": {"ok": true},
+              "visit": 1
+            },
+            "test": {"outcome": "ok", "output": {"passed": 12}, "visit": 1}
+          },
+          "positions": [],
+          "result": {
+            "output": {
+              "lint": {"outcome": "ok", "output": {"warnings": 0}},
+              "test": {"outcome": "ok", "output": {"passed": 12}}
+            }
+          },
+          "runId": "run_gather_all",
+          "semantics": "0.2",
+          "signals": [
+            {
+              "data": null,
+              "eventId": "sig:m-1",
+              "name": "nothing",
+              "outcome": "ok",
+              "sequence": "3"
+            }
+          ],
+          "splits": {},
+          "status": "completed",
+          "tenant": "default",
+          "visits": {"build": 1, "done": 1, "lint": 1, "report": 1, "test": 1}
+        },
+        "snapshotDigest": "sha256:68793e9d2c7772bfb6420f299a0a679f70065f5ccca474c3cfa33e122fb78016",
+        "commands": [],
+        "diagnostics": [],
+        "decisionDigest": "sha256:826b1164a2bcc6993ed4df8e689e719f42d19b81eb4d273ed5a6b2677be04ba0"
+      }
+    }
+  ]
+}

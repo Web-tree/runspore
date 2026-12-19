@@ -1,0 +1,9 @@
+── Run that starts at a drop step ── dot.drop-start/workflow.dot:3  dot.drop-start
+workflow.dot starts the run at step "skip", a "drop" step, which only ends a branch and is never entered.
+
+  3 │   start   = "skip";
+    │             ^^^^^^
+
+To fix: start at the step the run begins with.
+
+1 problem in release. Nothing was run.

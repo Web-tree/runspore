@@ -1,0 +1,9 @@
+── Meeting step that can be left without what it needs ── dot.gather-can-miss/workflow.dot:6  dot.gather-can-miss
+Step "done" can be left without the arrivals it needs, because a branch it waits for can end at a "drop" step.
+
+  6 │   done   [label="Report"];
+    │   ^^^^
+
+To fix: draw an arrow for the outcome "unmet" to the step that handles it, for example   done -> finish [on="unmet"];
+
+1 problem in release. Nothing was run.

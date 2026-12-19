@@ -1,0 +1,9 @@
+── Two branches waiting for one signal ── dot.shared-signal/workflow.dot:7  dot.shared-signal
+Steps "approve" and "confirm" wait for the same signal "approval" in two branches that run at the same time, so either could take a signal meant for the other.
+
+  7 │   confirm [kind="await-signal"];
+    │   ^^^^^^^
+
+To fix: give each branch its own signal name.
+
+1 problem in release. Nothing was run.

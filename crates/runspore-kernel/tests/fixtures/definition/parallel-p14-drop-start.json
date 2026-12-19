@@ -1,0 +1,29 @@
+{
+  "fixture": "definition",
+  "title": "A run never starts at a drop node, which only ends a branch and is never entered",
+  "spec": "parallel \u00a73 P14",
+  "profiles": [
+    "core",
+    "parallel"
+  ],
+  "definition": {
+    "language": "swl",
+    "name": "dropstart",
+    "start": "none",
+    "requires": [
+      "core",
+      "parallel"
+    ],
+    "actions": {},
+    "nodes": {
+      "none": {
+        "kind": "drop"
+      }
+    }
+  },
+  "expect": {
+    "errors": [
+      "parallel.p14"
+    ]
+  }
+}

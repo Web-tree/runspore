@@ -1,4 +1,4 @@
-# Workflow folders and the DOT dialect `runspore/0.2`
+# Workflow folders and the DOT dialects `runspore/0.2` and `runspore/0.3`
 
 An author writes a workflow as a **workflow folder**: the graph in `workflow.dot`, the
 structured, non-topology part of the package in `settings.json`, and the files the
@@ -53,6 +53,12 @@ The dialect is a strict subset of the Graphviz DOT language. Accepted:
 - node statements `a [attr=value, …];` and edge statements `a -> b [attr=value];`;
 - chained edges `a -> b -> c [on="x"];`, where the attribute list applies to every
   edge of the chain;
+- **0.3:** a group of node IDs on either side of an arrow, `a -> {b c}` and
+  `{b c} -> d`, also inside a chain, `a -> {b c} -> d`. As in Graphviz, `a -> {b c}`
+  is `a -> b` and `a -> c`, and `{b c} -> d` is `b -> d` and `c -> d`; a group on the
+  right of an arrow is a **split** (§3, Splits), and a group on the left is two
+  ordinary edges. A group holds node IDs only, each once, separated by spaces or
+  commas, and has two or more of them (`dot.group-too-small`);
 - graph attributes as `name = value;` or `graph [name=value];`;
 - `node [...]` and `edge [...]` defaults, holding render attributes only;
 - IDs as Graphviz spells them: bare (`[A-Za-z_][A-Za-z0-9_]*`), numerals, and quoted
@@ -61,8 +67,11 @@ The dialect is a strict subset of the Graphviz DOT language. Accepted:
 - `;` and `,` separators where Graphviz allows them.
 
 Rejected, each with its line: `strict`, undirected graphs (`graph`, `--`),
-subgraphs (`subgraph` or a bare `{`), ports (`a:p`), HTML strings (`<…>`), an
-attribute without a value, and anything after the closing `}`.
+subgraphs (`subgraph`, or a bare `{` that is not a group beside an arrow), ports
+(`a:p`), HTML strings (`<…>`), an attribute without a value, and anything after the
+closing `}`. Inside a group, an attribute list, a statement, a nested group or a
+`subgraph` keyword is rejected the same way. A group after an arrow in dialect 0.2 is
+`dot.group-dialect`, whose fix moves the folder to 0.3.
 
 Keywords (`digraph`, `graph`, `node`, `edge`, `subgraph`, `strict`) are matched
 without regard to case, as in Graphviz.
@@ -73,16 +82,23 @@ without regard to case, as in Graphviz.
 
 | Attribute | On | Required | Value |
 | --- | --- | --- | --- |
-| `dialect` | graph | yes | `runspore/0.2` |
+| `dialect` | graph | yes | `runspore/0.2` or `runspore/0.3` |
 | `start` | graph | yes | The ID of a node in the graph |
-| `kind` | node | no, default `activity` | `activity`, `await-signal`, `complete` or `fail` |
+| `kind` | node | no, default `activity` | `activity`, `await-signal`, `complete` or `fail`; **0.3:** also `drop` |
 | `outcome` | `complete` node | no, default `ok` | The outcome the run ends with there: one of the workflow's `outcomes` (§4) |
-| `on` | edge | no, default `ok` | One outcome: `[a-z0-9][a-z0-9-]{0,63}`, `failed` or `exhausted` |
+| `need` | node | no, default `all` | **0.3**, on a gather only: `all`, `any`, or a number from 1 to the number of branches |
+| `losers` | node | no, default `stop` | **0.3**, on a gather only: `stop` or `wait` |
+| `on` | edge | no, default `ok` | One outcome: `[a-z0-9][a-z0-9-]{0,63}`, `failed` or `exhausted`; **0.3:** also `unmet` |
+| `optional` | edge | no, default `false` | **0.3**, on an arrow from a branch into its gather: `true` or `false` |
 
 `dialect` is checked before any other rule: a missing or unknown dialect is the only
-problem the build reports, since nothing after it can be read. `runspore/0.2` is the
-only dialect this version reads; a folder marked `runspore/0.1` is refused with the fix
-(change the dialect line, and `format` in `settings.json`).
+problem the build reports, since nothing after it can be read. This version reads
+`runspore/0.2` and `runspore/0.3`; the dialect decides the grammar, the attributes and
+the package `format` (§4). A fix that writes a dialect line writes the one the
+settings' `format` names, else the newest. A folder marked `runspore/0.1` is refused
+with the fix (change the dialect line, and `format` in `settings.json`). A `need`,
+`losers` or `optional` with a value it does not take is `dot.bad-attribute-value`;
+one given twice with different values is `dot.attribute-conflict`.
 
 `label` is render-only and never carries meaning. An edge routes one outcome; to
 route two outcomes to one node, draw two edges. `on="failed"` routes a failure of the
@@ -105,6 +121,40 @@ wait      [kind="await-signal"];
 approved  [kind="complete", outcome="approved"];
 withdrawn [kind="complete", outcome="withdrawn"];
 ```
+
+### Splits (0.3)
+
+A group on the right of an arrow, `build -> {lint test}`, is a **split**: one outcome
+that starts every step of the group at the same time, as a **branch** each. Two
+separate arrows from one node with the same outcome stay `dot.repeated-arrow`, so a
+forgotten `on="failed"` cannot become a split by accident. The step where the
+branches meet again, the **gather**, is not marked: the build finds it from the shape
+of the graph, as the one shared step every path from a branch into the rest of the
+graph goes through first (kernel.md §2, Splits and gathers, and SWL parallel §3). A
+gather waits for every branch unless `need` says how many arrivals it takes, and
+`losers` says what happens to the branches it no longer needs: `stop` cancels them,
+`wait` lets them finish and takes their results too. A step of kind `drop` ends a
+branch and delivers nothing; `optional=true` on every arrow from a branch into its
+gather says the gather may start without that branch when it dropped; and a gather
+that can be left without the arrivals it needs draws an arrow `on="unmet"` for that
+case. Gather attributes go into the package as `need`, `losers` and `optional`, the
+last as the list of the branches whose arrows carry `optional=true`.
+
+The build checks every rule the kernel checks (P2–P15 of kernel.md §2) and words each
+for the author, at the arrow or step concerned: branches that never meet
+(`dot.branches-never-meet`), an arrow crossing a branch (`dot.arrow-crosses-branch`,
+`dot.arrow-into-gather`), a `complete` step inside a branch
+(`dot.complete-in-branch`), a `start` inside one (`dot.start-in-branch`), a gather
+attribute on a step that is no gather (`dot.not-a-gather`), a `need` above the
+branches (`dot.need-too-high`), the `unmet` arrow (`dot.unmet-arrow`,
+`dot.gather-can-miss`, `dot.end-can-miss`), `optional` (`dot.optional-disagrees`,
+`dot.optional-with-need`, `dot.all-optional`), two branches waiting for one signal
+(`dot.shared-signal`), stopping a branch with an `unsafe` step
+(`dot.losers-stop-unsafe`), one gather for two splits (`dot.two-splits-one-gather`), a
+`drop` step outside a branch (`dot.drop-outside-branch`), and mappings that read
+another branch or `arrivals` where no branches meet (`mapping.other-branch`,
+`mapping.arrivals-not-gather`). These checks run only when nothing else is wrong with
+the arrows, like reachability.
 
 ### Render attributes
 
@@ -131,7 +181,7 @@ required. Node IDs match `[A-Za-z0-9_-]{1,64}`. A graph has at most 256 nodes.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `$schema` | no | The address of the settings' JSON Schema, for editors; build-only |
-| `format` | yes | `runspore.workflow/0.2`; must agree with the dialect |
+| `format` | yes | `runspore.workflow/0.2` or `runspore.workflow/0.3`, the one of the dialect of `workflow.dot` (`settings.format-mismatch` otherwise) |
 | `limits` | no | The package's `limits` |
 | `actions` | no | The package's `actions`, each optionally with `assets` |
 | `nodes` | no | Per node ID, the node's non-routing fields |
@@ -140,8 +190,9 @@ required. Node IDs match `[A-Za-z0-9_-]{1,64}`. A graph has at most 256 nodes.
 | `outcomes` | no | The package's `outcomes`: how a run can end, each the `outcome` of a `complete` node. Default `["ok"]` |
 | `outputSchemas` | no | The package's `outputSchemas`: by outcome of `outcomes`, the schema the run's output fits when it ends with it |
 
-`name`, `start`, a node's `kind`, its `outcomes` and a complete node's `outcome` come
-from `workflow.dot` and are not allowed here. Any other top-level field is an error.
+`name`, `start`, a node's `kind`, its `outcomes` and a complete node's `outcome`, and
+(0.3) its `need`, `losers` and `optional` come from `workflow.dot` and are not allowed
+here. Any other top-level field is an error.
 
 The shape of `settings.json` is the JSON Schema (2020-12) generated from the build's
 own Rust types, published at
@@ -200,9 +251,10 @@ The fields a node may carry depend on its kind in the DOT:
 | `await-signal` | `signal` (required), `instructions`, `outputSchemas`, `loopLimits` |
 | `complete` | `output` |
 | `fail` | `error` (required) |
+| `drop` (0.3) | none |
 
 An `activity`, `await-signal` or `fail` node therefore needs an entry in `nodes`; a
-`complete` node may omit it.
+`complete` or `drop` node may omit it.
 
 `instructions` (on a node) and `assets` (a list, on an action) are relative paths to
 files inside the folder. Both are build-only: the build checks them, records the
@@ -288,7 +340,8 @@ An `activity` node's `params` is how it sets up its action, apart from `input`, 
 data the action gets: one action defined once in `settings.json` can serve many nodes,
 each with its own settings. It is a mapping like `input` (kernel.md §2, §4), checked
 the same way, with the same operators (`$get`, `$literal`, `$if`, `$uuid`, `$json`,
-`$join`), and goes into the package as written. On any other kind of node it is
+`$join`), and goes into the package as written. In 0.3 a `$get` path may also start
+with `arrivals`, what the branches delivered to a gather (kernel.md §4). On any other kind of node it is
 `node.field-not-allowed`, whose fix removes it.
 
 ```json
@@ -390,7 +443,8 @@ action: steps may run it too, and its `argv` mappings read the params under `par
 1. Read `workflow.dot`; check the dialect (§3), then the grammar (§2) and the
    attributes (§3).
 2. Check the graph: the name, `start`, node IDs and their count; no edge leaves a
-   `complete` or `fail` node; no two edges from one node share an `on`.
+   `complete`, `fail` or `drop` node; no two edges from one node share an `on`, the
+   edges of one group counting as one.
 3. Read `settings.json`; check its shape (§4) and that `format` agrees with the
    dialect.
 4. Merge: every node in `settings.json` is in the DOT, and every node the DOT needs
@@ -409,15 +463,18 @@ action: steps may run it too, and its `argv` mappings read the params under `par
    at its place in the package (schema.md §1), the input schema also for its object
    root (schema.md §4); then replace each `$outputSchemas` and `$resultSchema` marker,
    checking that the copy still fits the package's depth limit where it lands.
-6. Produce the package: `format`, `name` and `start` from the files above, `limits`,
-   `actions` (with the default `retry.maxAttempts` of §4), `inputSchema`,
-   `onIntervention`, `outcomes` and `outputSchemas` from the settings, and each node
-   as its DOT `kind`, its settings fields, for `activity` and `await-signal`,
-   `outcomes` mapping each edge's `on` to its target, and for `complete`, its DOT
-   `outcome` when it has one. A root with children adds `workflows`: each child's
-   package, built by steps 1 to 6 from its folder, keyed by its name, so the package
-   digest covers the whole closure. The build checks every rule of the kernel's
-   validation (kernel.md §2, W01 to W17) and the host's checks of each action itself, and words
+6. Produce the package: `format` (the dialect's), `name` and `start` from the files
+   above, `limits`, `actions` (with the default `retry.maxAttempts` of §4),
+   `inputSchema`, `onIntervention`, `outcomes` and `outputSchemas` from the settings,
+   and each node as its DOT `kind`, its settings fields, (0.3) its `need`, `losers`
+   and `optional`, for `activity` and `await-signal`, `outcomes` mapping each edge's
+   `on` to its target, or to the sorted list of the targets of its group (a split),
+   and for `complete`, its DOT `outcome` when it has one. A root with children adds
+   `workflows`: each child's package, built by steps 1 to 6 from its folder, keyed by
+   its name, so the package digest covers the whole closure. In 0.3, when the arrows
+   have no problem, find each split's gather and check the split rules (§3, Splits).
+   The build checks every rule of the kernel's validation (kernel.md §2, W01 to W17)
+   and the host's checks of each action itself, and words
    each problem with its own code (§6). The package then passes the kernel's
    validation like any other; a refusal there is a check the build missed (§6).
 7. Seal the artifact: the canonical package bytes as `main`, `workflow.dot` and
@@ -493,11 +550,11 @@ The codes, by family; [docs/codes](../docs/codes/README.md) lists each one:
 
 | Family | What it covers |
 | --- | --- |
-| `dot.*` | `workflow.dot`: the dialect, its syntax, names, attributes, the start, arrows, and the arrows against the actions and the endings of the child a workflow action runs (including W08, W09, W12, W14, W15) |
+| `dot.*` | `workflow.dot`: the dialect, its syntax, names, attributes, the start, arrows, the arrows against the actions and the endings of the child a workflow action runs (including W08, W09, W12, W14, W15), and (0.3) splits and gathers (P2–P15) |
 | `settings.*` | `settings.json`: JSON, values the package cannot hold, its shape against the schema, keys that are not steps |
 | `action.*`, `command.*` | Actions (W04, W07), workflow actions (W17) and command actions |
 | `node.*` | Steps: the fields their kind takes, their action, signal, error, loop limits and output schemas (W11, W12, W13), and `params` for a workflow action (W17) |
-| `mapping.*`, `input.*` | Mappings (W10), their operators, `argv` paths a step does not give, and the `$outputSchemas` and `$resultSchema` markers |
+| `mapping.*`, `input.*` | Mappings (W10), their operators, `argv` paths a step does not give, the `$outputSchemas` and `$resultSchema` markers, and (0.3) reads across branches (P11) |
 | `schema.*` | Schema files, schemas outside the subset, and an `inputSchema` whose root is not `"type": "object"` ([schema.md](schema.md)) |
 | `file.*` | File references (§4) |
 | `on-intervention.*` | `onIntervention`: the action it names (§4) |

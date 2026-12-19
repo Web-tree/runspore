@@ -15,7 +15,7 @@ A problem: the workflow does not build, and nothing runs.
  11 │     "build": { "action": "build", "kind": "activity" }
     │                                   ^^^^^^
 
-To fix: remove it; workflow.dot gives a step its kind, and its arrows give it its outcomes.
+To fix: remove it; workflow.dot gives a step its kind, need and losers, and its arrows give it its outcomes and optional.
 ```
 
 The fix changes:

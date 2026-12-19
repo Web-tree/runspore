@@ -1,0 +1,9 @@
+── need above the branches that arrive ── dot.need-too-high/workflow.dot:6  dot.need-too-high
+Step "done" has need="3", and only 2 branches lead to it.
+
+  6 │   done  [kind="complete", need="3"];
+    │                                ^^^
+
+To fix: lower it to 2 or less, or write need="all".
+
+1 problem in release. Nothing was run.

@@ -1,0 +1,9 @@
+── Arrow that crosses a branch ── dot.arrow-crosses-branch/workflow.dot:11  dot.arrow-crosses-branch
+The arrow lint -> build [on="warn"]; in workflow.dot crosses into or out of the branch that starts at "lint", and branches run on their own until they meet.
+
+ 11 │   lint -> build [on="warn"];
+    │   ^^^^^^^^^^^^^
+
+To fix: keep each branch's arrows inside it; its last arrow goes to the step where the branches meet, to a "fail" step or to a "drop" step.
+
+1 problem in release. Nothing was run.

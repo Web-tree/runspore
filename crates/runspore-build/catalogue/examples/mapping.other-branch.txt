@@ -1,0 +1,9 @@
+── Reading a step of another branch ── mapping.other-branch/settings.json:19  mapping.other-branch
+Step "test" reads step "lint", which runs in another branch at the same time and may not have run yet.
+
+ 19 │     "test": {
+    │     ^^^^^^
+
+To fix: read it after the branches meet, from the step where they meet or a later one.
+
+1 problem in release. Nothing was run.

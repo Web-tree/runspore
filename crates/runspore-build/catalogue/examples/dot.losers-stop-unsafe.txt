@@ -1,0 +1,9 @@
+── Stopping a branch that must not be interrupted ── dot.losers-stop-unsafe/workflow.dot:6  dot.losers-stop-unsafe
+Step "done" stops the branches it no longer needs once it has enough arrivals, and step "test" in one of them runs "charge", an unsafe action that must not be interrupted.
+
+  6 │   done  [kind="complete", need="any"];
+    │   ^^^^
+
+To fix: let it wait for every branch instead:   done [losers="wait"];
+
+1 problem in release. Nothing was run.

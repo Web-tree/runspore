@@ -1,0 +1,9 @@
+── Arrows from one branch that disagree on optional ── dot.optional-disagrees/workflow.dot:11  dot.optional-disagrees
+The arrows from branch "test" into step "done" do not agree: some have optional=true, and some, like test -> done [on="warn"];, do not.
+
+ 11 │   test -> done [on="warn"];
+    │   ^^^^^^^^^^^^
+
+To fix: mark all of them optional, or none; optional is about the branch, not one of its arrows.
+
+1 problem in release. Nothing was run.

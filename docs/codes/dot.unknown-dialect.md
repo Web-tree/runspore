@@ -15,7 +15,7 @@ workflow.dot is written in dialect "runspore/2", which this spore does not know.
   2 │   dialect = "runspore/2";
     │             ^^^^^^^^^^^^
 
-To fix: change it to "runspore/0.2", the dialect this spore reads.
+To fix: change it to one of the dialects this spore reads: "runspore/0.2" | "runspore/0.3".
 ```
 
 The fix changes:

@@ -1,0 +1,460 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "parallel-need-any-cancels-losers",
+  "description": "A 0.3 document: pick needs any of three mirrors. The first arrival decides it: the two losers get activity.cancel commands in array order before pick's activity.schedule, pick reads the one arrival, and a loser's late result is result.stale.",
+  "workflow": {
+    "actions": {
+      "fetch": {"argv": ["step"], "effect": "read-only", "kind": "command"},
+      "mirror": {"argv": ["step"], "effect": "read-only", "kind": "command"},
+      "pick": {"argv": ["step"], "effect": "read-only", "kind": "command"}
+    },
+    "format": "runspore.workflow/0.3",
+    "limits": {"maxActivations": 256, "maxVisitsPerNode": 16},
+    "name": "parallel-need-any",
+    "nodes": {
+      "done": {"kind": "complete", "output": {"$get": ["nodes", "pick", "output"]}},
+      "fetch": {
+        "action": "fetch",
+        "kind": "activity",
+        "outcomes": {"ok": ["mirror_a", "mirror_b", "mirror_c"]}
+      },
+      "mirror_a": {"action": "mirror", "kind": "activity", "outcomes": {"ok": "pick"}},
+      "mirror_b": {"action": "mirror", "kind": "activity", "outcomes": {"ok": "pick"}},
+      "mirror_c": {"action": "mirror", "kind": "activity", "outcomes": {"ok": "pick"}},
+      "pick": {
+        "action": "pick",
+        "input": {"$get": ["arrivals"]},
+        "kind": "activity",
+        "need": "any",
+        "outcomes": {"ok": "done"}
+      }
+    },
+    "start": "fetch"
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": null, "runId": "run_need_any", "tenant": "default"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1000",
+          "lastSequence": "1",
+          "nodes": {},
+          "positions": [
+            {
+              "activationId": "fetch/1",
+              "invocation": {
+                "actionId": "fetch",
+                "activationId": "fetch/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_df60820498a17a81968e6e160a28b6ce",
+                "nodeId": "fetch",
+                "state": "scheduled"
+              },
+              "nodeId": "fetch",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_need_any",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "running",
+          "tenant": "default",
+          "visits": {"fetch": 1}
+        },
+        "snapshotDigest": "sha256:5974df1b5436500822262205780e14e60ee3de274e839b4e0d467e49604605b1",
+        "commands": [
+          {
+            "commandId": "cmd_0d590ea94f102408217e8f4bb4484231",
+            "activationId": "fetch/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "fetch",
+              "activationId": "fetch/1",
+              "attempt": 1,
+              "effectKey": "inv_df60820498a17a81968e6e160a28b6ce",
+              "input": null,
+              "invocationId": "inv_df60820498a17a81968e6e160a28b6ce",
+              "nodeId": "fetch",
+              "notBeforeMs": "1000"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:fc4b25b6171928583e23aee0fa414e8eb9551f32ecad8d418c6cfe0f4d9078f1"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_df60820498a17a81968e6e160a28b6ce.1",
+        "sequence": "2",
+        "acceptedAtMs": "1100",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_df60820498a17a81968e6e160a28b6ce.1",
+          "invocationId": "inv_df60820498a17a81968e6e160a28b6ce",
+          "outcome": "ok",
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 4,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1100",
+          "lastSequence": "2",
+          "nodes": {"fetch": {"outcome": "ok", "output": null, "visit": 1}},
+          "positions": [
+            {
+              "activationId": "mirror_a/1",
+              "branch": "mirror_a",
+              "invocation": {
+                "actionId": "mirror",
+                "activationId": "mirror_a/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_183d7df1c09f6c237681e6ca2ea37e73",
+                "nodeId": "mirror_a",
+                "state": "scheduled"
+              },
+              "nodeId": "mirror_a",
+              "split": "fetch/1",
+              "visit": 1
+            },
+            {
+              "activationId": "mirror_b/1",
+              "branch": "mirror_b",
+              "invocation": {
+                "actionId": "mirror",
+                "activationId": "mirror_b/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_a2811af8fb8bfe7b413505c14d90e02a",
+                "nodeId": "mirror_b",
+                "state": "scheduled"
+              },
+              "nodeId": "mirror_b",
+              "split": "fetch/1",
+              "visit": 1
+            },
+            {
+              "activationId": "mirror_c/1",
+              "branch": "mirror_c",
+              "invocation": {
+                "actionId": "mirror",
+                "activationId": "mirror_c/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_e8290c9a3e0503ebce30aa0efcb5429d",
+                "nodeId": "mirror_c",
+                "state": "scheduled"
+              },
+              "nodeId": "mirror_c",
+              "split": "fetch/1",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_need_any",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {
+            "fetch/1": {
+              "arrivals": {},
+              "gather": "pick",
+              "nodeId": "fetch",
+              "outcome": "ok",
+              "targets": ["mirror_a", "mirror_b", "mirror_c"],
+              "visit": 1
+            }
+          },
+          "status": "running",
+          "tenant": "default",
+          "visits": {"fetch": 1, "mirror_a": 1, "mirror_b": 1, "mirror_c": 1}
+        },
+        "snapshotDigest": "sha256:fb1c33a2ba167e36ad7d3ef2558ae69b984e97a1d722472c53775ceb6ac6abf7",
+        "commands": [
+          {
+            "commandId": "cmd_014622b3756d89865e6dbe63fd124409",
+            "activationId": "mirror_a/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "mirror",
+              "activationId": "mirror_a/1",
+              "attempt": 1,
+              "effectKey": "inv_183d7df1c09f6c237681e6ca2ea37e73",
+              "input": null,
+              "invocationId": "inv_183d7df1c09f6c237681e6ca2ea37e73",
+              "nodeId": "mirror_a",
+              "notBeforeMs": "1100"
+            }
+          },
+          {
+            "commandId": "cmd_9045cd0713a88f435169d25bfb628e69",
+            "activationId": "mirror_b/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "mirror",
+              "activationId": "mirror_b/1",
+              "attempt": 1,
+              "effectKey": "inv_a2811af8fb8bfe7b413505c14d90e02a",
+              "input": null,
+              "invocationId": "inv_a2811af8fb8bfe7b413505c14d90e02a",
+              "nodeId": "mirror_b",
+              "notBeforeMs": "1100"
+            }
+          },
+          {
+            "commandId": "cmd_9594c169a3bc8d515a21a1eaccd13067",
+            "activationId": "mirror_c/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "mirror",
+              "activationId": "mirror_c/1",
+              "attempt": 1,
+              "effectKey": "inv_e8290c9a3e0503ebce30aa0efcb5429d",
+              "input": null,
+              "invocationId": "inv_e8290c9a3e0503ebce30aa0efcb5429d",
+              "nodeId": "mirror_c",
+              "notBeforeMs": "1100"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:0c8a38bf09622006ec0db2cdb805df00c3ebe40e1d2b436f0cd3fcbbe2bb09dd"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_a2811af8fb8bfe7b413505c14d90e02a.1",
+        "sequence": "3",
+        "acceptedAtMs": "1200",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_a2811af8fb8bfe7b413505c14d90e02a.1",
+          "invocationId": "inv_a2811af8fb8bfe7b413505c14d90e02a",
+          "outcome": "ok",
+          "output": {"from": "b"},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 5,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1200",
+          "lastSequence": "3",
+          "nodes": {
+            "fetch": {"outcome": "ok", "output": null, "visit": 1},
+            "mirror_b": {"outcome": "ok", "output": {"from": "b"}, "visit": 1},
+            "pick": {
+              "arrivals": {"mirror_b": {"outcome": "ok", "output": {"from": "b"}}},
+              "visit": 1
+            }
+          },
+          "positions": [
+            {
+              "activationId": "pick/1",
+              "invocation": {
+                "actionId": "pick",
+                "activationId": "pick/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ed144b6da79a570bd7f9335ccc246763c0ce02c0e781404a7e7efc04222b4c7b",
+                "invocationId": "inv_df92e22d7f825cc70402e8d54eb67589",
+                "nodeId": "pick",
+                "state": "scheduled"
+              },
+              "nodeId": "pick",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_need_any",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "running",
+          "tenant": "default",
+          "visits": {"fetch": 1, "mirror_a": 1, "mirror_b": 1, "mirror_c": 1, "pick": 1}
+        },
+        "snapshotDigest": "sha256:b635aae947d92e5b456a7102a862412ad13da5055c5487a72ccf2dd71b08cfee",
+        "commands": [
+          {
+            "commandId": "cmd_15fcaf0e7f417630a20487646bb1d004",
+            "activationId": "mirror_a/1",
+            "kind": "activity.cancel",
+            "payload": {
+              "activationId": "mirror_a/1",
+              "attempt": 1,
+              "invocationId": "inv_183d7df1c09f6c237681e6ca2ea37e73",
+              "nodeId": "mirror_a"
+            }
+          },
+          {
+            "commandId": "cmd_667f5f68b9f36bf13d1b0bacff7750ae",
+            "activationId": "mirror_c/1",
+            "kind": "activity.cancel",
+            "payload": {
+              "activationId": "mirror_c/1",
+              "attempt": 1,
+              "invocationId": "inv_e8290c9a3e0503ebce30aa0efcb5429d",
+              "nodeId": "mirror_c"
+            }
+          },
+          {
+            "commandId": "cmd_b00dafaf280c47d488de4a382efc13f2",
+            "activationId": "pick/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "pick",
+              "activationId": "pick/1",
+              "attempt": 1,
+              "effectKey": "inv_df92e22d7f825cc70402e8d54eb67589",
+              "input": {"mirror_b": {"outcome": "ok", "output": {"from": "b"}}},
+              "invocationId": "inv_df92e22d7f825cc70402e8d54eb67589",
+              "nodeId": "pick",
+              "notBeforeMs": "1200"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:fe7a407199cf3abd1e0b5dd28a3c3a435810e057867ebc567ab8adc02c981ed5"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_183d7df1c09f6c237681e6ca2ea37e73.1",
+        "sequence": "4",
+        "acceptedAtMs": "1300",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_183d7df1c09f6c237681e6ca2ea37e73.1",
+          "invocationId": "inv_183d7df1c09f6c237681e6ca2ea37e73",
+          "outcome": "ok",
+          "output": {"from": "a"},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 5,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1300",
+          "lastSequence": "4",
+          "nodes": {
+            "fetch": {"outcome": "ok", "output": null, "visit": 1},
+            "mirror_b": {"outcome": "ok", "output": {"from": "b"}, "visit": 1},
+            "pick": {
+              "arrivals": {"mirror_b": {"outcome": "ok", "output": {"from": "b"}}},
+              "visit": 1
+            }
+          },
+          "positions": [
+            {
+              "activationId": "pick/1",
+              "invocation": {
+                "actionId": "pick",
+                "activationId": "pick/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ed144b6da79a570bd7f9335ccc246763c0ce02c0e781404a7e7efc04222b4c7b",
+                "invocationId": "inv_df92e22d7f825cc70402e8d54eb67589",
+                "nodeId": "pick",
+                "state": "scheduled"
+              },
+              "nodeId": "pick",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_need_any",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "running",
+          "tenant": "default",
+          "visits": {"fetch": 1, "mirror_a": 1, "mirror_b": 1, "mirror_c": 1, "pick": 1}
+        },
+        "snapshotDigest": "sha256:4edd1b24399855158c0fbd0b0aa07b163600b724cb80022d3018183976261549",
+        "commands": [],
+        "diagnostics": [
+          {
+            "code": "result.stale",
+            "nodeId": null,
+            "details": {"attempt": 1, "invocationId": "inv_183d7df1c09f6c237681e6ca2ea37e73"}
+          }
+        ],
+        "decisionDigest": "sha256:c75a45d4a085200009f0cfe5c115e23cd58873cf7ba1227b4db89ed13d2c7caa"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_df92e22d7f825cc70402e8d54eb67589.1",
+        "sequence": "5",
+        "acceptedAtMs": "1400",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_df92e22d7f825cc70402e8d54eb67589.1",
+          "invocationId": "inv_df92e22d7f825cc70402e8d54eb67589",
+          "outcome": "ok",
+          "output": {"chosen": "b"},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 6,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1400",
+          "lastSequence": "5",
+          "nodes": {
+            "fetch": {"outcome": "ok", "output": null, "visit": 1},
+            "mirror_b": {"outcome": "ok", "output": {"from": "b"}, "visit": 1},
+            "pick": {
+              "arrivals": {"mirror_b": {"outcome": "ok", "output": {"from": "b"}}},
+              "outcome": "ok",
+              "output": {"chosen": "b"},
+              "visit": 1
+            }
+          },
+          "positions": [],
+          "result": {"output": {"chosen": "b"}},
+          "runId": "run_need_any",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "completed",
+          "tenant": "default",
+          "visits": {"done": 1, "fetch": 1, "mirror_a": 1, "mirror_b": 1, "mirror_c": 1, "pick": 1}
+        },
+        "snapshotDigest": "sha256:e9a7bf021c19e5239b51d87bdf672f244d5e68a30b24c01a7f8c99452bbaa64a",
+        "commands": [],
+        "diagnostics": [],
+        "decisionDigest": "sha256:77bc4f5eea8317bee121948be2d9055e5a31987dc7c61ebf1ba78055a1e4d19e"
+      }
+    }
+  ]
+}

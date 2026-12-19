@@ -1,6 +1,6 @@
 //! Adapter-independent conformance suite for `runspore_types::store::Store`.
 //!
-//! Scenarios S01 to S35 of `spec/store.md` section 4. An adapter implements
+//! Scenarios S01 to S36 of `spec/store.md` section 4. An adapter implements
 //! [`StoreFactory`] and invokes [`store_conformance_tests!`].
 
 use std::collections::BTreeMap;
@@ -13,7 +13,9 @@ use tokio::sync::Barrier;
 
 use runspore_types::canonical;
 use runspore_types::digest::{self, ids};
-use runspore_types::model::{ActivityResult, AttemptStatus, RetryActivity, ScheduleActivity};
+use runspore_types::model::{
+    ActivityResult, AttemptStatus, CancelActivity, RetryActivity, ScheduleActivity, CANCEL_ORDINAL,
+};
 use runspore_types::reducer::Command;
 use runspore_types::store::*;
 
@@ -146,8 +148,9 @@ pub fn schedule_with(
         input: json!({"node": node}),
         params,
     };
+    // Command ordinals follow the kernel: the attempt number, and 0 for a cancel.
     let command = Command {
-        command_id: ids::command(&key.tenant, &key.run, &activation_id, 0),
+        command_id: ids::command(&key.tenant, &key.run, &activation_id, 1),
         activation_id,
         kind: "activity.schedule".to_string(),
         payload: canonical::encode(&payload).expect("payload"),
@@ -165,9 +168,34 @@ pub fn retry(key: &RunKey, node: &str, attempt: u32, not_before_ms: u64) -> Comm
         not_before_ms,
     };
     Command {
-        command_id: ids::command(&key.tenant, &key.run, &activation_id, attempt - 1),
+        command_id: ids::command(&key.tenant, &key.run, &activation_id, attempt),
         activation_id,
         kind: "activity.retry".to_string(),
+        payload: canonical::encode(&payload).expect("payload"),
+    }
+}
+
+/// An `activity.cancel` command for the invocation of `node`, whose attempt `attempt`
+/// was out (0.3).
+pub fn cancel_activity(key: &RunKey, node: &str, attempt: u32) -> Command {
+    cancel_activity_with(key, node, attempt, false)
+}
+
+/// The same, `awaited` when the run keeps waiting for the invocation's result.
+pub fn cancel_activity_with(key: &RunKey, node: &str, attempt: u32, awaited: bool) -> Command {
+    let activation_id = ids::activation(node, 1);
+    let invocation_id = ids::invocation(&key.tenant, &key.run, &activation_id);
+    let payload = CancelActivity {
+        invocation_id,
+        activation_id: activation_id.clone(),
+        node_id: node.to_string(),
+        attempt,
+        awaited,
+    };
+    Command {
+        command_id: ids::command(&key.tenant, &key.run, &activation_id, CANCEL_ORDINAL),
+        activation_id,
+        kind: "activity.cancel".to_string(),
         payload: canonical::encode(&payload).expect("payload"),
     }
 }
@@ -1995,14 +2023,21 @@ fn expired_results(events: &[StoredEvent]) -> usize {
 
 /// The pending event at `sequence` as a turn on `revision`.
 async fn turn_at(w: &World, revision: u64, sequence: u64) -> Turn {
+    let (turn, consumed) = turn_of(w, revision, sequence).await;
+    assert_eq!(consumed, None, "the event stays pending");
+    turn
+}
+
+/// The event at `sequence` as a turn on `revision`, consumed or not, with the
+/// revision that consumed it.
+async fn turn_of(w: &World, revision: u64, sequence: u64) -> (Turn, Option<u64>) {
     let page = w
         .store()
         .list_events(&w.key, sequence - 1, 1)
         .await
         .unwrap();
     let record = page.items.into_iter().next().expect("event");
-    assert_eq!(record.consumed_revision, None, "the event stays pending");
-    Turn {
+    let turn = Turn {
         key: w.key.clone(),
         revision,
         applied_sequence: sequence - 1,
@@ -2010,7 +2045,8 @@ async fn turn_at(w: &World, revision: u64, sequence: u64) -> Turn {
         snapshot: None,
         snapshot_digest: None,
         next_event: record.event,
-    }
+    };
+    (turn, record.consumed_revision)
 }
 
 /// S28: a run waiting for a signal is cancelled; a repeat is a duplicate.
@@ -2605,6 +2641,205 @@ pub async fn s35_candidate(factory: &dyn StoreFactory) {
     }
 }
 
+/// S36: an `activity.cancel` command for a running attempt, a held one, a pending
+/// invocation and a settled one; then for an invocation that does not exist.
+pub async fn s36_cancel_command(factory: &dyn StoreFactory) {
+    let w = World::new(factory, "s36").await;
+    let (a, running) = schedule(&w.key, "a", 0);
+    let (b, held) = schedule(&w.key, "b", 0);
+    let (c, pending) = schedule(&w.key, "c", 0);
+    let (d, settled) = schedule(&w.key, "d", 0);
+    w.commit("commit-1", vec![a, b, c, d]).await;
+    let worker = w
+        .store()
+        .claim_attempt(claim(&w.key, "claim-a", &running, "w1", 10_000))
+        .await
+        .unwrap()
+        .value
+        .attempt;
+    let holder = json!({"pane": 3});
+    let actor = w
+        .store()
+        .claim_attempt(claim_held(
+            &w.key,
+            "claim-b",
+            &held,
+            1_000,
+            Some(holder.clone()),
+            5_000,
+        ))
+        .await
+        .unwrap()
+        .value
+        .attempt;
+    let done = w
+        .store()
+        .claim_attempt(claim(&w.key, "claim-d", &settled, "w1", 10_000))
+        .await
+        .unwrap()
+        .value
+        .attempt;
+    w.store()
+        .finish_attempt(finish(&done, "finish-d", 1))
+        .await
+        .unwrap();
+    // The settled result is the pending event the cancelling turn consumes.
+    let before = w.events().await.len();
+    let commands = vec![
+        cancel_activity(&w.key, "a", 1),
+        cancel_activity(&w.key, "b", 1),
+        cancel_activity(&w.key, "c", 1),
+        cancel_activity(&w.key, "d", 1),
+    ];
+    let receipt = w.commit("commit-2", commands.clone()).await;
+    assert_eq!(receipt.disposition, Disposition::Applied);
+    let mut expected = vec![
+        CancelledAttempt {
+            attempt: worker.clone(),
+            holder: None,
+        },
+        CancelledAttempt {
+            attempt: actor.clone(),
+            holder: Some(canonical::encode(&holder).unwrap()),
+        },
+    ];
+    expected.sort_by(|x, y| x.attempt.attempt_id.cmp(&y.attempt.attempt_id));
+    assert_eq!(receipt.value.cancelled, expected);
+    let events = w.events().await;
+    assert_eq!(events.len(), before + 2, "one expired result per attempt");
+    assert_eq!(expired_results(&events), 2);
+    for invocation in w.invocations().await {
+        assert_eq!(
+            invocation.status,
+            InvocationStatus::Settled,
+            "{}",
+            invocation.node_id
+        );
+    }
+    for r in [
+        failure(w.store().heartbeat(heartbeat(&worker, "hb", 100)).await),
+        failure(
+            w.store()
+                .finish_attempt(finish(&worker, "finish-a", 1))
+                .await,
+        ),
+        failure(w.store().heartbeat(heartbeat(&actor, "renew", 100)).await),
+    ] {
+        assert_eq!(r, (StoreFailureKind::Stale, "lease.lost".into()));
+    }
+    let r = w
+        .store()
+        .claim_attempt(claim(&w.key, "claim-c", &pending, "w1", 100))
+        .await;
+    assert_eq!(
+        failure(r),
+        (
+            StoreFailureKind::Conflict,
+            "invocation.not-claimable".into()
+        )
+    );
+    w.clock.set(100_000);
+    assert!(w.due().await.is_empty(), "nothing of the run is due");
+
+    // The replay returns the same receipt, cancelled attempts included.
+    let (turn, consumed) = turn_of(&w, 1, 2).await;
+    assert_eq!(consumed, Some(2));
+    let again = w
+        .store()
+        .commit_turn(commit(&turn, "commit-2", 0, commands))
+        .await
+        .unwrap();
+    assert_eq!(again.disposition, Disposition::Duplicate);
+    assert_eq!(again.value, receipt.value);
+
+    // A cancel of an invocation the run never scheduled is a conflict.
+    w.store()
+        .append_event(append(&w.key, "s-1", "sig:1", json!(1)))
+        .await
+        .unwrap();
+    let turn = w.turn().await;
+    let r = w
+        .store()
+        .commit_turn(commit(
+            &turn,
+            "commit-3",
+            0,
+            vec![cancel_activity(&w.key, "nowhere", 1)],
+        ))
+        .await;
+    assert_eq!(
+        failure(r),
+        (StoreFailureKind::Conflict, "invocation.not-found".into())
+    );
+
+    // An awaited cancel: the run keeps waiting, so a running attempt is left alone and
+    // a pending invocation gets the failure that says it never started.
+    let (e, kept) = schedule(&w.key, "e", 0);
+    let (f, never) = schedule(&w.key, "f", 0);
+    let turn = w.turn().await;
+    w.store()
+        .commit_turn(commit(&turn, "commit-3", 0, vec![e, f]))
+        .await
+        .unwrap();
+    let running = w
+        .store()
+        .claim_attempt(claim(&w.key, "claim-e", &kept, "w1", 10_000))
+        .await
+        .unwrap()
+        .value
+        .attempt;
+    w.store()
+        .append_event(append(&w.key, "s-2", "sig:2", json!(2)))
+        .await
+        .unwrap();
+    let before = w.events().await.len();
+    let turn = w.turn().await;
+    let receipt = w
+        .store()
+        .commit_turn(commit(
+            &turn,
+            "commit-4",
+            0,
+            vec![
+                cancel_activity_with(&w.key, "e", 1, true),
+                cancel_activity_with(&w.key, "f", 1, true),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.value.cancelled, Vec::new(), "nothing fenced out");
+    let events = w.events().await;
+    assert_eq!(
+        events.len(),
+        before + 1,
+        "one result, for the step that never started"
+    );
+    let last = events.last().unwrap();
+    let result: ActivityResult = canonical::decode(&last.body).unwrap();
+    assert_eq!(result.invocation_id, never);
+    assert_eq!(result.status, AttemptStatus::Failure);
+    assert_eq!(
+        result.error.as_ref().map(|e| e.code.as_str()),
+        Some("attempt.cancelled")
+    );
+    assert!(!result.retryable);
+    let shown = w.invocations().await;
+    let kept_view = shown.iter().find(|i| i.invocation_id == kept).unwrap();
+    let never_view = shown.iter().find(|i| i.invocation_id == never).unwrap();
+    assert_eq!(kept_view.status, InvocationStatus::Running);
+    assert_eq!(never_view.status, InvocationStatus::Settled);
+    let finished = w
+        .store()
+        .finish_attempt(finish(&running, "finish-e", 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        finished.disposition,
+        Disposition::Applied,
+        "the kept attempt reports"
+    );
+}
+
 /// Expands to one `#[tokio::test]` per scenario, run against `$factory`.
 #[macro_export]
 macro_rules! store_conformance_tests {
@@ -2619,7 +2854,7 @@ macro_rules! store_conformance_tests {
             s22_params s23_parent s24_claimed_at s25_updated_at
             s26_hold_attempt s27_result_channels s28_cancel_waiting s29_cancel_stuck
             s30_cancel_quarantined s31_cancel_running s32_cancel_held s33_cancel_race
-            s34_cancel_ended s35_candidate);
+            s34_cancel_ended s35_candidate s36_cancel_command);
     };
     (@each $factory:expr; $($name:ident)*) => {
         $(

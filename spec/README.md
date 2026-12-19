@@ -64,7 +64,7 @@ approvals belong to the target architecture of a multi-user host (`docs/11`).
 | M03 | `effect` is required on every action | The author must state what a repeat would do |
 | M04 | Retries are kernel decisions carried by an `activity.retry` command | One implementation of retry semantics (ADR A01) |
 | M05 | Backoff is a `notBeforeMs` on the invocation, derived from accepted event time | Deterministic without a timer subsystem |
-| M06 | One token: a run is at exactly one node | Fork and join wait for their cancellation tests |
+| M06 | One token: a run is at exactly one node | Fork and join wait for their cancellation tests. **Superseded in 0.3:** a route may lead to several nodes, which run as branches until they meet at a gather ([kernel.md](kernel.md), Splits and gathers), following SWL's `parallel` profile; a run of a 0.1 or 0.2 document still has one position |
 | M07 | Activation IDs are readable (`node/visit`); invocation and command IDs are hashes | Readable history, collision-free external keys |
 | M08 | The Rust host runs the kernel through Wasmtime by default | The certified artifact is the component, not a native build |
 | M09 | The store interface is async from the start | PostgreSQL and remote stores must not force a rewrite |
