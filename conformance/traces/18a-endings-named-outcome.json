@@ -1,0 +1,102 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "endings-named-outcome",
+  "description": "A 0.2 document declares its endings: the run ends at the complete node withdrawn, whose outcome the state records beside the output; withdrawn has no schema, so its output is not checked.",
+  "workflow": {
+    "format": "runspore.workflow/0.2",
+    "name": "review",
+    "nodes": {
+      "approved": {
+        "kind": "complete",
+        "outcome": "approved",
+        "output": {"reviewer": {"$get": ["from", "output", "reviewer"]}}
+      },
+      "wait": {
+        "kind": "await-signal",
+        "outcomes": {"approved": "approved", "withdrawn": "withdrawn"},
+        "signal": "review"
+      },
+      "withdrawn": {
+        "kind": "complete",
+        "outcome": "withdrawn",
+        "output": {"reason": {"$get": ["from", "output", "reason"]}}
+      }
+    },
+    "outcomes": ["approved", "withdrawn"],
+    "outputSchemas": {
+      "approved": {
+        "properties": {"reviewer": {"type": "string"}},
+        "required": ["reviewer"],
+        "type": "object"
+      }
+    },
+    "start": "wait"
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": {}, "runId": "run_endings", "tenant": "default"}
+      },
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.1",
+          "input": {},
+          "invocation": null,
+          "lastAcceptedAtMs": "1000",
+          "lastSequence": "1",
+          "nodes": {},
+          "position": {"activationId": "wait/1", "nodeId": "wait", "visit": 1},
+          "result": null,
+          "runId": "run_endings",
+          "semantics": "0.1",
+          "signals": [],
+          "status": "waiting",
+          "tenant": "default",
+          "visits": {"wait": 1}
+        },
+        "snapshotDigest": "sha256:4b0d15c6f2ada3394bb41c28e33a31081fe7cddd7947c515e31ab4ee85011bd7",
+        "commands": [],
+        "diagnostics": [],
+        "decisionDigest": "sha256:8c6cc64ee80febfe41285a96c2033b8150f7a2d4e18240aa486299c9a73b2f60"
+      }
+    },
+    {
+      "event": {
+        "eventId": "review",
+        "sequence": "2",
+        "acceptedAtMs": "2000",
+        "kind": "signal.received",
+        "payload": {"data": {"reason": "stale"}, "name": "review", "outcome": "withdrawn"}
+      },
+      "expect": {
+        "snapshot": {
+          "activations": 2,
+          "format": "runspore.state/0.1",
+          "input": {},
+          "invocation": null,
+          "lastAcceptedAtMs": "2000",
+          "lastSequence": "2",
+          "nodes": {"wait": {"outcome": "withdrawn", "output": {"reason": "stale"}, "visit": 1}},
+          "outcome": "withdrawn",
+          "position": null,
+          "result": {"output": {"reason": "stale"}},
+          "runId": "run_endings",
+          "semantics": "0.1",
+          "signals": [],
+          "status": "completed",
+          "tenant": "default",
+          "visits": {"wait": 1, "withdrawn": 1}
+        },
+        "snapshotDigest": "sha256:3d9ab3cdce8870e92c3fd549cadca4de48b00c2320a33a21284974f31089ab35",
+        "commands": [],
+        "diagnostics": [],
+        "decisionDigest": "sha256:3c71828b670c28ab8af80bcb359a920868d3ecd9e6c4a5aad8f692aefafa3a38"
+      }
+    }
+  ]
+}

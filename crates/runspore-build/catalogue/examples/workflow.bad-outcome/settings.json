@@ -1,0 +1,7 @@
+{
+  "format": "runspore.workflow/0.2",
+  "outcomes": ["approved", "Withdrawn"],
+  "nodes": {
+    "wait": { "signal": "review" }
+  }
+}

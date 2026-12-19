@@ -575,6 +575,21 @@
     "onIntervention": {
       "$ref": "#/$defs/OnIntervention",
       "description": "The action spore runs each time a run stops for a person: it needs\nintervention, or it ended failed."
+    },
+    "outcomes": {
+      "description": "How a run can end: the outcomes its complete steps end with, each named by a\nstep's `outcome` in `workflow.dot`. Default `[\"ok\"]`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "outputSchemas": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SchemaOrFile"
+      },
+      "description": "By outcome, the schema the run's output fits when it ends with it, inline or\nas the path of a JSON file.",
+      "minProperties": 1,
+      "type": "object"
     }
   },
   "required": [

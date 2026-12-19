@@ -1081,7 +1081,7 @@ JSON numbers. `status` output:
  "running": null,
  "slots": {"limit": 4, "held": []},
  "streaks": {"test": {"outcome": "red", "count": 2, "limit": 3}},
- "step": null, "result": null, "end": null, "quarantine": null, "cancel": null}
+ "step": null, "result": null, "outcome": null, "end": null, "quarantine": null, "cancel": null}
 ```
 
 **0.3:** `needs` is what the run needs, as `list` and `continue` show it (§What a run
@@ -1097,6 +1097,11 @@ the complete or fail node the run reached, or the node named by the error that e
 it (`result.error.nodeId`): a step that failed with no `failed` arrow, or a node it
 could not enter or whose mapping did not resolve. `from` is `null` when a run ends at
 its start node.
+
+`outcome` is how a `completed` run ended: the `outcome` of the `complete` node it
+ended at, `ok` when that node names none (kernel.md §2, Endings). It is null for
+every other run. The text form shows an outcome other than `ok` as
+`outcome    <outcome>`, and `continue` says `run <id> completed at <node> with outcome <outcome>` when the outcome is not `ok`.
 
 The kernel's state holds no arrow. `status` finds both by replaying the run's consumed
 events through the kernel: for each transition that moved the run, it starts at the

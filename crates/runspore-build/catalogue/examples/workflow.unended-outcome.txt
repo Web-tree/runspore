@@ -1,0 +1,10 @@
+── Workflow outcome no complete step ends with ── workflow.unended-outcome/settings.json:3  workflow.unended-outcome
+Workflow "review" lists the outcome "expired", but no complete step ends with it.
+
+  3 │   "outcomes": ["approved", "withdrawn", "expired"],
+    │                                         ^^^^^^^^^
+
+To fix: remove it, or give a complete step outcome="expired" in workflow.dot.
+Why: a caller has to route every outcome a workflow lists, so each must be one a run can end with.
+
+1 problem in review. Nothing was run.

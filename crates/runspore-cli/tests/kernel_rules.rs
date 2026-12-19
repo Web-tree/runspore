@@ -1,4 +1,4 @@
-//! Every rule of the kernel's validation (spec/kernel.md §2, W01–W15) has a broken
+//! Every rule of the kernel's validation (spec/kernel.md §2, W01–W16) has a broken
 //! folder: the kernel refuses the package the folder would give, by that rule, and
 //! `spore validate` reports the build's own code instead, with no word of the
 //! kernel's.
@@ -17,7 +17,7 @@ fn examples() -> PathBuf {
 }
 
 /// Each rule, and a catalogue example that breaks it with the code spore gives.
-const RULES: [(&str, &str); 15] = [
+const RULES: [(&str, &str); 16] = [
     ("W01", "settings.wrong-format"),
     ("W02", "dot.bad-name"),
     ("W03", "dot.bad-step-name"),
@@ -33,6 +33,20 @@ const RULES: [(&str, &str); 15] = [
     ("W13", "node.schema-unknown-outcome"),
     ("W14", "dot.unreachable"),
     ("W15", "dot.no-way-out"),
+    ("W16", "workflow.unended-outcome"),
+];
+
+/// Every other build code for a workflow's endings, and what the kernel or the host
+/// refuses its package by.
+const ENDINGS: [(&str, &str); 8] = [
+    ("workflow.no-outcomes", "W16"),
+    ("workflow.reserved-outcome", "W16"),
+    ("workflow.bad-outcome", "W16"),
+    ("workflow.repeated-outcome", "W16"),
+    ("workflow.undeclared-outcome", "W16"),
+    ("workflow.schema-unknown-outcome", "W16"),
+    ("workflow.schema-file-not-json", "W16"),
+    ("workflow.schema-outside-subset", "outputSchemas.approved:"),
 ];
 
 /// The kernel's (and the host's) refusal of a package, as its own words.
@@ -84,5 +98,15 @@ fn every_kernel_rule_is_the_builds_own_problem() {
             out.stderr
         );
         assert!(!out.stderr.contains(&format!("{rule}:")), "{}", out.stderr);
+    }
+}
+
+#[test]
+fn every_endings_code_is_a_package_the_kernel_refuses() {
+    for (code, refusal) in ENDINGS {
+        let checked = runspore_build::check(&examples().join(code), &Machine::examples()).unwrap();
+        assert_eq!(checked.report.codes(), [code.to_string()]);
+        let refused = kernel(checked.draft.as_ref().expect("the folder reads"));
+        assert!(refused.contains(refusal), "{code}: {refused:?}");
     }
 }

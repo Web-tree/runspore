@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use runspore_types::canonical;
 use runspore_types::model::{
     code, ActionPolicy, Effect, Node, Workflow, WorkflowLimits, MAX_NODES, OUTCOME_EXHAUSTED,
-    OUTCOME_FAILED, WORKFLOW_FORMATS, WORKFLOW_FORMAT_0_2,
+    OUTCOME_FAILED, OUTCOME_OK, OUTCOME_UNMET, WORKFLOW_FORMATS, WORKFLOW_FORMAT_0_2,
 };
 use runspore_types::reducer::Failure;
 use serde::Deserialize;
@@ -25,7 +25,7 @@ pub(crate) struct Graph {
 }
 
 impl Graph {
-    /// Decodes a canonical workflow document and applies rules W01–W15 in order.
+    /// Decodes a canonical workflow document and applies rules W01–W16 in order.
     /// Within W10, a 0.2 document's mappings may use `from` and `default`; W12 admits
     /// `loopLimits` only in a 0.2 document, and W14 and W15 apply only to one.
     pub(crate) fn load(bytes: &[u8]) -> Result<Self, Failure> {
@@ -63,6 +63,11 @@ impl Graph {
     /// rather than ending the run (0.1).
     pub(crate) fn parks_stuck_steps(&self) -> bool {
         is_0_2(&self.workflow)
+    }
+
+    /// The schema the run's output must fit when it ends with `outcome`, if any.
+    pub(crate) fn ending_schema(&self, outcome: &str) -> Option<&Value> {
+        self.workflow.output_schemas.as_ref()?.get(outcome)
     }
 
     /// Whether `exhausted` is reserved, so no signal takes it (a 0.2 document).
@@ -108,6 +113,27 @@ fn validate(workflow: &Workflow) -> Result<BTreeMap<String, ActionPolicy>, Failu
             return Err(violation(
                 "W01",
                 format!("onIntervention needs format {WORKFLOW_FORMAT_0_2:?}"),
+            ));
+        }
+        if workflow.outcomes.is_some() {
+            return Err(violation(
+                "W01",
+                format!("outcomes needs format {WORKFLOW_FORMAT_0_2:?}"),
+            ));
+        }
+        if workflow.output_schemas.is_some() {
+            return Err(violation(
+                "W01",
+                format!("outputSchemas needs format {WORKFLOW_FORMAT_0_2:?}"),
+            ));
+        }
+        if let Some(id) = nodes
+            .keys()
+            .find(|id| written_outcome(&nodes[*id]).is_some())
+        {
+            return Err(violation(
+                "W01",
+                format!("node {id:?}: outcome needs format {WORKFLOW_FORMAT_0_2:?}"),
             ));
         }
         if let Some(id) = nodes
@@ -260,7 +286,7 @@ fn validate(workflow: &Workflow) -> Result<BTreeMap<String, ActionPolicy>, Failu
                         .map_err(|reason| format!("params: {reason}")),
                     None => Ok(()),
                 }),
-            Node::Complete { output } => mapping::check_dialect(output, dialect),
+            Node::Complete { output, .. } => mapping::check_dialect(output, dialect),
             Node::AwaitSignal { .. } | Node::Fail { .. } => Ok(()),
         };
         if let Err(reason) = checked {
@@ -295,7 +321,93 @@ fn validate(workflow: &Workflow) -> Result<BTreeMap<String, ActionPolicy>, Failu
         reachability(workflow)?;
     }
 
+    endings(workflow)?;
+
     Ok(policies)
+}
+
+/// The `outcome` a `complete` node writes; `None` for one that writes none and any
+/// other node.
+fn written_outcome(node: &Node) -> Option<&str> {
+    match node {
+        Node::Complete { outcome, .. } => outcome.as_deref(),
+        _ => None,
+    }
+}
+
+/// W16: the workflow's `outcomes` are well formed, every `complete` node ends with a
+/// declared outcome and every outcome `outcomes` names is some `complete` node's, and
+/// `outputSchemas` holds an object for declared outcomes only. A 0.1 document has
+/// none of these fields (W01), so it passes.
+fn endings(workflow: &Workflow) -> Result<(), Failure> {
+    let default = [OUTCOME_OK.to_string()];
+    let declared: &[String] = match &workflow.outcomes {
+        Some(outcomes) => outcomes,
+        None => &default,
+    };
+    if declared.is_empty() {
+        return Err(violation("W16", "outcomes is empty"));
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for outcome in declared {
+        if !pattern::is_outcome(outcome) {
+            return Err(violation(
+                "W16",
+                format!("outcome {outcome:?} must match [a-z0-9][a-z0-9-]{{0,63}}"),
+            ));
+        }
+        if [OUTCOME_FAILED, OUTCOME_EXHAUSTED, OUTCOME_UNMET].contains(&outcome.as_str()) {
+            return Err(violation("W16", format!("outcome {outcome:?} is reserved")));
+        }
+        if !seen.insert(outcome.clone()) {
+            return Err(violation(
+                "W16",
+                format!("outcomes declares {outcome:?} twice"),
+            ));
+        }
+    }
+    let mut ended = BTreeSet::new();
+    for (id, node) in &workflow.nodes {
+        let Some(outcome) = node.ending() else {
+            continue;
+        };
+        if !seen.contains(outcome) {
+            return Err(violation(
+                "W16",
+                format!("node {id:?} ends with {outcome:?}, which outcomes does not declare"),
+            ));
+        }
+        ended.insert(outcome);
+    }
+    // Only written outcomes must be reached: a workflow without `outcomes` may end
+    // at `fail` nodes alone, as it always could.
+    let written = workflow.outcomes.iter().flatten();
+    if let Some(outcome) = written.into_iter().find(|o| !ended.contains(o.as_str())) {
+        return Err(violation(
+            "W16",
+            format!("no complete node ends with {outcome:?}"),
+        ));
+    }
+    if let Some(schemas) = &workflow.output_schemas {
+        if schemas.is_empty() {
+            return Err(violation("W16", "outputSchemas is empty"));
+        }
+        for (outcome, schema) in schemas {
+            if !seen.contains(outcome) {
+                return Err(violation(
+                    "W16",
+                    format!("outputSchemas names {outcome:?}, which outcomes does not declare"),
+                ));
+            }
+            if !schema.is_object() {
+                return Err(violation(
+                    "W16",
+                    format!("the schema of {outcome:?} is not an object"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn output_schemas(node: &Node) -> Option<&BTreeMap<String, Value>> {

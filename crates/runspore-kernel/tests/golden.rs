@@ -51,6 +51,7 @@ const VOCABULARY: &[&str] = &[
     code::ACTIVITY_UNDECLARED_OUTCOME,
     code::ACTIVITY_ATTEMPTS_EXHAUSTED,
     code::ACTIVITY_FAILED,
+    code::OUTPUT_INVALID,
     runspore_kernel::code::BUDGET_VALUE_DEPTH,
     runspore_kernel::code::BUDGET_COUNTER_RANGE,
 ];
@@ -135,9 +136,11 @@ const STUCK_UNDER_0_2: &[&str] = &[
 
 /// Traces of a 0.2 document that pin a rule naming 0.2 (`from`, `$get` `default`,
 /// the stuck step, `outputSchemas`, `inputSchema`, loop limits, W14, W15, `params`
-/// and the operators): a 0.1 document is refused or runs differently there, by
+/// and the operators, endings): a 0.1 document is refused or runs differently there, by
 /// design. The W01 `params` trace is a 0.1 document that a 0.2 one would accept.
 const RULES_NAMING_0_2: &[&str] = &[
+    "endings-named-outcome",
+    "endings-output-misfit",
     "from-arrows",
     "get-default",
     "if-not-boolean",

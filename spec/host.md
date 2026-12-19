@@ -150,7 +150,9 @@ process on its own.
   from the package root ([schema.md](schema.md) §1); one outside it is
   `workflow.invalid-schema`, naming the node, the outcome and the keyword's path. The
   package's `inputSchema`, when it has one, is checked the same way and for its
-  object root (schema.md §4); the error names `inputSchema`. `validate_workflow` has
+  object root (schema.md §4); the error names `inputSchema`. So is each schema of the
+  package's top-level `outputSchemas`; the error names `outputSchemas` and the
+  outcome. `validate_workflow` has
   no input to check: only `start` checks one.
 - `release(key)`: `release_run`, with a request ID derived from the quarantine it
   lifts, so repeating it is a duplicate.

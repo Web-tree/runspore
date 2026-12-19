@@ -686,13 +686,23 @@ fn refused(action_id: &str, shortfall: &Shortfall) -> HostError {
     )
 }
 
-/// Every schema in a node's `outputSchemas` against the subset (spec/schema.md §1),
-/// and the package's `inputSchema` against the subset and for its object root (§4).
+/// Every schema in a node's `outputSchemas` and in the workflow's against the subset
+/// (spec/schema.md §1), and the package's `inputSchema` against the subset and for
+/// its object root (§4).
 /// The kernel has already checked the fields' shapes (W13; an object).
 fn check_schemas(workflow: &Value) -> Result<(), HostError> {
     if let Some(schema) = workflow.get("inputSchema") {
         runspore_schema::check_input(schema).map_err(|e| {
             HostError::invalid(runspore_schema::INVALID_SCHEMA, format!("inputSchema: {e}"))
+        })?;
+    }
+    let endings = workflow.get("outputSchemas").and_then(Value::as_object);
+    for (outcome, schema) in endings.into_iter().flatten() {
+        runspore_schema::check(schema, runspore_schema::ENDING_LEVEL).map_err(|e| {
+            HostError::invalid(
+                runspore_schema::INVALID_SCHEMA,
+                format!("outputSchemas.{outcome}: {e}"),
+            )
         })?;
     }
     let nodes = workflow.get("nodes").and_then(Value::as_object);

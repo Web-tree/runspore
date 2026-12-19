@@ -54,6 +54,7 @@ without regard to case, as in Graphviz.
 | `dialect` | graph | yes | `runspore/0.2` |
 | `start` | graph | yes | The ID of a node in the graph |
 | `kind` | node | no, default `activity` | `activity`, `await-signal`, `complete` or `fail` |
+| `outcome` | `complete` node | no, default `ok` | The outcome the run ends with there: one of the workflow's `outcomes` (§4) |
 | `on` | edge | no, default `ok` | One outcome: `[a-z0-9][a-z0-9-]{0,63}`, `failed` or `exhausted` |
 
 `dialect` is checked before any other rule: a missing or unknown dialect is the only
@@ -70,6 +71,18 @@ declared either, and only a node with `loopLimits` may draw it.
 A node may appear in several statements. It is created by its first mention, in a
 node or an edge statement, and gets `kind` from whichever statement sets it; two
 different `kind` values for one node are an error.
+
+`outcome` names how a run ends at a `complete` node, so a caller can route on it, the
+way it routes on an action's outcomes ([SWL subworkflows](https://github.com/Web-tree/spore-workflow-language/blob/main/spec/subworkflows.md)
+§7). Like `kind` and `on` it is authoritative in DOT: `settings.json` does not give it
+(`node.from-dot`). On a node of any other kind it is `dot.outcome-not-complete` (S6),
+and two different values for one node are `dot.repeated-attribute`.
+
+```dot
+wait      [kind="await-signal"];
+approved  [kind="complete", outcome="approved"];
+withdrawn [kind="complete", outcome="withdrawn"];
+```
 
 ### Render attributes
 
@@ -102,9 +115,11 @@ required. Node IDs match `[A-Za-z0-9_-]{1,64}`. A graph has at most 256 nodes.
 | `nodes` | no | Per node ID, the node's non-routing fields |
 | `inputSchema` | no | The package's `inputSchema`: the shape a run's input must have ([schema.md](schema.md) §4) |
 | `onIntervention` | no | The package's `onIntervention`: the action spore runs each time a run needs intervention or ends failed ([host.md](host.md) §2, Telling a person) |
+| `outcomes` | no | The package's `outcomes`: how a run can end, each the `outcome` of a `complete` node. Default `["ok"]` |
+| `outputSchemas` | no | The package's `outputSchemas`: by outcome of `outcomes`, the schema the run's output fits when it ends with it |
 
-`name`, `start`, a node's `kind` and its `outcomes` come from `workflow.dot` and are
-not allowed here. Any other top-level field is an error.
+`name`, `start`, a node's `kind`, its `outcomes` and a complete node's `outcome` come
+from `workflow.dot` and are not allowed here. Any other top-level field is an error.
 
 The shape of `settings.json` is the JSON Schema (2020-12) generated from the build's
 own Rust types, published at
@@ -176,6 +191,36 @@ Either may use the authoring form, `$defs` and `$ref` (schema.md §2). The build
 every schema into the package in its package form: read from its file, every `$ref`
 inlined, checked against the subset. The package never holds a path or a `$ref`;
 the manifest records each schema file as a `source` entry.
+
+**Endings.** `outcomes` declares how a run can end, the way an action's `outcomes`
+declares how a step can end, and `outputSchemas` the schema of the run's output for
+each, written as a step's `outputSchemas` are. A workflow without `outcomes` ends
+`ok` and behaves exactly as before endings existed. The build refuses, each with its
+own code (kernel.md W16 is the kernel's rule for all of them):
+
+| Rule | Code |
+| --- | --- |
+| S2: `outcomes` empty, repeating a name, or using a reserved (`failed`, `exhausted`, `unmet`) or malformed name | `workflow.no-outcomes`, `workflow.repeated-outcome`, `workflow.reserved-outcome`, `workflow.bad-outcome` |
+| S3: a `complete` node's `outcome` that `outcomes` does not list; without `outcomes`, any but `ok` | `workflow.undeclared-outcome` |
+| S4: an outcome `outcomes` lists that no `complete` node ends with | `workflow.unended-outcome` |
+| S5: an `outputSchemas` key that is not a declared outcome | `workflow.schema-unknown-outcome` |
+| S6: `outcome` on a node that is not `complete` | `dot.outcome-not-complete` |
+
+A schema of `outputSchemas` that is not JSON or is outside the subset is
+`workflow.schema-file-not-json` or `workflow.schema-outside-subset`; it sits at the
+third level of the package (schema.md §1). S1 of the SWL profile, its `requires` gate,
+has no counterpart: Runspore has no profile declaration. S4 applies only to a written
+`outcomes`, so a workflow without one may still end at `fail` nodes alone. A run's
+output is checked against its ending's schema when it ends (kernel.md §7.4,
+*Complete*).
+
+```json
+"outcomes": ["approved", "withdrawn"],
+"outputSchemas": {
+  "approved": {"type": "object", "required": ["reviewer"],
+               "properties": {"reviewer": {"type": "string"}}}
+}
+```
 
 `inputSchema` is written the same way: one schema inline, or a file reference to a
 JSON file holding one, either in the authoring form. The build puts it into the
@@ -302,15 +347,18 @@ action: steps may run it too, and its `argv` mappings read the params under `par
    `module` and `./` program grant as an `asset` entry owned by its action (both
    stay in the package, where the host reads them),
    each schema file as a `source` entry. Read each `outputSchemas` file and the
-   `inputSchema` file, inline the `$ref`s and check every schema against the subset
+   `inputSchema` file and each file of the workflow's `outputSchemas`, inline the
+   `$ref`s and check every schema against the subset
    at its place in the package (schema.md §1), the input schema also for its object
    root (schema.md §4); then replace each `$outputSchemas` and `$resultSchema` marker,
    checking that the copy still fits the package's depth limit where it lands.
 6. Produce the package: `format`, `name` and `start` from the files above, `limits`,
-   `actions` (with the default `retry.maxAttempts` of §4), `inputSchema` and `onIntervention` from the settings, and each node as its DOT `kind`, its settings
-   fields, and, for `activity` and `await-signal`, `outcomes` mapping each edge's
-   `on` to its target. The build checks every rule of the kernel's validation
-   (kernel.md §2, W01 to W15) and the host's checks of each action itself, and words
+   `actions` (with the default `retry.maxAttempts` of §4), `inputSchema`,
+   `onIntervention`, `outcomes` and `outputSchemas` from the settings, and each node
+   as its DOT `kind`, its settings fields, for `activity` and `await-signal`,
+   `outcomes` mapping each edge's `on` to its target, and for `complete`, its DOT
+   `outcome` when it has one. The build checks every rule of the kernel's validation
+   (kernel.md §2, W01 to W16) and the host's checks of each action itself, and words
    each problem with its own code (§6). The package then passes the kernel's
    validation like any other; a refusal there is a check the build missed (§6).
 7. Seal the artifact: the canonical package bytes as `main`, `workflow.dot` and
@@ -393,6 +441,7 @@ The codes, by family; [docs/codes](../docs/codes/README.md) lists each one:
 | `schema.*` | Schema files, schemas outside the subset, and an `inputSchema` whose root is not `"type": "object"` ([schema.md](schema.md)) |
 | `file.*` | File references (§4) |
 | `on-intervention.*` | `onIntervention`: the action it names (§4) |
+| `workflow.*` | The workflow's endings: `outcomes`, its `outputSchemas`, and each complete node's `outcome` against them (§4, W16) |
 | `spore.*` | spore itself: a missed check, a broken message |
 
 `workflow.folder` is not a diagnostic: an entry that is neither a folder nor its

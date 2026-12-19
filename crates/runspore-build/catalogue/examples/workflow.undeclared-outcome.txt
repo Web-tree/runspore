@@ -1,0 +1,10 @@
+── Complete step ending with an outcome the workflow does not list ── workflow.undeclared-outcome/workflow.dot:6  workflow.undeclared-outcome
+Step "approved" ends the run with the outcome "accepted", which workflow "review" does not list in "outcomes".
+
+  6 │   approved  [kind="complete", outcome="accepted"];
+    │                                       ^^^^^^^^^^
+
+To fix: end it with one the workflow lists: "approved" | "withdrawn", or add "accepted" to "outcomes".
+Why: a caller routes every outcome a workflow lists, so a run must not end with another.
+
+1 problem in review. Nothing was run.

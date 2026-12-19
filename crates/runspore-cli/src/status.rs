@@ -10,7 +10,7 @@ use runspore_host::{
 };
 use runspore_types::model::{
     ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, InvocationState, Node, NodeResult,
-    Position, RunResult, State, Workflow, OUTCOME_EXHAUSTED,
+    Position, RunResult, State, Workflow, OUTCOME_EXHAUSTED, OUTCOME_OK,
 };
 use runspore_types::store::{
     InvocationStatus, InvocationView, ProcessRecord, RunKey, RunView, STATUS_CANCELLED,
@@ -382,6 +382,9 @@ pub struct Status<'a> {
     slots: Slots<'a>,
     streaks: Option<BTreeMap<&'a str, StreakJson<'a>>>,
     result: Option<&'a RunResult>,
+    /// The outcome a completed run ended with (`ok` when its complete node names
+    /// none); null for any other run.
+    outcome: Option<&'a str>,
     end: Option<EndJson<'a>>,
     nodes: Option<&'a BTreeMap<String, NodeResult>>,
     quarantine: Option<QuarantineJson<'a>>,
@@ -450,6 +453,7 @@ impl<'a> Status<'a> {
             },
             streaks: state.map(|s| streaks(s, workflow)),
             result: state.and_then(|s| s.result.as_ref()),
+            outcome: state.and_then(State::ending),
             end: arrival.end.as_ref().map(|end| EndJson {
                 node_id: &end.node_id,
                 from: ArrowJson::of(end.from.as_ref()),
@@ -864,6 +868,10 @@ impl Status<'_> {
                 ArrowJson::text(end.from.as_ref())
             );
         }
+        // A named ending is shown; the default `ok` reads as before.
+        if let Some(outcome) = self.outcome.filter(|o| *o != OUTCOME_OK) {
+            text += &format!("outcome    {outcome}\n");
+        }
         if let Some(i) = &self.invocation {
             text += &format!(
                 "invocation {} attempt {}{} {}\n",
@@ -1064,7 +1072,12 @@ impl Shown {
         };
         let (head, commands) = match needs {
             None if view.status == "completed" => {
-                (format!("run {run} completed{}", at()), Vec::new())
+                // A named ending is shown; the default `ok` reads as before.
+                let outcome = s
+                    .outcome
+                    .filter(|o| *o != OUTCOME_OK)
+                    .map_or_else(String::new, |o| format!(" with outcome {o}"));
+                (format!("run {run} completed{}{outcome}", at()), Vec::new())
             }
             None if view.status == STATUS_CANCELLED => {
                 let why = reason_text(view.cancel.as_ref());

@@ -33,6 +33,7 @@ pub(crate) fn initial(started: &RunStarted, semantics: &str) -> State {
         invocation: None,
         signals: Vec::new(),
         result: None,
+        outcome: None,
         last_sequence: 0,
         last_accepted_at_ms: 0,
     }
@@ -85,6 +86,9 @@ fn consistent(state: &State, graph: &Graph) -> Result<(), &'static str> {
         if state.position.is_some() || state.invocation.is_some() {
             return Err("a terminal state has no position and no invocation");
         }
+        if state.status != RunStatus::Completed && state.outcome.is_some() {
+            return Err("only a completed state has an outcome");
+        }
         return match (state.status, &state.result) {
             (RunStatus::Completed, Some(RunResult::Output(_)))
             | (RunStatus::Failed, Some(RunResult::Error(_))) => Ok(()),
@@ -94,6 +98,9 @@ fn consistent(state: &State, graph: &Graph) -> Result<(), &'static str> {
 
     if state.result.is_some() {
         return Err("only a terminal state has a result");
+    }
+    if state.outcome.is_some() {
+        return Err("only a completed state has an outcome");
     }
     let Some(position) = &state.position else {
         return Err("a state that is not terminal has a position");
