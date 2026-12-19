@@ -1,0 +1,16 @@
+── Child workflow with children of its own ── workflow.nested-workflows/workflows/review/workflow.dot:1  workflow.nested-workflows
+Child workflow "review" has a workflows/ folder of its own.
+
+  1 │ digraph "review" {
+
+To fix: move those folders to workflows/ of workflow "release": every child of the closure is there, and runs by its name from any of them.
+
+── Workflow action naming no child workflow ── workflow.nested-workflows/workflows/review/settings.json:5  action.unknown-workflow
+Action "post" runs workflow "notify", but workflows/ of the root workflow's folder has no folder "notify".
+
+  5 │     "post": { "kind": "workflow", "workflow": "notify", "effect": "idempotent" }
+    │                                               ^^^^^^^^
+
+To fix: name a folder of workflows/, or add a child workflow named "notify" there, in a folder of that name with its own workflow.dot and settings.json.
+
+2 problems in release. Nothing was run.

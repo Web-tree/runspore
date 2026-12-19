@@ -1,0 +1,11 @@
+{
+  "format": "runspore.workflow/0.2",
+  "outcomes": ["approved", "withdrawn"],
+  "actions": {
+    "post": { "kind": "command", "argv": ["sh", "post-review.sh"], "effect": "idempotent" }
+  },
+  "nodes": {
+    "post": { "action": "post" },
+    "wait": { "signal": "review" }
+  }
+}

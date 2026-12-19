@@ -138,6 +138,21 @@ pub struct Workflow {
         skip_serializing_if = "Option::is_none"
     )]
     pub output_schemas: Option<BTreeMap<String, Value>>,
+    /// 0.2, the root document only: every child workflow its workflow actions reach,
+    /// transitively, keyed by its `name` (W17). The package digest covers them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflows: Option<BTreeMap<String, Workflow>>,
+}
+
+/// The `kind` of a workflow action: an action whose implementation is a child
+/// workflow, `{"kind": "workflow", "workflow": "<name>", "effect": "<effect>"}` (W17).
+pub const KIND_WORKFLOW: &str = "workflow";
+
+/// The child a workflow action names: its `workflow` member, for an action of kind
+/// [`KIND_WORKFLOW`]; `None` for any other action.
+pub fn workflow_action(action: &Value) -> Option<Option<&str>> {
+    (action.get("kind").and_then(Value::as_str) == Some(KIND_WORKFLOW))
+        .then(|| action.get("workflow").and_then(Value::as_str))
 }
 
 /// A workflow's `onIntervention`: an action of the workflow, and the params it gets,
@@ -163,8 +178,16 @@ pub struct WorkflowLimits {
 
 impl Workflow {
     /// The kernel's policy of action `action_id`: its outcomes, effect and retry.
+    /// A workflow action's policy is derived from the child it names, an entry of this
+    /// document's `workflows`.
     pub fn policy(&self, action_id: &str) -> Option<ActionPolicy> {
-        serde_json::from_value(self.actions.get(action_id)?.clone()).ok()
+        let action = self.actions.get(action_id)?;
+        if let Some(child) = workflow_action(action) {
+            let child = self.workflows.as_ref()?.get(child?)?;
+            let effect = Effect::deserialize(action.get("effect")?).ok()?;
+            return Some(ActionPolicy::derived(child, effect));
+        }
+        serde_json::from_value(action.clone()).ok()
     }
 }
 
@@ -293,6 +316,20 @@ pub struct ActionPolicy {
 impl ActionPolicy {
     fn default_outcomes() -> Vec<String> {
         vec![OUTCOME_OK.to_string()]
+    }
+
+    /// The contract of a workflow action naming `child` (spec/kernel.md W17): the
+    /// child's `outcomes` (`["ok"]` when it has none), the effect the action writes,
+    /// and one attempt.
+    pub fn derived(child: &Workflow, effect: Effect) -> Self {
+        Self {
+            outcomes: child
+                .outcomes
+                .clone()
+                .unwrap_or_else(Self::default_outcomes),
+            effect,
+            retry: RetryPolicy::default(),
+        }
     }
 }
 

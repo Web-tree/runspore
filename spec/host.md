@@ -97,11 +97,14 @@ process on its own.
      `validate` fails (**0.2:** or the action asks for anything else this host does
      not offer: The handshake, below); run a dry `run.started` transition and reject
      on failure.
-     **0.2:** then the checks of `validate_workflow` below, and, when the package
-     carries `inputSchema`, check `input` against it ([schema.md](schema.md) §4):
-     input that does not fit is refused with `invalid-input` / `input.invalid` and
-     the errors, and nothing is created. A package without `inputSchema` accepts any
-     input.
+     **0.2:** then the checks of `validate_workflow` below. A package with a workflow
+     action (kernel.md §2) is then refused with `invalid-input` /
+     `action.workflow-unsupported`, naming the action and its child, and nothing is
+     created: this host checks a closure, but does not run a child yet. When the
+     package carries `inputSchema`, check `input` against it ([schema.md](schema.md)
+     §4): input that does not fit is refused with `invalid-input` / `input.invalid`
+     and the errors, and nothing is created. A package without `inputSchema` accepts
+     any input.
   3. `create_run` with request ID `start/<start_key>` and, in 0.2, `base_dir` as the
      run's base folder, `parent` as its parent, and the result channel picked for each
      async action (The handshake, below). `applied` is a new run;
@@ -152,7 +155,11 @@ process on its own.
   package's `inputSchema`, when it has one, is checked the same way and for its
   object root (schema.md §4); the error names `inputSchema`. So is each schema of the
   package's top-level `outputSchemas`; the error names `outputSchemas` and the
-  outcome. `validate_workflow` has
+  outcome. **0.2:** each entry of the package's `workflows` is checked the same way,
+  its actions against the handshake and their runners, and its schemas at their own
+  depth (an entry sits two levels down); an error names the entry. A workflow action
+  needs no runner, and the handshake does not check it: the kernel derives its
+  contract. `validate_workflow` has
   no input to check: only `start` checks one.
 - `release(key)`: `release_run`, with a request ID derived from the quarantine it
   lifts, so repeating it is a duplicate.

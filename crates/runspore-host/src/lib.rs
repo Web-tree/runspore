@@ -31,7 +31,7 @@ pub use engine::{
     CutOffReason, Engine, EngineConfig, HeldSlot, Observer, RunIds, StartOutcome, StepClaim,
     StepDescription, StepProposed, StepRenewed, StepReport, StepState, StepWithdrawn, Stopped,
     TickReport, ARTIFACT_UNREADABLE, CAPABILITY_MISSING, DISK_FULL, FILES_DIR_MISSING,
-    FILES_UNWRITABLE,
+    FILES_UNWRITABLE, WORKFLOW_ACTION_UNSUPPORTED,
 };
 pub use error::{HostError, Unrouted};
 pub use external::{StepToken, DEFAULT_TIMEOUT_MS as EXTERNAL_DEFAULT_TIMEOUT_MS};

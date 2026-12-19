@@ -28,6 +28,11 @@ pub struct Report {
     spans: Option<Spans>,
     /// Sorted: problems before warnings, then in the order the build checks.
     pub diagnostics: Vec<Diagnostic>,
+    /// The reports of the child workflows in `workflows/` of the folder, each with its
+    /// own files. The counts, the text, `--short` and JSON include theirs.
+    pub children: Vec<Report>,
+    /// For a child's report, its folder inside the root's: `workflows/<name>`.
+    within: Option<String>,
 }
 
 /// A diagnostic with its words filled in and its place found.
@@ -88,9 +93,56 @@ impl Report {
             settings_value,
             spans,
             diagnostics,
+            children: Vec::new(),
+            within: None,
         };
         report.sort();
         report
+    }
+
+    /// Adds the report of the child workflow in `within`, a folder inside this one.
+    pub fn add_child(&mut self, within: &str, mut child: Report) {
+        child.folder = format!("{}/{within}", self.folder.trim_end_matches('/'));
+        child.within = Some(within.to_string());
+        self.children.push(child);
+    }
+
+    /// For a child's report, its folder inside the root's: `workflows/<name>`.
+    pub fn within(&self) -> Option<&str> {
+        self.within.as_deref()
+    }
+
+    /// Names the folder as the report prints it, and its children's folders inside it.
+    pub fn set_folder(&mut self, folder: impl Into<String>) {
+        self.folder = folder.into();
+        let root = self.folder.trim_end_matches('/').to_string();
+        for child in &mut self.children {
+            let within = child.within.clone().unwrap_or_default();
+            child.folder = if root.is_empty() {
+                within
+            } else {
+                format!("{root}/{within}")
+            };
+        }
+    }
+
+    /// Every diagnostic of this report and of its children's, each with the report it
+    /// belongs to: problems before warnings, then this folder's before its children's.
+    pub fn every(&self) -> Vec<(&Report, Resolved)> {
+        let mut all: Vec<(&Report, Resolved)> = std::iter::once(self)
+            .chain(&self.children)
+            .flat_map(|report| report.resolved().into_iter().map(move |r| (report, r)))
+            .collect();
+        all.sort_by_key(|(_, r)| r.severity);
+        all
+    }
+
+    /// The block of the first diagnostic of `code`, in this report or a child's.
+    pub fn block_of(&self, code: &str) -> Option<String> {
+        self.every()
+            .into_iter()
+            .find(|(_, r)| r.code == code)
+            .map(|(report, r)| report.block(&r))
     }
 
     /// Adds a diagnostic found after the build, such as one the kernel's own checks
@@ -118,23 +170,30 @@ impl Report {
     }
 
     pub fn problems(&self) -> usize {
-        self.resolved()
+        self.every()
             .iter()
-            .filter(|r| r.severity == Severity::Problem)
+            .filter(|(_, r)| r.severity == Severity::Problem)
             .count()
     }
 
     pub fn warnings(&self) -> usize {
-        self.resolved()
+        self.every()
             .iter()
-            .filter(|r| r.severity == Severity::Warning)
+            .filter(|(_, r)| r.severity == Severity::Warning)
             .count()
     }
 
+    /// The codes of every diagnostic, the children's included.
     pub fn codes(&self) -> Vec<String> {
-        self.resolved().into_iter().map(|r| r.code).collect()
+        self.every().into_iter().map(|(_, r)| r.code).collect()
     }
 
+    /// Whether neither this folder nor a child has a diagnostic.
+    pub fn is_clean(&self) -> bool {
+        self.diagnostics.is_empty() && self.children.iter().all(Report::is_clean)
+    }
+
+    /// This folder's own diagnostics, resolved; `every` adds the children's.
     pub fn resolved(&self) -> Vec<Resolved> {
         self.diagnostics.iter().map(|d| self.resolve(d)).collect()
     }
@@ -418,11 +477,11 @@ impl Report {
     /// One block per diagnostic, at most [`MAX_BLOCKS`], then the count. `command`
     /// is how the caller lists every one (`spore validate --short <folder>`).
     pub fn text(&self, command: &str) -> String {
-        let resolved = self.resolved();
+        let resolved = self.every();
         let mut blocks: Vec<String> = resolved
             .iter()
             .take(MAX_BLOCKS)
-            .map(|r| self.block(r))
+            .map(|(report, r)| report.block(r))
             .collect();
         if resolved.len() > MAX_BLOCKS {
             blocks.push(format!(
@@ -527,12 +586,12 @@ impl Report {
 
     /// One line per diagnostic: `file:line:col: code: message`.
     pub fn short(&self) -> String {
-        self.resolved()
+        self.every()
             .iter()
-            .map(|r| {
+            .map(|(report, r)| {
                 format!(
                     "{}:{}:{}: {}: {}\n",
-                    self.path_of(r.file),
+                    report.path_of(r.file),
                     r.start.0,
                     r.start.1,
                     r.code,
@@ -549,8 +608,11 @@ impl Report {
     /// `{valid, problems, warnings, diagnostics}`; each diagnostic maps onto an LSP
     /// `Diagnostic` and its fixes onto `CodeAction`s.
     pub fn json(&self) -> Value {
-        let resolved = self.resolved();
-        let diagnostics: Vec<Value> = resolved.iter().map(|r| self.json_one(r)).collect();
+        let resolved = self.every();
+        let diagnostics: Vec<Value> = resolved
+            .iter()
+            .map(|(report, r)| report.json_one(r))
+            .collect();
         let problems = self.problems();
         json!({
             "valid": problems == 0,

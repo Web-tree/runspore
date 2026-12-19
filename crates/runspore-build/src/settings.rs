@@ -191,6 +191,12 @@ pub struct Action {
     #[serde(default)]
     #[schemars(with = "bool")]
     pub pass_token: Option<bool>,
+    /// `workflow`: the child workflow the step runs, the name of a folder in
+    /// `workflows/` of the root workflow's folder. A workflow action has only `kind`,
+    /// `workflow` and `effect`: its outcomes are the child's, and it is tried once.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    pub workflow: Option<String>,
 }
 
 /// What a step runner may do, by kind. Each list is optional, default empty.
@@ -342,7 +348,7 @@ fn positive(schema: &mut schemars::Schema) {
 }
 
 /// A `command` action needs `argv`; a `native` one needs `function`; a `component`
-/// one needs `module`.
+/// one needs `module`; a `workflow` one needs `workflow`.
 fn kind_needs(schema: &mut schemars::Schema) {
     let needs = |kind: &str, field: &str| {
         json!({"if": {"properties": {"kind": {"const": kind}}, "required": ["kind"]},
@@ -353,7 +359,8 @@ fn kind_needs(schema: &mut schemars::Schema) {
         json!([
             needs("command", "argv"),
             needs("native", "function"),
-            needs("component", "module")
+            needs("component", "module"),
+            needs("workflow", "workflow")
         ]),
     );
 }
@@ -365,6 +372,7 @@ pub enum Kind {
     Native,
     External,
     Component,
+    Workflow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

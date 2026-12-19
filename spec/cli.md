@@ -325,7 +325,9 @@ and a step runner that does not fit the world or a grant this `spore` does not o
 (`component.invalid`, `component.import-unsupported`, `component.grant-unsupported`).
 `start` of an artifact also refuses an action of a kind this `spore` does not run or
 does not run async (`action.kind-unregistered`, `action.async-unsupported`; host.md
-§2). `start` records the result channel it picked for each async action with the run,
+§2). `validate` and `build` take a workflow with a workflow action and check its
+children (dot.md §4); `start` and `run` refuse it, exit 2, with
+`action.workflow-unsupported`, since no `spore` runs a child yet. `start` records the result channel it picked for each async action with the run,
 and `step claim` returns it as `resultChannel`.
 When a later `spore` cannot act on a step the way the run recorded, it leaves the step
 untouched: `status` shows the step as `capability-missing` with what to restore, and

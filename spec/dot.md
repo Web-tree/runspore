@@ -17,11 +17,33 @@ nothing outside the folder and needs no Graphviz installation.
 | --- | --- | --- |
 | `workflow.dot` | yes | Topology, node kinds, routing, the workflow name and the start node (§2) |
 | `settings.json` | yes | Limits, actions, and the non-routing fields of each node (§4) |
+| `workflows/<name>/` | no | **0.2.** A child workflow that a workflow action runs (§4, Workflow actions): a workflow folder of its own, named as its graph |
 | Any other path | no | Instruction, asset and schema files, read only when `settings.json` names them |
 
 The file names are fixed. The entry point is the folder or its `workflow.dot`; any
 other `.dot` file is refused. A file the settings do not name is ignored, so a stray
 file never joins a workflow.
+
+`workflows/` holds every child of the **closure**: the workflows the root's workflow
+actions run, and those theirs run, at any depth. All of them sit side by side in the
+root folder's `workflows/`, and a workflow action anywhere in the closure names one by
+its folder. A child folder has no `workflows/` of its own
+(`workflow.nested-workflows`). Each child is checked as a folder of its own, and its
+problems are reported at its own files, under the root's path:
+`release/workflows/review/settings.json:4`.
+
+```text
+release/
+  workflow.dot
+  settings.json
+  workflows/
+    review/
+      workflow.dot
+      settings.json
+    notify/
+      workflow.dot
+      settings.json
+```
 
 ## 2. Grammar
 
@@ -130,8 +152,9 @@ against the same schema whether or not it does. An action takes only the fields 
 schema lists (`kind`, `effect`, `outcomes`, `retry`, `assets`, `priority`, and per kind: for
 `command`, `argv`, `cwd`, `env`, `timeoutMs`, `output`, `exitOutcomes` and `async`; for
 `native`, `function`; for `external` (0.2), `actor` and `async`; for `component`
-(0.2), `module`, `grants`, `passToken`, `timeoutMs` and `async`), so a misspelt field
-is a problem rather than ignored. An action whose `effect` is `pure`, `read-only` or
+(0.2), `module`, `grants`, `passToken`, `timeoutMs` and `async`; for `workflow`
+(0.2), `workflow`, and no field but `kind` and `effect`), so a misspelt field is a
+problem rather than ignored. An action whose `effect` is `pure`, `read-only` or
 `idempotent` and that sets no `retry.maxAttempts` gets `"maxAttempts": 3` in the
 package, so a try lost to a crash runs again on its own, as Temporal's default retry
 policy retries an activity that sets none; an `unsafe` action keeps the kernel's
@@ -221,6 +244,39 @@ output is checked against its ending's schema when it ends (kernel.md §7.4,
                "properties": {"reviewer": {"type": "string"}}}
 }
 ```
+
+**Workflow actions (0.2).** An action of kind `workflow` runs a child workflow as one
+step: `{"kind": "workflow", "workflow": "<name>", "effect": "<effect>"}`, where
+`<name>` is a folder of `workflows/` in the root's folder (§1). This is the workflow
+action of the [SWL subworkflows profile](https://github.com/Web-tree/spore-workflow-language/blob/main/spec/subworkflows.md)
+(§3): its contract comes from the child, not from the action. Its outcomes are the
+child's `outcomes` (`["ok"]` when the child lists none), so the step routes each
+ending of the child, and the arrow checks of §5 step 4 read them
+(`dot.missing-child-arrow`, `dot.unknown-child-outcome`). It is tried once: the build
+adds no `retry`, and the kernel gives it one attempt. The step's `input` is the
+child's input; it gets no `params`.
+
+```json
+"actions": {
+  "review": {"kind": "workflow", "workflow": "review", "effect": "idempotent"}
+}
+```
+
+The build refuses, each with its own code (kernel.md W17 is the kernel's rule for all
+of them):
+
+| Rule | Code |
+| --- | --- |
+| SWL W1: a `workflow` that names no folder of the root's `workflows/` | `action.unknown-workflow` |
+| SWL W2: any field of a workflow action but `kind`, `workflow` and `effect`, such as `outcomes`, `retry` or `grants` | `action.workflow-member` |
+| SWL W3: a workflow action that is not `unsafe`, while the child, or a workflow it runs, holds an `unsafe` action | `action.effect-weaker-than-child` |
+| SWL W4: a workflow that runs itself, directly or through other workflows; a child naming the root included | `workflow.cycle` |
+| SWL W5: `params` on a step whose action is a workflow action | `node.params-for-workflow` |
+| SWL W6: a child whose graph is not named as its folder; a child with a `workflows/` folder of its own; a child no workflow action of the closure runs | `workflow.child-name-mismatch`, `workflow.nested-workflows`, `workflow.unused-child` |
+
+No host runs a workflow action yet: `start` refuses a package that has one
+(host.md §2) until child runs land. `spore validate` and `spore build` check and seal
+the closure in full.
 
 `inputSchema` is written the same way: one schema inline, or a file reference to a
 JSON file holding one, either in the authoring form. The build puts it into the
@@ -340,7 +396,8 @@ action: steps may run it too, and its `argv` mappings read the params under `par
 4. Merge: every node in `settings.json` is in the DOT, and every node the DOT needs
    settings for has them. Each `activity` node's action exists; every outcome the
    action declares has an edge, and every edge's `on` is a declared outcome,
-   `failed`, or `exhausted` when the node has `loopLimits`.
+   `failed`, or `exhausted` when the node has `loopLimits`. A workflow action declares
+   the outcomes of the child it names (§4, Workflow actions).
 5. Check and strip the file references, and collect the files they name: each
    `instructions` file as an `instructions` entry owned by its node, each asset,
    each `./` probe, watch and stop program, and (0.2) each `component` action's
@@ -357,14 +414,17 @@ action: steps may run it too, and its `argv` mappings read the params under `par
    `onIntervention`, `outcomes` and `outputSchemas` from the settings, and each node
    as its DOT `kind`, its settings fields, for `activity` and `await-signal`,
    `outcomes` mapping each edge's `on` to its target, and for `complete`, its DOT
-   `outcome` when it has one. The build checks every rule of the kernel's validation
-   (kernel.md §2, W01 to W16) and the host's checks of each action itself, and words
+   `outcome` when it has one. A root with children adds `workflows`: each child's
+   package, built by steps 1 to 6 from its folder, keyed by its name, so the package
+   digest covers the whole closure. The build checks every rule of the kernel's
+   validation (kernel.md §2, W01 to W17) and the host's checks of each action itself, and words
    each problem with its own code (§6). The package then passes the kernel's
    validation like any other; a refusal there is a check the build missed (§6).
 7. Seal the artifact: the canonical package bytes as `main`, `workflow.dot` and
    `settings.json` as `source` entries, and the entries of step 5, each with its
    bytes, its blob digest and `executable` when the file had an execute bit
-   (artifact.md §2). The same folder always gives the same manifest and the same
+   (artifact.md §2). Each child's own entries, its `workflow.dot` and `settings.json`
+   included, join as `source` entries under `workflows/<name>/`. The same folder always gives the same manifest and the same
    package.
 8. With `--composed` only: nest the sealed artifact and the kernel component in the
    composed artifact (artifact.md §7). The artifact inside is the one step 7 sealed,
@@ -433,15 +493,15 @@ The codes, by family; [docs/codes](../docs/codes/README.md) lists each one:
 
 | Family | What it covers |
 | --- | --- |
-| `dot.*` | `workflow.dot`: the dialect, its syntax, names, attributes, the start, arrows, and the arrows against the actions (including W08, W09, W12, W14, W15) |
+| `dot.*` | `workflow.dot`: the dialect, its syntax, names, attributes, the start, arrows, and the arrows against the actions and the endings of the child a workflow action runs (including W08, W09, W12, W14, W15) |
 | `settings.*` | `settings.json`: JSON, values the package cannot hold, its shape against the schema, keys that are not steps |
-| `action.*`, `command.*` | Actions (W04, W07) and command actions |
-| `node.*` | Steps: the fields their kind takes, their action, signal, error, loop limits and output schemas (W11, W12, W13) |
+| `action.*`, `command.*` | Actions (W04, W07), workflow actions (W17) and command actions |
+| `node.*` | Steps: the fields their kind takes, their action, signal, error, loop limits and output schemas (W11, W12, W13), and `params` for a workflow action (W17) |
 | `mapping.*`, `input.*` | Mappings (W10), their operators, `argv` paths a step does not give, and the `$outputSchemas` and `$resultSchema` markers |
 | `schema.*` | Schema files, schemas outside the subset, and an `inputSchema` whose root is not `"type": "object"` ([schema.md](schema.md)) |
 | `file.*` | File references (§4) |
 | `on-intervention.*` | `onIntervention`: the action it names (§4) |
-| `workflow.*` | The workflow's endings: `outcomes`, its `outputSchemas`, and each complete node's `outcome` against them (§4, W16) |
+| `workflow.*` | The workflow's endings: `outcomes`, its `outputSchemas`, and each complete node's `outcome` against them (§4, W16); the closure of its child workflows: cycles, and a child's name, children and use (§1, §4, W17) |
 | `spore.*` | spore itself: a missed check, a broken message |
 
 `workflow.folder` is not a diagnostic: an entry that is neither a folder nor its

@@ -12,6 +12,7 @@ use runspore_types::capabilities::{Shortfall, COMPONENT};
 use runspore_types::model::{OUTCOME_EXHAUSTED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_UNMET};
 use serde_json::{json, Map, Value};
 
+use crate::closure::Closure;
 use crate::diagnostic::{
     pointer, Applicability, Arg, At, Diagnostic, Edit, Fix, Found, Phase, Severity,
 };
@@ -138,6 +139,10 @@ pub(crate) struct Checks<'a> {
     strays: BTreeSet<String>,
     /// Steps whose settings are under a misspelt key, reported as such.
     misspelt: BTreeSet<String>,
+    /// The child workflows of the root's folder, and what joins them.
+    closure: &'a Closure,
+    /// The child this folder is, by its folder's name; `None` for the root.
+    here: Option<&'a str>,
 }
 
 impl<'a> Checks<'a> {
@@ -151,6 +156,8 @@ impl<'a> Checks<'a> {
         settings_text: &'a str,
         found: &'a mut Found,
         machine: &'a Machine,
+        closure: &'a Closure,
+        here: Option<&'a str>,
     ) -> Self {
         Self {
             folder,
@@ -169,6 +176,8 @@ impl<'a> Checks<'a> {
             ending_schemas: None,
             strays: BTreeSet::new(),
             misspelt: BTreeSet::new(),
+            closure,
+            here,
         }
     }
 
@@ -176,8 +185,21 @@ impl<'a> Checks<'a> {
         self.found.push(d);
     }
 
+    /// How much deeper this folder's package sits in the root's: a child's is an entry
+    /// of its `workflows`.
+    fn depth(&self) -> usize {
+        if self.here.is_some() {
+            runspore_schema::ENTRY_DEPTH
+        } else {
+            0
+        }
+    }
+
     /// Every check, in order.
     pub fn run(&mut self) {
+        if let (Some(name), Some(graph)) = (self.here, self.graph) {
+            self.child(name, graph);
+        }
         self.found.phase(Phase::Join);
         if self.graph.is_some() {
             self.stray_steps();
@@ -462,7 +484,17 @@ impl<'a> Checks<'a> {
         if self.broken.touches(&at) || self.broken.within(&pointer("/actions", action)) {
             return None;
         }
-        let action = self.value.get("actions")?.get(action)?;
+        let id = action;
+        let action = self.value.get("actions")?.get(id)?;
+        if is_workflow_action(action) {
+            // An action that closes a cycle is reported as such, not by its routes.
+            let def = self.here.map(String::from);
+            if self.closure.cycles.contains(&(def, id.to_string())) {
+                return None;
+            }
+            let child = action.get("workflow")?.as_str()?;
+            return self.closure.children.get(child)?.outcomes.clone();
+        }
         match action.get("outcomes") {
             None => Some(vec![OUTCOME_OK.to_string()]),
             Some(Value::Array(list)) => list.iter().map(|o| o.as_str().map(String::from)).collect(),
@@ -550,6 +582,10 @@ impl<'a> Checks<'a> {
         }
         if !crate::is_node_id(id) {
             self.push(Diagnostic::new("action.bad-name", At::key(&here)));
+        }
+        if is_workflow_action(&raw) && !self.broken.touches(&pointer(&here, "kind")) {
+            self.workflow_action(id, &raw);
+            return;
         }
         let outcomes_at = pointer(&here, "outcomes");
         if let (false, Some(Value::Array(list))) =
@@ -685,6 +721,152 @@ impl<'a> Checks<'a> {
                     self.mapping(&field_at, mapping, None, id, &RESULT_ROOTS);
                 }
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Workflow actions and the closure (kernel.md W17)
+    // ------------------------------------------------------------------
+
+    /// A workflow action: only `kind`, `workflow` and `effect`; a child of the root's
+    /// `workflows/` that does not lead back to a workflow that runs it; and `unsafe`
+    /// when the child, or a workflow it runs, holds an `unsafe` action.
+    fn workflow_action(&mut self, id: &str, raw: &Value) {
+        let here = pointer("/actions", id);
+        for key in raw.as_object().into_iter().flatten().map(|(k, _)| k) {
+            if matches!(key.as_str(), "kind" | "workflow" | "effect") {
+                continue;
+            }
+            let at = pointer(&here, key);
+            if self.broken.within(&at) {
+                continue;
+            }
+            self.broken.add(&at);
+            self.push(
+                Diagnostic::new("action.workflow-member", At::key(&at))
+                    .arg("key", Arg::Key(at.clone()))
+                    .fix(Fix::review(vec![Edit::Remove { at: at.clone() }])),
+            );
+        }
+        let at = pointer(&here, "workflow");
+        let Some(name) = raw.get("workflow").and_then(Value::as_str) else {
+            return;
+        };
+        if self.broken.touches(&at) {
+            return;
+        }
+        let Some(target) = self.closure.resolve(name) else {
+            let children: Vec<&str> = self.closure.children.keys().map(String::as_str).collect();
+            let near = closest(name, children.iter().copied());
+            let mut order: Vec<&str> = near.into_iter().collect();
+            order.extend(children.iter().copied().filter(|c| Some(*c) != near));
+            let fixes = order.iter().map(|c| {
+                let applicability = if Some(*c) == near {
+                    Applicability::NeedsReview
+                } else {
+                    Applicability::NeedsChoice
+                };
+                Fix::new(
+                    applicability,
+                    vec![Edit::Set {
+                        at: at.clone(),
+                        value: json!(c),
+                    }],
+                )
+            });
+            self.push(
+                Diagnostic::new("action.unknown-workflow", At::value(&at))
+                    .arg("name", Arg::Input(at.clone()))
+                    .fixes(fixes.collect::<Vec<_>>()),
+            );
+            return;
+        };
+        let def = self.here.map(String::from);
+        if self.closure.cycles.contains(&(def, id.to_string())) {
+            self.push(
+                Diagnostic::new("workflow.cycle", At::value(&at))
+                    .arg("name", Arg::Input(at.clone())),
+            );
+            return;
+        }
+        let effect_at = pointer(&here, "effect");
+        let effect = raw.get("effect").and_then(Value::as_str);
+        let held = target.and_then(|child| self.closure.unsafe_in.get(&child));
+        if let (Some((holder, held)), Some(effect), false) =
+            (held, effect, self.broken.touches(&effect_at))
+        {
+            if effect != "unsafe" {
+                self.push(
+                    Diagnostic::new("action.effect-weaker-than-child", At::value(&effect_at))
+                        .arg("effect", Arg::Input(effect_at.clone()))
+                        .arg("name", Arg::Input(at.clone()))
+                        .arg("holder", Arg::computed(holder.clone()))
+                        .arg("held", Arg::computed(held.clone()))
+                        .fix(Fix::review(vec![Edit::Set {
+                            at: effect_at.clone(),
+                            value: json!("unsafe"),
+                        }])),
+                );
+            }
+        }
+    }
+
+    /// A step whose action is a workflow action takes no `params`: a child gets only
+    /// its input.
+    fn params_for_child(&mut self, id: &str, entry: &Value) {
+        let at = pointer(&pointer("/nodes", id), "params");
+        if entry.get("params").is_none() || self.broken.touches(&at) {
+            return;
+        }
+        let child = entry
+            .get("action")
+            .and_then(Value::as_str)
+            .and_then(|a| self.value.pointer(&pointer("/actions", a)))
+            .is_some_and(is_workflow_action);
+        if !child {
+            return;
+        }
+        self.broken.add(&at);
+        self.push(
+            Diagnostic::new("node.params-for-workflow", At::key(&at))
+                .arg(
+                    "name",
+                    Arg::Input(pointer(&pointer("/nodes", id), "action")),
+                )
+                .fix(Fix::review(vec![Edit::Remove { at: at.clone() }])),
+        );
+    }
+
+    /// What only a child's folder can be wrong in: its graph's name is not its
+    /// folder's, it has children of its own, or no workflow action runs it.
+    fn child(&mut self, name: &str, graph: &Graph) {
+        self.found.phase(Phase::Dot);
+        let head = graph
+            .name_spot
+            .map_or_else(|| At::dot_line(graph.head_line), |spot| spot.at());
+        if graph.name != name {
+            let mut d = Diagnostic::new("workflow.child-name-mismatch", head.clone())
+                .arg("folder", Arg::computed(name.to_string()));
+            if let Some(spot) = graph.name_spot {
+                d = d.fix(Fix::review(vec![
+                    spot.replace(Value::String(name.to_string()).to_string())
+                ]));
+            }
+            self.push(d);
+        }
+        let child = self.closure.children.get(name);
+        if child.is_some_and(|c| c.nested) {
+            self.push(
+                Diagnostic::new("workflow.nested-workflows", At::dot_line(graph.head_line))
+                    .arg("root", Arg::computed(self.closure.root.clone())),
+            );
+        }
+        if self.closure.unused.contains(name) {
+            self.push(
+                Diagnostic::new("workflow.unused-child", At::dot_line(graph.head_line))
+                    .arg("root", Arg::computed(self.closure.root.clone()))
+                    .arg("folder", Arg::computed(name.to_string())),
+            );
         }
     }
 
@@ -1050,6 +1232,7 @@ impl<'a> Checks<'a> {
         if allowed.contains(&"outputSchemas") {
             self.output_schemas(graph, id, &entry);
         }
+        self.params_for_child(id, &entry);
         for field in ["input", "params"] {
             if let Some(value) = entry.get(field) {
                 let at = pointer(&here, field);
@@ -1218,11 +1401,25 @@ impl<'a> Checks<'a> {
                     .value
                     .pointer(&pointer(&pointer("/actions", action), "outcomes"))
                     .is_some();
+                let child_at = pointer(&pointer("/actions", action), "workflow");
+                let child = self
+                    .value
+                    .pointer(&pointer("/actions", action))
+                    .is_some_and(is_workflow_action);
                 for outcome in &declared {
                     if arrows.iter().any(|e| &e.on == outcome) {
                         continue;
                     }
                     let fixes = self.arrow_fixes(graph, id, outcome);
+                    if child {
+                        self.push(
+                            Diagnostic::new("dot.missing-child-arrow", node.spot_at().of_step(id))
+                                .arg("outcome", Arg::computed(outcome.clone()))
+                                .arg("child", Arg::Input(child_at.clone()))
+                                .fixes(fixes),
+                        );
+                        continue;
+                    }
                     let code = if explicit {
                         "dot.missing-outcome-arrow"
                     } else {
@@ -1248,6 +1445,13 @@ impl<'a> Checks<'a> {
                                 e.spot.at().of_step(id),
                             ));
                         }
+                    } else if e.on != OUTCOME_FAILED && !declared.contains(&e.on) && child {
+                        self.push(
+                            Diagnostic::new("dot.unknown-child-outcome", e.spot.at().of_step(id))
+                                .arg("outcome", Arg::computed(e.on.clone()))
+                                .arg("child", Arg::Input(child_at.clone()))
+                                .arg("declared", Arg::computed(declared.clone())),
+                        );
                     } else if e.on != OUTCOME_FAILED && !declared.contains(&e.on) {
                         let mut with = declared.clone();
                         with.push(e.on.clone());
@@ -1466,8 +1670,9 @@ impl<'a> Checks<'a> {
             }
             _ => return None,
         };
-        let checked = runspore_schema::inline(&authored)
-            .and_then(|schema| runspore_schema::check(&schema, codes.level).map(|()| schema));
+        let checked = runspore_schema::inline(&authored).and_then(|schema| {
+            runspore_schema::check(&schema, codes.level + self.depth()).map(|()| schema)
+        });
         match checked {
             Ok(schema) => Some(schema),
             Err(e) => {
@@ -1661,7 +1866,8 @@ impl<'a> Checks<'a> {
             _ => return,
         };
         let checked = runspore_schema::inline(&authored).and_then(|schema| {
-            runspore_schema::check(&schema, runspore_schema::INPUT_LEVEL).map(|()| schema)
+            runspore_schema::check(&schema, runspore_schema::INPUT_LEVEL + self.depth())
+                .map(|()| schema)
         });
         let checked = match checked {
             Ok(schema) => schema,
@@ -2144,7 +2350,8 @@ impl<'a> Checks<'a> {
             .cloned()
             .unwrap_or_default();
         for action in actions.values_mut() {
-            if let Some(action) = action.as_object_mut() {
+            let child = is_workflow_action(action);
+            if let (Some(action), false) = (action.as_object_mut(), child) {
                 action.remove("assets");
                 default_retry(action);
             }
@@ -2234,6 +2441,11 @@ impl<'a> Checks<'a> {
         }
         Value::Object(package)
     }
+}
+
+/// Whether an action of `settings.json` runs a child workflow.
+fn is_workflow_action(action: &Value) -> bool {
+    action.get("kind").and_then(Value::as_str) == Some(runspore_types::model::KIND_WORKFLOW)
 }
 
 /// Gives an action whose effect is repeatable and that sets no `retry.maxAttempts`

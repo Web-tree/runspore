@@ -136,7 +136,8 @@ const STUCK_UNDER_0_2: &[&str] = &[
 
 /// Traces of a 0.2 document that pin a rule naming 0.2 (`from`, `$get` `default`,
 /// the stuck step, `outputSchemas`, `inputSchema`, loop limits, W14, W15, `params`
-/// and the operators, endings): a 0.1 document is refused or runs differently there, by
+/// and the operators, endings, workflow actions): a 0.1 document is refused or runs
+/// differently there, by
 /// design. The W01 `params` trace is a 0.1 document that a 0.2 one would accept.
 const RULES_NAMING_0_2: &[&str] = &[
     "endings-named-outcome",
@@ -161,6 +162,7 @@ const RULES_NAMING_0_2: &[&str] = &[
     "validation-W07-exhausted-reserved",
     "validation-W14-reachable",
     "validation-W15-end-reachable",
+    "workflow-action-derived-contract",
 ];
 
 /// Outside the rules of `spec/kernel.md` that name a format, a document runs exactly
