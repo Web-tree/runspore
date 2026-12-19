@@ -10,12 +10,12 @@ A problem: the workflow does not build, and nothing runs.
 
 ```text
 ── Wrong format ────────────────── settings.wrong-format/settings.json:2  settings.wrong-format
-Format "runspore.workflow/0.1" does not agree with the dialect "runspore/0.2" of workflow.dot.
+Format "runspore.workflow/0.1" is not a format this spore reads.
 
   2 │   "format": "runspore.workflow/0.1",
     │             ^^^^^^^^^^^^^^^^^^^^^^^
 
-To fix: change it to "runspore.workflow/0.2".
+To fix: change it to "runspore.workflow/0.2", the format of the dialect of workflow.dot.
 ```
 
 The fix changes:

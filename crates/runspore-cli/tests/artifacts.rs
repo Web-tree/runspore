@@ -155,11 +155,20 @@ fn decisions(mut status: serde_json::Value) -> serde_json::Value {
         fields.remove(own);
     }
     // The commands name the run, and the times are when each run got there.
-    for detail in ["waiting", "intervention", "running"] {
-        if let Some(detail) = fields[detail].as_object_mut() {
+    fn strip(detail: &mut serde_json::Value) {
+        if let Some(detail) = detail.as_object_mut() {
             for own in ["commands", "sinceMs", "forMs"] {
                 detail.remove(own);
             }
+        }
+    }
+    const DETAILS: [&str; 3] = ["waiting", "intervention", "running"];
+    for detail in DETAILS {
+        strip(&mut fields[detail]);
+    }
+    for position in fields["positions"].as_array_mut().into_iter().flatten() {
+        for detail in DETAILS {
+            strip(&mut position[detail]);
         }
     }
     status

@@ -194,7 +194,13 @@ pub fn cancelled_text(cancelled: &Cancelled, request_id: &str) -> String {
         };
         return format!("run {run} had already {had}; nothing changed");
     }
-    let mut text = format!("run {run} cancelled (request ID {request_id})");
+    let mut text = match cancelled.status.as_str() {
+        "stopping" => format!(
+            "run {run} is stopping: a step that must not be interrupted finishes first, \
+             then the run is cancelled (request ID {request_id})"
+        ),
+        _ => format!("run {run} cancelled (request ID {request_id})"),
+    };
     for stop in &cancelled.stops {
         let ended = stop.exit.map_or_else(
             || "did not exit by itself".to_string(),
@@ -448,6 +454,8 @@ fn happened_text(happened: &Happened) -> String {
         Change::NeedsIntervention { .. } => Some("needs intervention".to_string()),
         Change::Completed { .. } => Some("completed".to_string()),
         Change::Failed { .. } => Some("failed".to_string()),
+        Change::Cancelled { .. } => Some("cancelled".to_string()),
+        Change::Stopping { node_id, end } => Some(format!("stopping, ends {end} after {node_id}")),
         _ => None,
     });
     if let Some(came) = came {
@@ -490,6 +498,12 @@ pub fn progress_text(progress: &Progress) -> String {
         Change::NeedsIntervention { node_id, reason } => {
             format!("needs intervention at {node_id}: {reason}")
         }
+        Change::StepStopped { node_id, attempt } => {
+            format!("step {node_id} stopped, attempt {attempt} no longer needed")
+        }
+        Change::Stopping { node_id, end } => {
+            format!("stopping: the run ends {end} once {node_id} has finished")
+        }
         Change::Completed {
             node_id: Some(node),
         } => format!("completed at {node}"),
@@ -504,6 +518,8 @@ pub fn progress_text(progress: &Progress) -> String {
                 .map_or_else(String::new, |n| format!(" at {n}"));
             format!("failed{at}: {code}: {message}")
         }
+        Change::Cancelled { reason: Some(why) } => format!("cancelled: {why}"),
+        Change::Cancelled { reason: None } => "cancelled".to_string(),
         Change::Quarantined { code, details } => format!("quarantined: {code}: {details}"),
         Change::Paused {
             node_id: Some(node),
@@ -543,12 +559,15 @@ pub fn progress_json(progress: &Progress) -> Value {
         Change::NeedsIntervention { node_id, reason } => {
             json!({"nodeId": node_id, "reason": reason})
         }
+        Change::StepStopped { node_id, attempt } => json!({"nodeId": node_id, "attempt": attempt}),
+        Change::Stopping { node_id, end } => json!({"nodeId": node_id, "end": end}),
         Change::Completed { node_id } => json!({"nodeId": node_id}),
         Change::Failed {
             node_id,
             code,
             message,
         } => json!({"nodeId": node_id, "error": {"code": code, "message": message}}),
+        Change::Cancelled { reason } => json!({"reason": reason}),
         Change::Quarantined { code, details } => json!({"code": code, "details": details}),
         Change::Paused { node_id, reason } => json!({"nodeId": node_id, "reason": reason}),
     };

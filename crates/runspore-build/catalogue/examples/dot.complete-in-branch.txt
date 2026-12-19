@@ -1,0 +1,9 @@
+── Step that completes the run inside a branch ── dot.complete-in-branch/workflow.dot:7  dot.complete-in-branch
+Step "early" completes the run inside the branch that starts at "lint", while other branches may still be running.
+
+  7 │   early [kind="complete"];
+    │   ^^^^^
+
+To fix: lead the branch to the step where the branches meet, and complete the run after it; to end just this branch, use a "drop" step.
+
+1 problem in release. Nothing was run.

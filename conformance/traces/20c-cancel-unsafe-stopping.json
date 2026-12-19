@@ -1,0 +1,377 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "cancel-unsafe-stopping",
+  "description": "A 0.3 document: run.cancelled while an unsafe step runs sends activity.cancel and holds the run stopping (run.cancel-requested); a second cancel is run.cancel-ignored; an unknown result parks it needs-intervention; resolve retry authorizes attempt 2 and the run stays stopping; the known result is recorded and the run ends cancelled with no result.",
+  "workflow": {
+    "actions": {
+      "charge": {
+        "argv": ["step"],
+        "effect": "unsafe",
+        "kind": "command",
+        "retry": {"maxAttempts": 3}
+      }
+    },
+    "format": "runspore.workflow/0.3",
+    "limits": {"maxActivations": 256, "maxVisitsPerNode": 16},
+    "name": "cancel-unsafe-stopping",
+    "nodes": {
+      "charge": {"action": "charge", "kind": "activity", "outcomes": {"ok": "done"}},
+      "done": {"kind": "complete", "output": {"$get": ["nodes", "charge", "output"]}}
+    },
+    "start": "charge"
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": null, "runId": "run_cancel_unsafe", "tenant": "default"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1000",
+          "lastSequence": "1",
+          "nodes": {},
+          "positions": [
+            {
+              "activationId": "charge/1",
+              "invocation": {
+                "actionId": "charge",
+                "activationId": "charge/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+                "nodeId": "charge",
+                "state": "scheduled"
+              },
+              "nodeId": "charge",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_cancel_unsafe",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "running",
+          "tenant": "default",
+          "visits": {"charge": 1}
+        },
+        "snapshotDigest": "sha256:96a257b4ece1bbcc3bfee77f4948894769d499301a9d8d8d9d453ffe02b659c3",
+        "commands": [
+          {
+            "commandId": "cmd_2fedcfeb121f1bd6ca9db258559378e5",
+            "activationId": "charge/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "charge",
+              "activationId": "charge/1",
+              "attempt": 1,
+              "effectKey": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+              "input": null,
+              "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+              "nodeId": "charge",
+              "notBeforeMs": "1000"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:3b68fcd36956b09c46ffe8dc8dab4f491f56c38ffe7258060fafee84bfb706cd"
+      }
+    },
+    {
+      "event": {
+        "eventId": "cancel:c-1",
+        "sequence": "2",
+        "acceptedAtMs": "1100",
+        "kind": "run.cancelled",
+        "payload": {"reason": "no longer needed"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1100",
+          "lastSequence": "2",
+          "nodes": {},
+          "pending": {"status": "cancelled"},
+          "positions": [
+            {
+              "activationId": "charge/1",
+              "invocation": {
+                "actionId": "charge",
+                "activationId": "charge/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+                "nodeId": "charge",
+                "state": "scheduled"
+              },
+              "nodeId": "charge",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_cancel_unsafe",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "stopping",
+          "tenant": "default",
+          "visits": {"charge": 1}
+        },
+        "snapshotDigest": "sha256:fd68f52643cae837ddb0aa8ccbe18d3c8e6feeac6d5121b5d37d5290ff81938f",
+        "commands": [
+          {
+            "commandId": "cmd_0ab0ec41349d17809ba23d6ff0f65cbb",
+            "activationId": "charge/1",
+            "kind": "activity.cancel",
+            "payload": {
+              "activationId": "charge/1",
+              "attempt": 1,
+              "awaited": true,
+              "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+              "nodeId": "charge"
+            }
+          }
+        ],
+        "diagnostics": [
+          {
+            "code": "run.cancel-requested",
+            "nodeId": null,
+            "details": {"reason": "no longer needed"}
+          }
+        ],
+        "decisionDigest": "sha256:6b81cd5681b50cdb8568ef2b685dfa1b89e65720d8ac98907c50fca97cbb73f5"
+      }
+    },
+    {
+      "event": {
+        "eventId": "cancel:c-2",
+        "sequence": "3",
+        "acceptedAtMs": "1200",
+        "kind": "run.cancelled",
+        "payload": {"reason": "again"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1200",
+          "lastSequence": "3",
+          "nodes": {},
+          "pending": {"status": "cancelled"},
+          "positions": [
+            {
+              "activationId": "charge/1",
+              "invocation": {
+                "actionId": "charge",
+                "activationId": "charge/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+                "nodeId": "charge",
+                "state": "scheduled"
+              },
+              "nodeId": "charge",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_cancel_unsafe",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "stopping",
+          "tenant": "default",
+          "visits": {"charge": 1}
+        },
+        "snapshotDigest": "sha256:7de72ad05b559a789e56dd186b05640f9d663a808f12a36ad81a97611de554eb",
+        "commands": [],
+        "diagnostics": [
+          {"code": "run.cancel-ignored", "nodeId": null, "details": {"reason": "again"}}
+        ],
+        "decisionDigest": "sha256:e85f5f518278be317cf015133545baa15e2d9e4d66928aa591571ca907c26349"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_c7bb3c14367caa85da4cb45b21f292d7.1",
+        "sequence": "4",
+        "acceptedAtMs": "1300",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_c7bb3c14367caa85da4cb45b21f292d7.1",
+          "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+          "status": "unknown"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1300",
+          "lastSequence": "4",
+          "nodes": {},
+          "pending": {"status": "cancelled"},
+          "positions": [
+            {
+              "activationId": "charge/1",
+              "invocation": {
+                "actionId": "charge",
+                "activationId": "charge/1",
+                "attempt": 1,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+                "nodeId": "charge",
+                "state": "unknown"
+              },
+              "nodeId": "charge",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_cancel_unsafe",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "needs-intervention",
+          "tenant": "default",
+          "visits": {"charge": 1}
+        },
+        "snapshotDigest": "sha256:ba80e9a42c1db8d6cb450ae8c7e8f3dd0f9aebb9cfe2f2b124387683bb29e39c",
+        "commands": [],
+        "diagnostics": [
+          {
+            "code": "invocation.unknown",
+            "nodeId": "charge",
+            "details": {
+              "attempt": 1,
+              "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+              "status": "unknown"
+            }
+          }
+        ],
+        "decisionDigest": "sha256:bc916d45cdde1287f344bbf9c4d95d88165706f2488f2e61da4a5527f1968d9a"
+      }
+    },
+    {
+      "event": {
+        "eventId": "res:r-1",
+        "sequence": "5",
+        "acceptedAtMs": "1400",
+        "kind": "invocation.resolved",
+        "payload": {
+          "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+          "resolution": {"action": "retry"}
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1400",
+          "lastSequence": "5",
+          "nodes": {},
+          "pending": {"status": "cancelled"},
+          "positions": [
+            {
+              "activationId": "charge/1",
+              "invocation": {
+                "actionId": "charge",
+                "activationId": "charge/1",
+                "attempt": 2,
+                "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+                "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+                "nodeId": "charge",
+                "state": "scheduled"
+              },
+              "nodeId": "charge",
+              "visit": 1
+            }
+          ],
+          "result": null,
+          "runId": "run_cancel_unsafe",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "stopping",
+          "tenant": "default",
+          "visits": {"charge": 1}
+        },
+        "snapshotDigest": "sha256:5079565f2e708583f19b590b7b1d6f486c69e16c97a51eba73b80e6c85b7cdca",
+        "commands": [
+          {
+            "commandId": "cmd_2028bf3e3f04dec3a24ed98d654c7d23",
+            "activationId": "charge/1",
+            "kind": "activity.retry",
+            "payload": {
+              "attempt": 2,
+              "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+              "notBeforeMs": "1400"
+            }
+          }
+        ],
+        "diagnostics": [
+          {"code": "activity.retry-scheduled", "nodeId": "charge", "details": {"attempt": 2}}
+        ],
+        "decisionDigest": "sha256:cfd0169d2d1cfc318a9103cbc45ee09a6e2b838b7d0b772e1478f11bfea47ef3"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_c7bb3c14367caa85da4cb45b21f292d7.2",
+        "sequence": "6",
+        "acceptedAtMs": "1500",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 2,
+          "attemptId": "inv_c7bb3c14367caa85da4cb45b21f292d7.2",
+          "invocationId": "inv_c7bb3c14367caa85da4cb45b21f292d7",
+          "outcome": "ok",
+          "output": {"receipt": "A1"},
+          "status": "success"
+        }
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.2",
+          "input": null,
+          "lastAcceptedAtMs": "1500",
+          "lastSequence": "6",
+          "nodes": {"charge": {"outcome": "ok", "output": {"receipt": "A1"}, "visit": 1}},
+          "positions": [],
+          "result": null,
+          "runId": "run_cancel_unsafe",
+          "semantics": "0.2",
+          "signals": [],
+          "splits": {},
+          "status": "cancelled",
+          "tenant": "default",
+          "visits": {"charge": 1}
+        },
+        "snapshotDigest": "sha256:95b4f948d5234bfb71dafaba5028ed27a8c248ddc73489c5adb75b3a487bcbd3",
+        "commands": [],
+        "diagnostics": [],
+        "decisionDigest": "sha256:ba0db29045b88c162c0ed1a4510c93aa8b3d76189e8e984dd783d70a872f9da8"
+      }
+    }
+  ]
+}

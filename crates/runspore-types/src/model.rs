@@ -12,15 +12,22 @@ use serde_json::Value;
 /// The format a host writes when it does not choose; see [`WORKFLOW_FORMATS`].
 pub const WORKFLOW_FORMAT: &str = "runspore.workflow/0.1";
 pub const WORKFLOW_FORMAT_0_2: &str = "runspore.workflow/0.2";
+/// 0.3: SWL core and the `parallel` profile. Splits, gathers, `drop` nodes, the
+/// `run.cancelled` event and the statuses `stopping` and `cancelled`; a step that
+/// cannot recover ends the run instead of waiting for a person.
+pub const WORKFLOW_FORMAT_0_3: &str = "runspore.workflow/0.3";
 /// Every format the kernel accepts. A 0.2 document follows 0.1's rules until a rule
-/// of `spec/kernel.md` names 0.2.
-pub const WORKFLOW_FORMATS: [&str; 2] = [WORKFLOW_FORMAT, WORKFLOW_FORMAT_0_2];
-/// The state format the kernel writes into every new snapshot.
+/// of `spec/kernel.md` names 0.2, and a 0.3 document follows 0.2's until a rule names 0.3.
+pub const WORKFLOW_FORMATS: [&str; 3] = [WORKFLOW_FORMAT, WORKFLOW_FORMAT_0_2, WORKFLOW_FORMAT_0_3];
+/// The state format the kernel writes for a 0.1 or 0.2 document: [`State`].
 pub const STATE_FORMAT: &str = "runspore.state/0.1";
-/// Every state format the kernel decodes and continues: the one it writes and each
+/// The state format the kernel writes for a 0.3 document: [`RunState`], which holds
+/// one position per open branch.
+pub const STATE_FORMAT_0_2: &str = "runspore.state/0.2";
+/// Every state format the kernel decodes and continues: the ones it writes and each
 /// older one a 0.2 kernel wrote (spec/kernel.md, Versions). A new format is added here, never
 /// swapped in.
-pub const STATE_FORMATS: [&str; 1] = [STATE_FORMAT];
+pub const STATE_FORMATS: [&str; 2] = [STATE_FORMAT, STATE_FORMAT_0_2];
 /// The semantics a host requests when it does not choose; see [`SEMANTICS_VERSIONS`].
 pub const SEMANTICS_VERSION: &str = "0.1";
 pub const SEMANTICS_VERSION_0_2: &str = "0.2";
@@ -34,12 +41,13 @@ pub const OUTCOME_FAILED: &str = "failed";
 /// 0.2 documents: outcome a node with `loopLimits` routes when one of its limits is
 /// used up. No action declares it and no signal takes it.
 pub const OUTCOME_EXHAUSTED: &str = "exhausted";
+/// 0.3 documents: outcome a gather routes, without being entered, when its need can
+/// no longer be met. Reserved like `exhausted`, and a workflow's `outcomes` may not
+/// list it (W16).
+pub const OUTCOME_UNMET: &str = "unmet";
 /// Outcome of a success result or a signal that names none.
 pub const OUTCOME_OK: &str = "ok";
 pub const OUTCOME_RECEIVED: &str = "received";
-/// Reserved by SWL (its `parallel` profile) for a join whose inputs were not met. No
-/// Runspore node routes it yet; a workflow's `outcomes` may not list it (W16).
-pub const OUTCOME_UNMET: &str = "unmet";
 
 pub const MAX_NODES: usize = 256;
 pub const MAX_BUFFERED_SIGNALS: usize = 64;
@@ -209,6 +217,57 @@ impl Default for WorkflowLimits {
     }
 }
 
+/// Where a route leads: one node, or (0.3) two or more nodes that start together, a
+/// split. A single node is written as a plain string, so documents without splits
+/// read and write as they always did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Route {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Route {
+    /// The nodes the route leads to, in the order they are entered.
+    pub fn targets(&self) -> &[String] {
+        match self {
+            Route::One(target) => std::slice::from_ref(target),
+            Route::Many(targets) => targets,
+        }
+    }
+
+    /// The one node a plain route leads to; `None` for a split.
+    pub fn single(&self) -> Option<&str> {
+        match self {
+            Route::One(target) => Some(target),
+            Route::Many(_) => None,
+        }
+    }
+}
+
+/// 0.3: the members only a gather carries, each as written. The kernel checks their
+/// shape (P8) and reads them typed; see `spec/kernel.md` §2, Gathers.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GatherMembers<'a> {
+    pub need: Option<&'a Value>,
+    pub optional: Option<&'a Value>,
+    pub losers: Option<&'a Value>,
+}
+
+impl GatherMembers<'_> {
+    /// The names of the members the node carries, in the order of the spec's table.
+    pub fn present(&self) -> Vec<&'static str> {
+        [
+            ("need", self.need.is_some()),
+            ("optional", self.optional.is_some()),
+            ("losers", self.losers.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, present)| present.then_some(name))
+        .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Node {
@@ -222,7 +281,7 @@ pub enum Node {
         /// action. Absent means `{}`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         params: Option<Value>,
-        outcomes: BTreeMap<String, String>,
+        outcomes: BTreeMap<String, Route>,
         /// 0.2: the schema each outcome's output must fit. The kernel checks only the
         /// field's shape (W13) and never reads it in a transition; hosts check results.
         #[serde(
@@ -239,11 +298,21 @@ pub enum Node {
             skip_serializing_if = "Option::is_none"
         )]
         loop_limits: Option<BTreeMap<String, u32>>,
+        /// 0.3, on a gather: how many arrivals it needs; `"all"` when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        need: Option<Value>,
+        /// 0.3, on a gather: the branches whose arrival may be missing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optional: Option<Value>,
+        /// 0.3, on a gather: what happens to the branches still running when it
+        /// decides; `"stop"` when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        losers: Option<Value>,
     },
     /// Consumes the earliest buffered signal with this name.
     AwaitSignal {
         signal: String,
-        outcomes: BTreeMap<String, String>,
+        outcomes: BTreeMap<String, Route>,
         /// 0.2: as on an activity node; the schema a signal's data must fit.
         #[serde(
             default,
@@ -257,6 +326,12 @@ pub enum Node {
             skip_serializing_if = "Option::is_none"
         )]
         loop_limits: Option<BTreeMap<String, u32>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        need: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optional: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        losers: Option<Value>,
     },
     Complete {
         /// Mapping evaluated against the run context to build the run output.
@@ -265,18 +340,33 @@ pub enum Node {
         /// 0.2: the outcome the run ends with here. Absent means `ok`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        need: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optional: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        losers: Option<Value>,
     },
     Fail {
         error: ErrorInfo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        need: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optional: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        losers: Option<Value>,
     },
+    /// 0.3: ends one branch of a split with no arrival. Never entered: no visit, no
+    /// `nodes` entry.
+    Drop,
 }
 
 impl Node {
     /// The routes of an activity or await-signal node; `None` for an end node.
-    pub fn outcomes(&self) -> Option<&BTreeMap<String, String>> {
+    pub fn outcomes(&self) -> Option<&BTreeMap<String, Route>> {
         match self {
             Node::Activity { outcomes, .. } | Node::AwaitSignal { outcomes, .. } => Some(outcomes),
-            Node::Complete { .. } | Node::Fail { .. } => None,
+            Node::Complete { .. } | Node::Fail { .. } | Node::Drop => None,
         }
     }
 
@@ -295,7 +385,53 @@ impl Node {
             Node::Activity { loop_limits, .. } | Node::AwaitSignal { loop_limits, .. } => {
                 loop_limits.as_ref()
             }
-            Node::Complete { .. } | Node::Fail { .. } => None,
+            Node::Complete { .. } | Node::Fail { .. } | Node::Drop => None,
+        }
+    }
+
+    /// The gather members the node carries (0.3), as written.
+    pub fn gather_members(&self) -> GatherMembers<'_> {
+        match self {
+            Node::Activity {
+                need,
+                optional,
+                losers,
+                ..
+            }
+            | Node::AwaitSignal {
+                need,
+                optional,
+                losers,
+                ..
+            }
+            | Node::Complete {
+                need,
+                optional,
+                losers,
+                ..
+            }
+            | Node::Fail {
+                need,
+                optional,
+                losers,
+                ..
+            } => GatherMembers {
+                need: need.as_ref(),
+                optional: optional.as_ref(),
+                losers: losers.as_ref(),
+            },
+            Node::Drop => GatherMembers::default(),
+        }
+    }
+
+    /// The node's kind as the document spells it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Node::Activity { .. } => "activity",
+            Node::AwaitSignal { .. } => "await-signal",
+            Node::Complete { .. } => "complete",
+            Node::Fail { .. } => "fail",
+            Node::Drop => "drop",
         }
     }
 }
@@ -453,8 +589,13 @@ pub enum RunStatus {
     /// An unsafe invocation has an unknown outcome, or a step is stuck; an operator
     /// must resolve it.
     NeedsIntervention,
+    /// 0.3: the run is about to end `failed` or `cancelled` and waits for the known
+    /// result of an `unsafe` invocation that was still out.
+    Stopping,
     Completed,
     Failed,
+    /// 0.3: ended by a `run.cancelled` event.
+    Cancelled,
 }
 
 impl State {
@@ -467,7 +608,10 @@ impl State {
 
 impl RunStatus {
     pub fn is_terminal(self) -> bool {
-        matches!(self, RunStatus::Completed | RunStatus::Failed)
+        matches!(
+            self,
+            RunStatus::Completed | RunStatus::Failed | RunStatus::Cancelled
+        )
     }
 
     pub fn as_str(self) -> &'static str {
@@ -475,8 +619,10 @@ impl RunStatus {
             RunStatus::Running => "running",
             RunStatus::Waiting => "waiting",
             RunStatus::NeedsIntervention => "needs-intervention",
+            RunStatus::Stopping => "stopping",
             RunStatus::Completed => "completed",
             RunStatus::Failed => "failed",
+            RunStatus::Cancelled => "cancelled",
         }
     }
 
@@ -494,12 +640,80 @@ impl RunStatus {
     }
 }
 
+/// The latest result of a node in a `runspore.state/0.1` snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeResult {
     pub visit: u32,
     pub outcome: String,
     pub output: Value,
+}
+
+/// 0.3: what one branch delivered to its gather: the outcome and output of the route
+/// that reached it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Arrival {
+    pub outcome: String,
+    pub output: Value,
+}
+
+/// 0.3: one entry per finished branch of a split, by branch name: its arrival, or
+/// `null` for a branch that ended at a `drop` node.
+pub type Arrivals = BTreeMap<String, Option<Arrival>>;
+
+/// The latest record of a node in a `runspore.state/0.2` snapshot. An ordinary node
+/// has `{visit, outcome, output}`; a gather that has been entered and not yet routed
+/// has `{visit, arrivals}`, and once routed `{visit, outcome, output, arrivals}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeRecord {
+    pub visit: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    /// Present exactly when `outcome` is; `null` is a value here, not absence.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub output: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrivals: Option<Arrivals>,
+}
+
+/// `Option<Value>` whose `null` decodes as `Some(Null)`; absence is `None` through
+/// `default`.
+fn deserialize_present<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(de).map(Some)
+}
+
+impl NodeRecord {
+    /// A routed node's record.
+    pub fn routed(visit: u32, outcome: impl Into<String>, output: Value) -> Self {
+        Self {
+            visit,
+            outcome: Some(outcome.into()),
+            output: Some(output),
+            arrivals: None,
+        }
+    }
+
+    /// The record as a 0.1 snapshot holds it; `None` for an entered gather, which a
+    /// 0.1 snapshot never holds.
+    pub fn to_result(&self) -> Option<NodeResult> {
+        Some(NodeResult {
+            visit: self.visit,
+            outcome: self.outcome.clone()?,
+            output: self.output.clone()?,
+        })
+    }
+}
+
+impl From<NodeResult> for NodeRecord {
+    fn from(result: NodeResult) -> Self {
+        Self::routed(result.visit, result.outcome, result.output)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -563,6 +777,260 @@ pub enum RunResult {
 }
 
 // ---------------------------------------------------------------------------
+// Run state with several positions (`runspore.state/0.2`, 0.3 documents)
+// ---------------------------------------------------------------------------
+
+/// One open branch of a run: the node it is at, the invocation it waits for, and
+/// the split instance it belongs to. A run without a split has at most one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Branch {
+    pub node_id: String,
+    pub activation_id: String,
+    pub visit: u32,
+    /// The outstanding logical invocation of an activity node; `None` at a waiter.
+    pub invocation: Option<InvocationState>,
+    /// The key of the split instance this branch belongs to (`<split node>/<visit>`);
+    /// `None` at the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<String>,
+    /// The branch's name within that instance: its first node, the split target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+impl Branch {
+    /// Whether an invocation of this branch is out: scheduled, or parked on an
+    /// unknown result.
+    pub fn is_open(&self) -> bool {
+        self.invocation.is_some()
+    }
+}
+
+/// One taking of a split, kept until its gather has decided.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SplitInstance {
+    /// The node that holds the split route and the visit of it that took the split.
+    pub node_id: String,
+    pub visit: u32,
+    pub outcome: String,
+    pub gather: String,
+    /// The branches, in the order of the route array.
+    pub targets: Vec<String>,
+    /// The enclosing split instance and the branch of it that holds this split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// One entry per finished branch. Open branches have none.
+    pub arrivals: Arrivals,
+}
+
+impl SplitInstance {
+    /// The key a split instance is stored under: `<split node>/<visit>`.
+    pub fn key(node_id: &str, visit: u32) -> String {
+        crate::digest::ids::activation(node_id, visit)
+    }
+}
+
+/// The end a `stopping` run takes once every `unsafe` invocation has a known result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingEnd {
+    /// `failed` or `cancelled`.
+    pub status: RunStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ErrorInfo>,
+}
+
+/// The state of a run as the kernel works on it, and as the snapshot of a 0.3
+/// document stores it (`runspore.state/0.2`). A 0.1 or 0.2 document's snapshot is
+/// the older [`State`]; [`RunState::from_state`] and [`RunState::to_state`] convert,
+/// so one procedure runs every document.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunState {
+    pub format: String,
+    pub semantics: String,
+    pub tenant: String,
+    pub run_id: String,
+    pub status: RunStatus,
+    pub input: Value,
+    /// Latest record per node ID; a later visit replaces an earlier one.
+    pub nodes: BTreeMap<String, NodeRecord>,
+    pub visits: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub streaks: BTreeMap<String, Streak>,
+    pub activations: u32,
+    /// One per open branch, in entry order; empty once terminal.
+    pub positions: Vec<Branch>,
+    /// The split instances whose gather has not decided, by key.
+    pub splits: BTreeMap<String, SplitInstance>,
+    /// Set while the run is `stopping` (or `needs-intervention` on its way to stop).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<PendingEnd>,
+    pub signals: Vec<BufferedSignal>,
+    pub result: Option<RunResult>,
+    /// The outcome a completed run ended with, as in [`State`]; absent means `ok`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(with = "u64_str")]
+    pub last_sequence: u64,
+    #[serde(with = "u64_str")]
+    pub last_accepted_at_ms: u64,
+}
+
+impl RunState {
+    /// The outcome a completed run ended with, `ok` when the state names none; `None`
+    /// for a run that is not completed.
+    pub fn ending(&self) -> Option<&str> {
+        (self.status == RunStatus::Completed).then(|| self.outcome.as_deref().unwrap_or(OUTCOME_OK))
+    }
+
+    /// A snapshot in either state format as the kernel works on it: a
+    /// `runspore.state/0.2` snapshot as it is, a `runspore.state/0.1` one through
+    /// [`RunState::from_state`]. For a host or a tool reading a run's snapshot: it
+    /// neither checks that the bytes are canonical nor that the state is consistent,
+    /// which is the kernel's job.
+    pub fn decode(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let value: Value = serde_json::from_slice(bytes)?;
+        if value.get("format").and_then(Value::as_str) == Some(STATE_FORMAT_0_2) {
+            return serde_json::from_value(value);
+        }
+        serde_json::from_value::<State>(value).map(Self::from_state)
+    }
+
+    /// The first position, the only one of a run without a split.
+    pub fn first(&self) -> Option<&Branch> {
+        self.positions.first()
+    }
+
+    /// The outstanding invocation of each position, in position order.
+    pub fn invocations(&self) -> impl Iterator<Item = &InvocationState> {
+        self.positions
+            .iter()
+            .filter_map(|branch| branch.invocation.as_ref())
+    }
+
+    /// The position whose outstanding invocation is `invocation_id`.
+    pub fn holder(&self, invocation_id: &str) -> Option<&Branch> {
+        self.positions.iter().find(|branch| {
+            branch
+                .invocation
+                .as_ref()
+                .is_some_and(|invocation| invocation.invocation_id == invocation_id)
+        })
+    }
+
+    /// The positions whose invocation waits for a person: parked on an unknown
+    /// result, or stuck.
+    pub fn parked(&self) -> impl Iterator<Item = &Branch> {
+        self.positions.iter().filter(|branch| {
+            branch.invocation.as_ref().is_some_and(|invocation| {
+                matches!(
+                    invocation.state,
+                    InvocationPhase::Unknown | InvocationPhase::Stuck
+                )
+            })
+        })
+    }
+
+    /// Whether `node_id` is a gather that has been entered at `visit` and has not
+    /// routed yet, or routed from its arrivals: its record carries them.
+    pub fn is_gathered(&self, node_id: &str, visit: u32) -> bool {
+        self.nodes
+            .get(node_id)
+            .is_some_and(|record| record.visit == visit && record.arrivals.is_some())
+    }
+
+    /// A 0.1 snapshot as the kernel works on it: its one position becomes the one
+    /// branch.
+    pub fn from_state(state: State) -> Self {
+        let positions = state
+            .position
+            .map(|position| Branch {
+                node_id: position.node_id,
+                activation_id: position.activation_id,
+                visit: position.visit,
+                invocation: state.invocation,
+                split: None,
+                branch: None,
+            })
+            .into_iter()
+            .collect();
+        Self {
+            format: state.format,
+            semantics: state.semantics,
+            tenant: state.tenant,
+            run_id: state.run_id,
+            status: state.status,
+            input: state.input,
+            nodes: state
+                .nodes
+                .into_iter()
+                .map(|(id, result)| (id, NodeRecord::from(result)))
+                .collect(),
+            visits: state.visits,
+            streaks: state.streaks,
+            activations: state.activations,
+            positions,
+            splits: BTreeMap::new(),
+            pending: None,
+            signals: state.signals,
+            result: state.result,
+            outcome: state.outcome,
+            last_sequence: state.last_sequence,
+            last_accepted_at_ms: state.last_accepted_at_ms,
+        }
+    }
+
+    /// The state as a 0.1 snapshot holds it. `Err` names what a 0.1 snapshot cannot
+    /// hold: more than one position, a split, a pending end, an entered gather, or a
+    /// 0.3 status.
+    pub fn to_state(&self) -> Result<State, &'static str> {
+        if self.positions.len() > 1 {
+            return Err("more than one position");
+        }
+        if !self.splits.is_empty() || self.pending.is_some() {
+            return Err("a split or a pending end");
+        }
+        if matches!(self.status, RunStatus::Stopping | RunStatus::Cancelled) {
+            return Err("a status only a 0.3 document has");
+        }
+        let mut nodes = BTreeMap::new();
+        for (id, record) in &self.nodes {
+            let result = record.to_result().ok_or("an entered gather")?;
+            nodes.insert(id.clone(), result);
+        }
+        let branch = self.positions.first();
+        Ok(State {
+            format: self.format.clone(),
+            semantics: self.semantics.clone(),
+            tenant: self.tenant.clone(),
+            run_id: self.run_id.clone(),
+            status: self.status,
+            input: self.input.clone(),
+            nodes,
+            visits: self.visits.clone(),
+            streaks: self.streaks.clone(),
+            activations: self.activations,
+            position: branch.map(|branch| Position {
+                node_id: branch.node_id.clone(),
+                activation_id: branch.activation_id.clone(),
+                visit: branch.visit,
+            }),
+            invocation: branch.and_then(|branch| branch.invocation.clone()),
+            signals: self.signals.clone(),
+            result: self.result.clone(),
+            outcome: self.outcome.clone(),
+            last_sequence: self.last_sequence,
+            last_accepted_at_ms: self.last_accepted_at_ms,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Events (inbox) — `Envelope.kind` plus canonical payload
 // ---------------------------------------------------------------------------
 
@@ -573,6 +1041,16 @@ pub mod event_kind {
     pub const INVOCATION_RESOLVED: &str = "invocation.resolved";
     /// 0.2: the workflow's `onIntervention` action failed. Consumed with no change.
     pub const ON_INTERVENTION_FAILED: &str = "on-intervention.failed";
+    /// 0.3: a request to end the run as `cancelled`.
+    pub const RUN_CANCELLED: &str = "run.cancelled";
+}
+
+/// 0.3: the record of a cancel request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunCancelled {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// 0.2: the record of an `onIntervention` action that failed: the action, the run
@@ -617,6 +1095,27 @@ pub struct ActivityResult {
 impl ActivityResult {
     fn default_retryable() -> bool {
         true
+    }
+
+    /// 0.3: the body a store appends for an `awaited` invocation cancelled before any
+    /// worker claimed it (store §2, `commit_turn`): a failure that is not retried, so
+    /// the run that kept waiting for it can end. Byte-identical across stores.
+    pub fn never_started(invocation_id: &str, attempt: u32) -> Self {
+        Self {
+            invocation_id: invocation_id.to_string(),
+            attempt_id: crate::digest::ids::attempt(invocation_id, attempt),
+            attempt,
+            status: AttemptStatus::Failure,
+            outcome: None,
+            output: Value::Null,
+            error: Some(ErrorInfo {
+                code: "attempt.cancelled".to_string(),
+                message: "the step was cancelled before it started".to_string(),
+                node_id: None,
+                details: Value::Null,
+            }),
+            retryable: false,
+        }
     }
 
     /// The body every store appends when it expires a lease. Byte-identical across stores.
@@ -687,7 +1186,32 @@ pub enum Resolution {
 pub mod command_kind {
     pub const ACTIVITY_SCHEDULE: &str = "activity.schedule";
     pub const ACTIVITY_RETRY: &str = "activity.retry";
+    /// 0.3: stop an invocation the run no longer waits for.
+    pub const ACTIVITY_CANCEL: &str = "activity.cancel";
 }
+
+/// 0.3: asks the host to stop the attempt of an invocation that is out: a loser of a
+/// gather, or any open invocation when the run ends. A request, not proof of a stop.
+/// Its command ordinal is 0, which no attempt uses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelActivity {
+    pub invocation_id: String,
+    pub activation_id: String,
+    pub node_id: String,
+    /// The attempt that was out when the cancel was decided.
+    pub attempt: u32,
+    /// Whether the run still waits for the invocation's result: an `unsafe` step a
+    /// stopping run keeps (kernel §7.4, Stop). The host then asks the step to stop
+    /// but does not fence it out, and reports what it reports; a result the run no
+    /// longer waits for is `false`, and the host stops the attempt. Absent means
+    /// `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaited: bool,
+}
+
+/// The command ordinal of an `activity.cancel`; attempts count from 1.
+pub const CANCEL_ORDINAL: u32 = 0;
 
 /// Creates a logical invocation and authorizes its first attempt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -753,6 +1277,12 @@ pub mod code {
     pub const INVOCATION_STUCK: &str = "invocation.stuck";
     pub const ACTIVITY_RETRY_SCHEDULED: &str = "activity.retry-scheduled";
     pub const LOOP_EXHAUSTED: &str = "loop.exhausted";
+    /// 0.3: a signal no position waits for was buffered.
+    pub const SIGNAL_BUFFERED: &str = "signal.buffered";
+    /// 0.3: a `run.cancelled` event was taken.
+    pub const RUN_CANCEL_REQUESTED: &str = "run.cancel-requested";
+    /// 0.3: a `run.cancelled` event arrived while the run was already stopping.
+    pub const RUN_CANCEL_IGNORED: &str = "run.cancel-ignored";
     // ErrorInfo codes produced by the kernel (business-visible failures)
     pub const LIMIT_VISITS_EXCEEDED: &str = "limit.visits-exceeded";
     pub const LIMIT_ACTIVATIONS_EXCEEDED: &str = "limit.activations-exceeded";

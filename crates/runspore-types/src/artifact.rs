@@ -11,8 +11,12 @@ use crate::digest::Digest;
 
 /// Manifest format of this version.
 pub const FORMAT: &str = "runspore.artifact/0.1";
-/// The one DOT dialect an artifact of this version is built from.
-pub const DIALECT: &str = "runspore/0.2";
+/// The DOT dialects an artifact of this version is built from, oldest first.
+pub const DIALECTS: [&str; 2] = ["runspore/0.2", "runspore/0.3"];
+/// The dialect of a `runspore.workflow/0.2` package.
+pub const DIALECT: &str = DIALECTS[0];
+/// The dialect of a `runspore.workflow/0.3` package.
+pub const DIALECT_0_3: &str = DIALECTS[1];
 
 /// The canonical JSON a component's `manifest()` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,11 +145,11 @@ impl Manifest {
                 ),
             ));
         }
-        if manifest.dialect != DIALECT {
+        if !DIALECTS.contains(&manifest.dialect.as_str()) {
             return Err(ArtifactError::new(
                 "artifact.unsupported",
                 format!(
-                    "dialect {:?}; this version reads {DIALECT}",
+                    "dialect {:?}; this version reads {DIALECTS:?}",
                     manifest.dialect
                 ),
             ));

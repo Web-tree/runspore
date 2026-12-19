@@ -239,8 +239,9 @@ fn examples(bless: bool) -> Vec<String> {
                     .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
                     .unwrap_or_default()
             };
+            // By path, as `files` lists the fixed folder.
             let changed: Vec<(String, String)> =
-                [("workflow.dot", dot), ("settings.json", settings)]
+                [("settings.json", settings), ("workflow.dot", dot)]
                     .into_iter()
                     .filter(|(p, text)| *text != original(p))
                     .map(|(p, t)| (p.to_string(), t))

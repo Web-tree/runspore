@@ -1,0 +1,198 @@
+{
+  "fixture": "trace",
+  "title": "A failure while two unsafe invocations run holds the run stopping for both; each result settles its own position, in whichever order they report",
+  "spec": "parallel \u00a75.3",
+  "profiles": [
+    "core",
+    "parallel"
+  ],
+  "definition": {
+    "language": "swl",
+    "name": "twounsafe",
+    "start": "a",
+    "requires": [
+      "core",
+      "parallel"
+    ],
+    "actions": {
+      "step": {
+        "effect": "read-only",
+        "outcomes": [
+          "ok"
+        ]
+      },
+      "write": {
+        "effect": "unsafe",
+        "outcomes": [
+          "ok"
+        ]
+      }
+    },
+    "nodes": {
+      "a": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": [
+            "b",
+            "c",
+            "d"
+          ]
+        }
+      },
+      "b": {
+        "kind": "activity",
+        "action": "write",
+        "routes": {
+          "ok": "e"
+        }
+      },
+      "c": {
+        "kind": "activity",
+        "action": "write",
+        "routes": {
+          "ok": "e"
+        }
+      },
+      "d": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": "e"
+        }
+      },
+      "e": {
+        "kind": "complete"
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "type": "start",
+        "runId": "r1"
+      },
+      "expect": {
+        "status": "running"
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "a",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "ok"
+      },
+      "expect": {
+        "positions": [
+          "b",
+          "c",
+          "d"
+        ]
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "d",
+          "visit": 1
+        },
+        "status": "failure",
+        "error": "boom",
+        "retryable": false
+      },
+      "expect": {
+        "status": "stopping",
+        "positions": [
+          "b",
+          "c"
+        ],
+        "commands": [
+          {
+            "type": "cancel",
+            "invocation": {
+              "node": "b",
+              "visit": 1
+            }
+          },
+          {
+            "type": "cancel",
+            "invocation": {
+              "node": "c",
+              "visit": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "c",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "ok",
+        "output": {
+          "receipt": "C"
+        }
+      },
+      "expect": {
+        "status": "stopping",
+        "positions": [
+          "b"
+        ],
+        "commands": [],
+        "nodes": {
+          "c": {
+            "visit": 1,
+            "outcome": "ok",
+            "output": {
+              "receipt": "C"
+            }
+          }
+        }
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "b",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "ok",
+        "output": {
+          "receipt": "B"
+        }
+      },
+      "expect": {
+        "status": "failed",
+        "positions": [],
+        "commands": [],
+        "nodes": {
+          "b": {
+            "visit": 1,
+            "outcome": "ok",
+            "output": {
+              "receipt": "B"
+            }
+          },
+          "c": {
+            "visit": 1,
+            "outcome": "ok",
+            "output": {
+              "receipt": "C"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

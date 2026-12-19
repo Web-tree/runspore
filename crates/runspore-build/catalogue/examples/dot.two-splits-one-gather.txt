@@ -1,0 +1,9 @@
+── Step where two splits meet ── dot.two-splits-one-gather/workflow.dot:7  dot.two-splits-one-gather
+Step "done" is where the branches of more than one split meet: the splits at steps "build" | "other".
+
+  7 │   done  [kind="complete"];
+    │   ^^^^
+
+To fix: give each split its own step where its branches meet.
+
+1 problem in release. Nothing was run.

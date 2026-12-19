@@ -1,0 +1,14 @@
+digraph "release" {
+  dialect = "runspore/0.3";
+  start   = "build";
+
+  build   [label="Build"];
+  approve [kind="await-signal"];
+  confirm [kind="await-signal"];
+  done    [kind="complete"];
+
+  build -> {lint test};
+  lint -> approve;
+  test -> confirm;
+  {approve confirm} -> done;
+}

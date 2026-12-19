@@ -1,0 +1,9 @@
+── Group with fewer than two steps ── dot.group-too-small/workflow.dot:8  dot.group-too-small
+The group here in workflow.dot has fewer than two steps, and a group starts two or more branches at once.
+
+  8 │   build -> {lint};
+    │            ^^^^^^
+
+To fix: write the one step without braces, or add the steps that should start with it.
+
+1 problem in release. Nothing was run.

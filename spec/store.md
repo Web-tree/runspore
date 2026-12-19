@@ -146,11 +146,26 @@ Writes, atomically:
   - `activity.retry`: the invocation must exist, be `settled`, and have attempt
     number `attempt − 1` (`conflict` / `invocation.retry-invalid`). Set it `pending`
     with the new attempt number and `notBeforeMs`.
+  - **0.3.** `activity.cancel` (kernel.md §6): the invocation must exist (`conflict`
+    / `invocation.not-found`). A `pending` invocation becomes `settled`, so no worker
+    claims it. A `running` one has its attempt expired as `cancel_run` expires one,
+    reason `cancelled`: the attempt `expired`, the invocation `settled`, the `expired`
+    result appended and the audit record written; the attempt is listed in the
+    receipt's `cancelled` with its holder handle, so the host can run the action's
+    stop (host.md §2). A `settled` invocation is left as it is: its result is in, and
+    the kernel finds it stale. An **`awaited`** cancel, for a step the run keeps
+    waiting for, fences nothing: a `running` attempt is left to finish and report,
+    and a `pending` invocation, which never started, is settled with an
+    `activity.result` appended for it, event ID `att:<attempt ID>`: `failure`, not
+    retryable, error `attempt.cancelled` / `the step was cancelled before it
+    started`, so the run ends with that on record.
   - any other kind: `incompatible` / `command.unknown-kind`.
   - a payload that does not decode as its kind's type: `conflict` /
     `command.payload-invalid`.
 
-Returns `{key, revision, appliedSequence, decisionDigest}`.
+Returns `{key, revision, appliedSequence, decisionDigest, cancelled}`; `cancelled` is
+absent when the turn cancelled no running attempt, so receipts written before 0.3
+read as they were written.
 
 ### get_receipt
 
@@ -526,6 +541,7 @@ Written once, generic over a store factory and a manual clock, in
 | S33 | Two `cancel_run` calls with two request IDs, from two instances at once (0.2) | Both succeed; exactly one is `applied` and writes a receipt; the run has one cancel record and every running attempt one `expired` result |
 | S34 | `cancel_run` on a completed run, a failed run, and a run that does not exist (0.2) | The ended runs are `duplicate`, keep their status and get no cancel record and no receipt; the missing run is `run.not-found` |
 | S35 | `set_candidate` on a held attempt, again with another candidate, with null, and with a body that is not its success result; `commit_candidate` with a candidate held, with none and an `otherwise` failure, with none and no `otherwise`; two `commit_candidate` calls with two request IDs at once; `set_candidate` and `commit_candidate` after the attempt ended; `expire_attempt` and `cancel_run` with a candidate held (0.2) | `list_invocations` shows the candidate and its time, the second replacing the first, and null after null; the bad body is `result.invalid`, writing nothing; the commit appends the candidate as the attempt's `finished` result, or the `otherwise` failure, or nothing with `committed` null and the attempt still running; of the two commits exactly one appends a result and the other is `lease.lost`; the late calls are `lease.lost`; an expiry or a cancel appends its `expired` result, and no ended attempt shows a candidate |
+| S36 | A turn with an `activity.cancel` for a worker's running attempt, a held attempt, a pending invocation and a settled one; the turn replayed; a cancel of an invocation that does not exist; then an `awaited` cancel for a running attempt and for a pending invocation (0.3) | The receipt lists the two attempts with their holders; two `expired` results are appended; every invocation is `settled`; the attempts' `heartbeat` and `finish_attempt` are `lease.lost` and the pending invocation is `invocation.not-claimable`; nothing of the run is due; the replay is `duplicate` with the same receipt; the unknown invocation is `conflict` / `invocation.not-found`; the awaited running attempt keeps its lease and finishes normally, and the awaited pending invocation is `settled` with one `failure` result `attempt.cancelled` appended and nothing in the receipt |
 
 SQLite-specific, in the adapter crate:
 

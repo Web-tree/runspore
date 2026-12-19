@@ -81,7 +81,8 @@ fn every_kernel_rule_is_the_builds_own_problem() {
         let draft = checked.draft.as_ref().expect("the folder reads");
         let refused = kernel(draft);
         assert!(
-            refused.contains(&format!("{rule}:")),
+            // `W08 route.target: …`: the rule, then the SWL code.
+            refused.contains(&format!("{rule} ")),
             "{rule}: the kernel does not refuse the package of {code} by it: {refused:?}"
         );
         let codes = checked.report.codes();
@@ -126,7 +127,8 @@ fn every_workflow_action_code_is_a_package_the_kernel_refuses() {
             checked.report.codes()
         );
         let refused = kernel(checked.draft.as_ref().expect("the folder reads"));
-        assert!(refused.contains(&format!("{rule}:")), "{code}: {refused:?}");
+        // `W17 subworkflows.w1: …`: the rule, then the SWL code.
+        assert!(refused.contains(&format!("{rule} ")), "{code}: {refused:?}");
     }
 }
 

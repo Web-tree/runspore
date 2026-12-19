@@ -11,7 +11,8 @@ use runspore_kernel::mapping;
 use runspore_types::canonical;
 use runspore_types::digest::ids;
 use runspore_types::model::{
-    event_kind, ActivityResult, InvocationPhase, OnInterventionFailed, RunResult, RunStatus, State,
+    event_kind, ActivityResult, InvocationPhase, OnInterventionFailed, RunResult, RunState,
+    RunStatus,
 };
 use runspore_types::store::*;
 use serde_json::{json, Map, Value};
@@ -83,12 +84,13 @@ impl Notice {
         key: &RunKey,
         revision: u64,
         hook: &Value,
-        state: &State,
+        state: &RunState,
         event: &StoredEvent,
     ) -> Option<Self> {
         let (node, reason, error) = match state.status {
             RunStatus::NeedsIntervention => {
-                let inv = state.invocation.as_ref()?;
+                // With several positions (0.3), the one that waits for a person.
+                let inv = state.parked().next()?.invocation.as_ref()?;
                 match inv.state {
                     InvocationPhase::Stuck => {
                         (Some(inv.node_id.clone()), "stuck", inv.error.clone())
@@ -167,7 +169,7 @@ impl Inner {
         if self.closing.load(Ordering::SeqCst) {
             return;
         }
-        let Ok(state) = canonical::decode::<State>(snapshot) else {
+        let Ok(state) = RunState::decode(snapshot) else {
             return;
         };
         if before == Some(state.status.as_str()) {

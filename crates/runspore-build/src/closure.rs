@@ -80,7 +80,7 @@ fn summary(folder: &Path) -> Summary {
     let mut summary = Summary::default();
     if let Ok(text) = std::fs::read_to_string(folder.join(DOT_FILE)) {
         let mut scratch = Found::default();
-        if let dot::Read::Graph(graph) = dot::read(&text, "", &mut scratch) {
+        if let dot::Read::Graph(graph) = dot::read(&text, "", dot::Dialect::NEWEST, &mut scratch) {
             summary.name = Some(graph.name.clone()).filter(|n| !n.is_empty());
         }
     }

@@ -69,6 +69,21 @@ pub struct Facts<'a> {
     pub child_unfinished: bool,
 }
 
+/// With several positions (0.3), the async step that decides what the run needs, of
+/// `steps`, the run's open async steps in position order: none while a worker runs
+/// another branch's step (`worker_step`), since the engine is working; else a held step
+/// whose holder reported no wait, which the engine follows; else the first. A run
+/// waits on the outside only when no branch moves without it.
+pub fn deciding(steps: &[AsyncStep], worker_step: bool) -> Option<&AsyncStep> {
+    if worker_step {
+        return None;
+    }
+    steps
+        .iter()
+        .find(|s| s.state == StepState::Held && s.waits.is_none())
+        .or(steps.first())
+}
+
 /// What the run needs; `None` once it has completed, failed or been cancelled.
 pub fn need(view: &RunView, facts: &Facts) -> Option<Need> {
     if view.quarantine.is_some() {

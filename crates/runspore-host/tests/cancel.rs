@@ -281,3 +281,45 @@ async fn h36_an_ended_run_is_left_as_it_is() {
         other => panic!("expected run.not-found, got {other:?}"),
     }
 }
+
+/// A cancel of a 0.3 run takes its turns until its event is consumed, however many
+/// events are queued ahead of it: here more than the old budget of eight ticks, at
+/// one turn each.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_behind_many_events_still_ends_the_run() {
+    let path = temp_db("cancel-behind-events");
+    let engine = Engine::new(
+        Arc::new(SqliteStore::open(&path).unwrap()),
+        Arc::new(NativeReducer),
+        ActivityRegistry::with_builtins(NativeRunner::new()),
+        EngineConfig {
+            turns_per_run: 1,
+            ..config(&path)
+        },
+    );
+    let waits = serde_json::to_vec(&json!({
+        "format": "runspore.workflow/0.3", "name": "waits", "start": "wait",
+        "nodes": {
+            "wait": {"kind": "await-signal", "signal": "go", "outcomes": {"ok": "done"}},
+            "done": {"kind": "complete"}
+        }
+    }))
+    .unwrap();
+    let key = engine.start(&waits, json!({}), "behind").await.unwrap().key;
+    assert_eq!(
+        engine.run_until_parked(&key).await.unwrap().status,
+        "waiting"
+    );
+    for n in 0..12 {
+        engine
+            .signal(&key, &format!("noise-{n}"), "noise", None, json!(null))
+            .await
+            .unwrap();
+    }
+    let cancelled = engine.cancel(&key, "c1", Some("enough")).await.unwrap();
+    assert_eq!(cancelled.disposition, Disposition::Applied);
+    assert_eq!(cancelled.status, STATUS_CANCELLED, "{cancelled:?}");
+    let view = engine.get_run(&key).await.unwrap().unwrap();
+    assert_eq!(view.status, STATUS_CANCELLED);
+    assert!(!view.pending(), "every event is consumed");
+}

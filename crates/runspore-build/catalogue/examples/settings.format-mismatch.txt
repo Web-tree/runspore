@@ -1,0 +1,9 @@
+── Format of another version ── settings.format-mismatch/settings.json:2  settings.format-mismatch
+Format "runspore.workflow/0.2" belongs to another version than the dialect "runspore/0.3" of workflow.dot.
+
+  2 │   "format": "runspore.workflow/0.2",
+    │             ^^^^^^^^^^^^^^^^^^^^^^^
+
+To fix: change it to "runspore.workflow/0.3".
+
+1 problem in release. Nothing was run.

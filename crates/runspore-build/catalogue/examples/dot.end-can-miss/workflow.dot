@@ -1,0 +1,13 @@
+digraph "release" {
+  dialect = "runspore/0.3";
+  start   = "build";
+
+  build [label="Build"];
+  done  [kind="complete"];
+  skip  [kind="drop"];
+
+  build -> {lint test};
+  lint -> done;
+  test -> done;
+  test -> skip [on="warn"];
+}

@@ -13,7 +13,7 @@ types are in `crates/runspore-types` (`model`, `reducer`); this file specifies b
 ## Versions
 
 The kernel speaks semantics `0.1` and `0.2` and accepts workflow documents in format
-`runspore.workflow/0.1` and `runspore.workflow/0.2`. A request names its semantics in
+`runspore.workflow/0.1`, `runspore.workflow/0.2` and `runspore.workflow/0.3`. A request names its semantics in
 `identity.semanticsVersion` (check 1), and the state records the semantics it was
 created under (check 5). The two are independent: a request of either semantics may
 carry a document of either format.
@@ -46,6 +46,18 @@ The rules marked 0.2 so far:
 | Activity nodes may carry `params`; the operators `$if`, `$uuid`, `$json`, `$join` | §2 (W01, W10), §4, §7.4 | documents in format `runspore.workflow/0.2`, under either semantics |
 | Named endings: `outcomes` and `outputSchemas` at top level, `outcome` on a `complete` node, the state's `outcome`, the check of a run's output | §2 (W01, W16), §3, §7.4 | documents in format `runspore.workflow/0.2`, under either semantics |
 | Workflow actions: actions of kind `workflow` and their derived contract, the root's `workflows` | §2 (W01, W07, W17) | documents in format `runspore.workflow/0.2`, under either semantics |
+
+Version 0.3 is SWL's `core` and `parallel` profiles. A 0.3 document follows 0.2's rules
+except where a rule names 0.3:
+
+| Rule | Where | Applies to |
+| --- | --- | --- |
+| A route may lead to several nodes (a split); a node where branches meet (a gather) may carry `need`, `optional` and `losers`; the node kind `drop`; the reserved outcome `unmet`; rules P2–P15 | §2 (W01, W07–W09, W12–W15, Splits and gathers), §7.4 | documents in format `runspore.workflow/0.3` |
+| The state holds one position per open branch, in format `runspore.state/0.2` | §3 | documents in format `runspore.workflow/0.3` |
+| A step that cannot recover ends the run; no step is stuck. Attempts used up by unknown results park the step for a person | §3, §7.3, §7.4 | documents in format `runspore.workflow/0.3` |
+| The event `run.cancelled`, the command `activity.cancel`, the statuses `stopping` and `cancelled` | §3, §5, §6, §7.3, §7.4 | documents in format `runspore.workflow/0.3` |
+| A signal no position waits for is buffered with the diagnostic `signal.buffered`; no signal takes `failed` or `unmet` | §7.3 | documents in format `runspore.workflow/0.3` |
+| `arrivals` as a path's first step, at a gather | §4, W10 | documents in format `runspore.workflow/0.3` |
 
 ## 1. Canonical data
 
@@ -110,25 +122,30 @@ byte order of their IDs; the first violation is reported.
 
 | Rule | Requirement |
 | --- | --- |
-| W01 | `format` is `runspore.workflow/0.1` or `runspore.workflow/0.2` |
+| W01 | `format` is `runspore.workflow/0.1`, `runspore.workflow/0.2` or `runspore.workflow/0.3` |
 | W02 | `name` matches `[A-Za-z0-9_.-]{1,128}` |
 | W03 | 1 to 256 nodes; node IDs match `[A-Za-z0-9_-]{1,64}` |
 | W04 | Action IDs match `[A-Za-z0-9_-]{1,64}` |
 | W05 | `start` names a node |
 | W06 | `maxVisitsPerNode` in 1..=1000; `maxActivations` in 1..=10000 |
-| W07 | Each action parses as `ActionPolicy`; outcomes are non-empty, unique, match `[a-z0-9][a-z0-9-]{0,63}`, and none is `failed` (0.2: nor `exhausted`); `maxAttempts` in 1..=100 |
-| W08 | Activity node: its action exists; `outcomes` has a key for every action outcome; the only other keys allowed are `failed`, and (0.2) `exhausted` when the node has `loopLimits`; every target names a node |
+| W07 | Each action parses as `ActionPolicy`; outcomes are non-empty, unique, match `[a-z0-9][a-z0-9-]{0,63}`, and none is `failed` (0.2: nor `exhausted`; 0.3: nor `unmet`); `maxAttempts` in 1..=100 |
+| W08 | Activity node: its action exists; `outcomes` has a key for every action outcome; the only other keys allowed are `failed`, (0.2) `exhausted` when the node has `loopLimits`, and (0.3) `unmet`; every target names a node. A route to several nodes needs 0.3 (W01) |
 | W09 | Await-signal node: `signal` matches `[A-Za-z0-9_.-]{1,64}`; `outcomes` is non-empty; keys match the outcome pattern; (0.2) the key `exhausted` only when the node has `loopLimits`; every target names a node |
 | W10 | Mappings are well formed (section 4) |
 | W11 | Fail node: `error.code` matches `[a-z0-9][a-z0-9.-]{0,63}`; `error.nodeId` is null |
 | W12 | `loopLimits` (0.2 only; no node of a 0.1 document has it) appears only on activity and await-signal nodes and is non-empty. Each key is a key of the node's `outcomes` other than `exhausted`; each value is an integer with value + 1 ≤ `maxVisitsPerNode` (so at most 999). A node with `loopLimits` routes `exhausted` |
 | W13 | 0.2: `outputSchemas` (below) is non-empty; each key is an outcome the node produces, one of its action's `outcomes` for an activity node or a key of its `outcomes` for an await-signal node, and never `failed` or `exhausted`; each value is a JSON object. Await-signal nodes that wait for the same `signal` declare equal schemas, or none, for every outcome they both route |
-| W14 | (0.2) Every node is reachable from `start` by following `outcomes` |
-| W15 | (0.2) From every node, following `outcomes` reaches a `complete` or `fail` node |
+| W14 | (0.2) Every node is reachable from `start` by following `outcomes`, every target of a route |
+| W15 | (0.2) From every node, following `outcomes` reaches a `complete` or `fail` node, or (0.3) a `drop` node |
 | W16 | (0.2) Endings: `outcomes` is non-empty, unique, matches the outcome pattern and holds none of `failed`, `exhausted` and `unmet` (which SWL reserves); each `complete` node's `outcome` (`ok` when absent) is one of `outcomes` (`["ok"]` when absent); each outcome a written `outcomes` lists is some `complete` node's; `outputSchemas` is non-empty, each key one of `outcomes` and each value a JSON object |
-| W17 | (0.2) Workflow actions and the closure, across the root and every entry of its `workflows`, in this order: each workflow action's `workflow` names an entry or the root's `name`; a workflow action has no member but `kind`, `workflow` and `effect`; a workflow action whose effect is not `unsafe` reaches no `unsafe` action through its child, transitively; no document reaches itself through workflow actions, the root included; no activity node with `params` has a workflow action; each `workflows` key is its entry's `name`, no entry has `workflows`, and every entry is reached from the root through workflow actions. Then each entry is validated as a document of its own by W01–W16, its workflow actions taking their contracts from the root's `workflows`; a violation there names the entry |
+| W17 | (0.2) Workflow actions and the closure, across the root and every entry of its `workflows`, in this order: each workflow action's `workflow` names an entry or the root's `name`; a workflow action has no member but `kind`, `workflow` and `effect`; a workflow action whose effect is not `unsafe` reaches no `unsafe` action through its child, transitively; no document reaches itself through workflow actions, the root included; no activity node with `params` has a workflow action; each `workflows` key is its entry's `name`, no entry has `workflows`, and every entry is reached from the root through workflow actions. Then each entry is validated as a document of its own by W01–W16 (and P2–P15 for a 0.3 entry), its workflow actions taking their contracts from the root's `workflows`; a violation there names the entry |
+| P2–P15 | (0.3) The rules of *Splits and gathers*, below |
 
-A violation is `invalid-input` / `workflow.invalid`; its details name the node. An
+A violation is `invalid-input` / `workflow.invalid`; its details start with the rule, then
+the code SWL gives the same violation (`spec/fixtures.md` §5 there), then what is wrong:
+`W08 route.target: node "a": outcome "ok" targets "b", which names no node`. In a
+`runspore.workflow/0.1` or `0.2` document, a route to several nodes, a `drop` node or a
+`need`, `optional` or `losers` member violates W01. An
 action with effect `reconcilable` is `incompatible-version` /
 `workflow.unsupported-effect`, checked as part of W07. In a `runspore.workflow/0.1`
 document, a node that carries `outputSchemas` or `params`, a `complete` node that
@@ -249,17 +266,76 @@ it, and the kernel never reads it: decisions are the same with it and without it
 value of another shape does not decode (`workflow.invalid`); in a 0.1 document it
 violates W01. Hosts check that the action exists and that `params` is a mapping.
 
+**Splits and gathers (0.3).** These are SWL's `parallel` profile (`spec/parallel.md`
+there), and that text is the reference for every term; this section says how the
+kernel holds them.
+
+A route value may be an array of two or more node IDs in ascending byte order with no
+duplicates: a **split**. Its targets start together, each as its own **branch**. The
+node where the branches meet, the **gather**, is found from the shape of the graph, and
+only it may carry `need` (`"all"`, the default, `"any"`, or an integer from 1 to the
+number of branches), `optional` (an array of branch names, branches whose arrival may
+be missing) and `losers` (`"stop"`, the default, or `"wait"`). A node of kind `drop`
+has no other member; a route to it ends a branch with no arrival, and it is never
+entered. A gather that can miss its need routes the reserved outcome `unmet`.
+
+```json
+"build": {"kind": "activity", "action": "build", "outcomes": {"ok": ["lint", "test"]}},
+"lint":  {"kind": "activity", "action": "lint", "outcomes": {"ok": "report"}},
+"test":  {"kind": "activity", "action": "test", "outcomes": {"ok": "report", "skip": "none"}},
+"none":  {"kind": "drop"},
+"report": {"kind": "activity", "action": "report", "optional": ["test"],
+           "input": {"$get": ["arrivals"]}, "outcomes": {"ok": "done"}}
+```
+
+Validation finds each split's gather and the region of each branch exactly as SWL
+`parallel` §3 says, and then applies that section's rules P2–P15, in that order; the
+first one broken is the violation, reported as `P<n> parallel.p<n>: …`. P1 does not
+arise: the format declares the profile. The rules keep every branch inside its region,
+give every split one gather that every branch can reach, require an `unmet` route
+exactly on a gather that can miss its need, allow `optional` only with `need: "all"`,
+let two regions of one split never wait on the same signal, and refuse `losers:
+"stop"` where a loser could be an `unsafe` step.
+
 ## 3. State
 
-Type: `model::State`. `status` is one of:
+A 0.1 or 0.2 document's snapshot is `model::State`, format `runspore.state/0.1`, with
+one `position` and one `invocation`. A 0.3 document's snapshot is `model::RunState`,
+format `runspore.state/0.2`, with `positions`, one per open branch, `splits` and
+`pending`. The kernel works on a `RunState` for every document and writes the format
+the document's snapshots use; a snapshot in the other format is `state.invalid`.
+`status` is one of:
 
 | Status | Meaning | `position` | `invocation` |
 | --- | --- | --- | --- |
 | `running` | An attempt of an activity is authorized | the activity node | `scheduled` |
 | `waiting` | Parked at an await-signal node | that node | null |
 | `needs-intervention` | An unsafe invocation has an unknown outcome, or (0.2) a step is stuck | the activity node | `unknown` or `stuck` |
+| `stopping` | (0.3) The run is about to end `failed` or `cancelled` and waits for the known result of an `unsafe` invocation | the activity node | `scheduled` |
 | `completed` | Terminal success | null | null |
 | `failed` | Terminal failure | null | null |
+| `cancelled` | (0.3) Ended by `run.cancelled`; no result | null | null |
+
+With several positions (0.3) the status is the highest of theirs in the order
+`needs-intervention`, `stopping`, `running`, `waiting`: one parked invocation makes the
+run `needs-intervention` while the other branches go on. A snapshot whose status does
+not follow from its positions is `state.invalid`.
+
+**Positions (0.3).** `positions[i]` is `{nodeId, activationId, visit, invocation, split,
+branch}`: the node a branch is at, as `position` and `invocation` were, plus the key of
+the split instance it belongs to (`<split node>/<visit>`) and its branch name, its first
+node; both absent for the one position outside every split. Positions are kept in the
+order they were entered: a split's branches take the place of the position that split,
+in array order, and a gather takes the place of its branches. `splits[key]` is one
+taking of a split whose gather has not decided: `{nodeId, visit, outcome, gather,
+targets, parent, branch, arrivals}`, where `arrivals` has one entry per finished branch,
+`{outcome, output}` or `null` for one that dropped. `pending` is `{status, error}`, the
+end a `stopping` run takes once every kept invocation has a known result; a stopping
+run holds only open `unsafe` invocations, outside every split.
+
+`nodes[id]` in a 0.2 snapshot holds `{visit, outcome, output}` and, on a gather,
+`arrivals`; a gather that has been entered and not yet routed holds `{visit,
+arrivals}`.
 
 An invocation's `state` is `scheduled`, `unknown`, or (0.2 only) `stuck`. A stuck
 invocation keeps the error that made it stuck in `error`; no other invocation has an
@@ -296,7 +372,8 @@ A mapping is a JSON value evaluated against the run context:
 - An object whose only key is `$get` is replaced by the value at that path. The path
   is an array of one or more steps; a string step selects an object member, a
   non-negative integer step selects an array element. The first step must be `input`,
-  `nodes`, or `run`; in a 0.2 document it may also be `from`.
+  `nodes`, or `run`; in a 0.2 document it may also be `from`, and in a 0.3 document
+  `arrivals`, the arrivals of the gather being entered (P11 keeps it to gathers).
 - In a 0.2 document, a `$get` object may carry one more key, `default`. When the path
   does not resolve, the object is replaced by the value of `default`, unevaluated (as
   `$literal`). When the path resolves, `default` is ignored.
@@ -402,6 +479,7 @@ operands in index order, which fixes which error is reported when there are seve
 | `signal.received` | `SignalReceived` | `append_event` |
 | `invocation.resolved` | `InvocationResolved` | `append_event` |
 | `on-intervention.failed` | `OnInterventionFailed` (0.2) | `append_event`, by a host whose `onIntervention` action failed |
+| `run.cancelled` | `RunCancelled` (0.3): `{reason}` | `append_event`, by a host asked to cancel the run. Below 0.3 the kind is unknown (`event.unknown-kind`) |
 
 ## 6. Commands
 
@@ -409,6 +487,7 @@ operands in index order, which fixes which error is reported when there are seve
 | --- | --- | --- |
 | `activity.schedule` | `ScheduleActivity` | Create the invocation and authorize attempt 1 |
 | `activity.retry` | `RetryActivity` | Authorize attempt `n` of an existing invocation, same input and effect key |
+| `activity.cancel` | `CancelActivity` (0.3): `{invocationId, activationId, nodeId, attempt, awaited}` | Stop the attempt of an invocation: a loser, or any open invocation when the run ends. A request, not proof of a stop; its command ordinal is 0. `awaited` (absent means false) marks an `unsafe` invocation a stopping run keeps (§7.4, Stop): the run still waits for its result, so the host asks the step to stop but does not fence it out |
 
 `Command.activationId` is the activation that owns the invocation.
 
@@ -427,8 +506,8 @@ In order; the first failing check returns its failure and nothing else happens.
 5. Snapshot: absent with a kind other than `run.started` is `invalid-input` /
    `state.missing`; present with `run.started` is `invalid-input` /
    `state.unexpected-start`; undecodable is `invalid-input` / `state.invalid`; a
-   `format` the kernel does not decode (today only `runspore.state/0.1`; see
-   Versions), or a `semantics` other than
+   `format` the kernel does not decode (`runspore.state/0.1` and `runspore.state/0.2`
+   are decoded; see Versions), or a `semantics` other than
    `identity.semanticsVersion`, is `incompatible-version` / `version.state-format`.
 6. Sequence: `run.started` must have sequence 1; any other event must have sequence
    `lastSequence + 1`. Else `invalid-input` / `event.out-of-order`.
@@ -464,16 +543,21 @@ If the state is terminal, every event is consumed with diagnostic
 `identity.semanticsVersion`, the given tenant, run ID and input, empty `nodes`,
 `visits`, `signals`, zero `activations`, no result. Then *enter* the start node.
 
-**`signal.received`** — if status is `waiting` and the signal's name equals the
-parked node's `signal`, the signal is taken directly, exactly as *consume* would take
-it from the buffer (it routes, or it is dropped with `signal.outcome-unrouted`); the
-buffer is not involved, so a full buffer can never starve a waiter. Otherwise, if the
-buffer holds 64 signals, drop this one with diagnostic `signal.buffer-overflow`
-(details `{"eventId": ...}`); else append `{eventId, sequence, name, outcome, data}`.
+**`signal.received`** — if a position is parked at an await-signal node whose
+`signal` equals the signal's name (in 0.2, that is status `waiting`; in 0.3 there is
+at most one such position, by P12), the signal is taken directly at that position,
+exactly as *consume* would take it from the buffer (it routes, or it is dropped with
+`signal.outcome-unrouted`); the buffer is not involved, so a full buffer can never
+starve a waiter. Otherwise, if the buffer holds 64 signals, drop this one with
+diagnostic `signal.buffer-overflow` (details `{"eventId": ...}`); else append
+`{eventId, sequence, name, outcome, data}`, in 0.3 with the diagnostic
+`signal.buffered` (details `{"eventId", "name"}`).
 
-**`activity.result`** — let `inv` be `state.invocation`. Unless `inv` exists, has the
-same `invocationId` and `attempt`, and is `scheduled`: diagnostic `result.stale`
-(details `{"invocationId", "attempt"}`), no other change. Otherwise by `status`:
+**`activity.result`** — let `inv` be the invocation with the event's `invocationId`
+(`state.invocation`, or in 0.3 the one among the positions). Unless `inv` exists, has
+the same `attempt`, and is `scheduled`: diagnostic `result.stale` (details
+`{"invocationId", "attempt"}`), no other change. In 0.3, while the run is `stopping`,
+see *Stop*. Otherwise by `status`:
 
 - `success`: the outcome is `result.outcome`, or `ok` when absent. If the action does
   not declare it: *fail the invocation* with `activity.undeclared-outcome` (details
@@ -483,13 +567,16 @@ same `invocationId` and `attempt`, and is `scheduled`: diagnostic `result.stale`
   *fail the invocation* with `result.error`, or with `activity.failed` when it is absent.
 - `unknown` or `expired`: if the action's effect is repeatable (`pure`, `read-only`,
   `idempotent`): *retry* when `inv.attempt < maxAttempts`, otherwise *fail the
-  invocation* with `activity.attempts-exhausted` (details `{"lastStatus"}`). If the
+  invocation* with `activity.attempts-exhausted` (details `{"lastStatus"}`); in 0.3
+  the attempts used up park the step instead, as below, since running out of attempts
+  is no proof that the effect did not happen. If the
   effect is `unsafe`: set `inv.state = unknown`, status `needs-intervention`, emit
   diagnostic `invocation.unknown` (details `{"invocationId", "attempt", "status"}`).
 
-**`invocation.resolved`** — unless `state.invocation` has that ID and is `unknown` or
+**`invocation.resolved`** — unless an invocation has that ID and is `unknown` or
 `stuck`: diagnostic `resolve.not-applicable` (details `{"invocationId", "reason"}`),
-no other change. Otherwise by `resolution.action`:
+no other change. In 0.3, while the run is `stopping`, see *Stop*. Otherwise by
+`resolution.action`:
 
 - `complete`: if the action does not declare the outcome, diagnostic
   `resolve.not-applicable` and no other change. Otherwise as a `success` result with
@@ -509,9 +596,15 @@ or `outcome-undeclared`.
 the host's `onIntervention` action failed (`{action, status, error}`), and nothing in
 the state reacts to it. No diagnostic is emitted.
 
+**`run.cancelled`** (0.3) — if the run is `stopping` (it has a `pending` end):
+diagnostic `run.cancel-ignored` (details `{"reason"}`), no other change. Otherwise
+diagnostic `run.cancel-requested` (details `{"reason"}`) and *stop* with the end
+`cancelled`.
+
 ### 7.4 Procedures
 
-**Enter(node)** — repeat:
+**Enter(node)** — at one position; in 0.3 the position the route was taken at, or a
+gather's new position. Repeat:
 
 1. Count one microstep. Over `limits.microsteps`: failure `resource-limit` /
    `budget.microsteps`.
@@ -526,6 +619,9 @@ the state reacts to it. No diagnostic is emitted.
      nodeId, actionId, attempt: 1, state: scheduled, inputDigest: digest::body(canonical
      input)}`. Emit `activity.schedule` with `notBeforeMs` = now and command ordinal 1;
      its payload carries `params` only when the node has them. Stop.
+   - (0.3) A gather being entered first records `nodes[node] = {visit, arrivals}`, and
+     its mappings see `arrivals` and a `from` of `null`. A `drop` node is never
+     entered: *follow* ends the branch instead.
    - `await-signal`: set `position`, status `waiting`, clear `invocation`. *Consume*;
      if it routed, continue this loop with the target node, else stop.
    - `complete`: evaluate `output`. (0.2) When the workflow's `outputSchemas` has a
@@ -556,7 +652,34 @@ on goes through it: a `success` result (also by `invocation.resolved` with
      "limit"}`), *enter* `node.outcomes.exhausted`, and stop. Otherwise set
      `streaks[node] = {outcome, count: n + 1}`.
    - Otherwise delete `streaks[node]`.
-3. *Enter* `node.outcomes[outcome]`.
+3. *Follow* `node.outcomes[outcome]`: in 0.2 that is *enter* its one target.
+
+**Follow(route)** (0.3) — at the position that routed:
+
+- A route to several nodes is a **split**: take it as one transition. Record a split
+  instance under `<split node>/<visit>` with no arrivals, replace the position with one
+  branch per target, and *enter* each target in array order, with `from` naming the
+  split node. If entering any target leaves the run to fail (a limit, a mapping error,
+  a `fail` node or a failure in a nested split), the state goes back to before the
+  split, no command of the split is emitted, and the run ends as *stop* says.
+- A route into the position's own gather is an **arrival**: the branch's position is
+  gone and the gather's instance records `{outcome, output}` for the branch, the
+  outcome and output the route carried (the node's record). A route to a `drop` node
+  records `null` for the branch. Then the gather **decides**: with `need: "all"`, met
+  when every branch not in `optional` has arrived and every optional branch has arrived
+  or dropped, unmet when a branch not in `optional` dropped; with a number N (`"any"`
+  is 1), met when N arrivals are recorded, unmet when the arrivals plus the open
+  branches can no longer reach N. With `losers: "wait"` nothing is decided while a
+  branch is open. Undecided: nothing else happens.
+- Decided: every open position inside the instance, nested splits included, is a
+  loser. In position order each is removed and its open invocation gets an
+  `activity.cancel` command, before any command of the gather; the instance and the
+  nested ones are removed, and a new position for the gather takes the place of the
+  first loser or arrival, inside the enclosing instance. Met: *enter* the gather with
+  the arrivals. Unmet: record `nodes[gather] = {visit: visits[gather] or 0, outcome:
+  "unmet", output: null, arrivals}` and *follow* the gather's `unmet` route from that
+  position, with `from` naming the gather.
+- Any other route: *enter* its target at the same position.
 
 The recorded result stays the real one: after the limit is used up, `nodes[node]`
 holds the outcome the node returned and its output, so the node behind the
@@ -572,7 +695,8 @@ Emit diagnostic `activity.retry-scheduled` (details `{"attempt"}`).
 **Fail the invocation(error)** — set `error.nodeId` to the node. If the node routes
 `failed`: clear the invocation and *route* the node with outcome `failed` and output
 `{"error": error}`. Otherwise, for a 0.1 document,
-clear the invocation and end terminal `failed` with `result = {error}`.
+clear the invocation and end terminal `failed` with `result = {error}`; for a 0.3
+document, clear the invocation and *stop* with the end `failed` and that error.
 
 For a 0.2 document with no `failed` route the step is **stuck**: set `inv.state =
 stuck` and `inv.error = error`, keep the invocation and the position, set status
@@ -586,8 +710,26 @@ repeatable action exhausted by `unknown` or `expired` results
 
 **Terminal `failed` from a limit or mapping error** — status `failed`, `result =
 {error}`, clear `position` and `invocation`. Limit and mapping errors are not a step
-failing: they never take a `failed` route and never make a step stuck, in either
-version.
+failing: they never take a `failed` route and never make a step stuck, in any
+version. In 0.3 they end the run through *stop*, like a `fail` node.
+
+**Stop(end)** (0.3) — the run is about to end `failed` with an error or `cancelled`.
+Every open invocation, scheduled or parked, gets an `activity.cancel` command, in
+position order. A position whose action is `unsafe` is kept, outside every split, and
+its cancel is `awaited`; every other position is gone; `splits` is cleared. With nothing kept the run ends:
+`status = end`, `result = {error}` for `failed` and none for `cancelled`. Otherwise
+`pending = end` and the run is `stopping` (or `needs-intervention` while a kept
+invocation is parked). While it stops:
+
+- An `activity.result` for a kept invocation: `success` records `nodes[node] = {visit,
+  outcome, output}`; `failure` records `{visit, outcome: "failed", output: {"error":
+  error}}` with no retry, whatever `retryable` says; `unknown` or `expired` parks it
+  with `invocation.unknown`. A recorded result removes its position, and the last one
+  ends the run with `pending`.
+- An `invocation.resolved` for a kept, parked invocation: `complete` and `fail` record
+  the result as above and remove the position; `retry` is *retry*, and the run stays
+  `stopping`. An undeclared outcome is `resolve.not-applicable`, as always.
+- A `run.cancelled` changes nothing (`run.cancel-ignored`).
 
 ### 7.5 Result checks
 
@@ -711,3 +853,12 @@ Workflow actions have theirs (`19*`): a workflow action that is not `unsafe` whi
 child holds an `unsafe` action is `workflow.invalid` (W17), and a document carrying its
 child in `workflows` is accepted, schedules the workflow action's step with its mapped
 input, and routes one of the child's endings as the step's outcome.
+
+The 0.3 traces (`20*`) pin a split whose gather waits for both branches and reads
+their arrivals, with a signal nobody waits for buffered; a gather that needs any of
+three branches, cancelling the losers before its own command and ignoring a loser's
+late result; a cancel while an `unsafe` step runs, through `stopping`, a second cancel,
+an unknown result, a resolve to retry and the known result that ends the run
+`cancelled`; a failure in one branch that ends the run and cancels a parked sibling;
+and a split with no gather (P2). The SWL fixtures in `conformance/swl` are the full
+behavioural suite for 0.3; see the README there.

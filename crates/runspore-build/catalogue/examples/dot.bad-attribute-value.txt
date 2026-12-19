@@ -1,0 +1,9 @@
+── Attribute with a value it does not take ── dot.bad-attribute-value/workflow.dot:6  dot.bad-attribute-value
+Attribute need="some" in workflow.dot has a value need does not take; it takes "all", "any" or a number.
+
+  6 │   done  [kind="complete", need="some"];
+    │                                ^^^^^^
+
+To fix: write one of "all", "any" or a number.
+
+1 problem in release. Nothing was run.

@@ -37,17 +37,32 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`component.invalid`](component.invalid.md) | problem | Not a step runner |
 | [`component.no-module`](component.no-module.md) | problem | Missing "module" |
 | [`dot.after-graph`](dot.after-graph.md) | problem | Text after the graph |
+| [`dot.all-optional`](dot.all-optional.md) | problem | Every branch optional |
+| [`dot.arrow-crosses-branch`](dot.arrow-crosses-branch.md) | problem | Arrow that crosses a branch |
 | [`dot.arrow-from-end`](dot.arrow-from-end.md) | problem | Arrow from an end |
+| [`dot.arrow-into-gather`](dot.arrow-into-gather.md) | problem | Arrow into a meeting step from outside its branches |
+| [`dot.attribute-conflict`](dot.attribute-conflict.md) | problem | Two values for one attribute |
 | [`dot.attribute-typo`](dot.attribute-typo.md) | problem | Unknown attribute |
+| [`dot.bad-attribute-value`](dot.bad-attribute-value.md) | problem | Attribute with a value it does not take |
 | [`dot.bad-name`](dot.bad-name.md) | problem | Workflow name with other characters |
 | [`dot.bad-outcome`](dot.bad-outcome.md) | problem | Not an outcome name |
 | [`dot.bad-step-name`](dot.bad-step-name.md) | problem | Step name with other characters |
+| [`dot.branches-never-meet`](dot.branches-never-meet.md) | problem | Branches that never meet |
+| [`dot.complete-in-branch`](dot.complete-in-branch.md) | problem | Step that completes the run inside a branch |
+| [`dot.drop-outside-branch`](dot.drop-outside-branch.md) | problem | Drop step outside a branch |
+| [`dot.drop-start`](dot.drop-start.md) | problem | Run that starts at a drop step |
+| [`dot.end-can-miss`](dot.end-can-miss.md) | problem | End step that can be left without what it needs |
 | [`dot.exhausted-arrow`](dot.exhausted-arrow.md) | problem | Arrow for "exhausted" without a loop limit |
+| [`dot.gather-can-miss`](dot.gather-can-miss.md) | problem | Meeting step that can be left without what it needs |
+| [`dot.group-dialect`](dot.group-dialect.md) | problem | Group of steps in an older dialect |
+| [`dot.group-too-small`](dot.group-too-small.md) | problem | Group with fewer than two steps |
 | [`dot.kind-conflict`](dot.kind-conflict.md) | problem | Two kinds for one step |
+| [`dot.losers-stop-unsafe`](dot.losers-stop-unsafe.md) | problem | Stopping a branch that must not be interrupted |
 | [`dot.misplaced-attribute`](dot.misplaced-attribute.md) | problem | Attribute in the wrong place |
 | [`dot.missing-arrow`](dot.missing-arrow.md) | problem | Missing arrow |
 | [`dot.missing-child-arrow`](dot.missing-child-arrow.md) | problem | Missing arrow for an ending of a child workflow |
 | [`dot.missing-outcome-arrow`](dot.missing-outcome-arrow.md) | problem | Missing arrow |
+| [`dot.need-too-high`](dot.need-too-high.md) | problem | need above the branches that arrive |
 | [`dot.no-arrows`](dot.no-arrows.md) | problem | Signal step with no arrows |
 | [`dot.no-dialect`](dot.no-dialect.md) | problem | No dialect line |
 | [`dot.no-exhausted-arrow`](dot.no-exhausted-arrow.md) | problem | No arrow for "exhausted" |
@@ -56,13 +71,19 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`dot.no-steps`](dot.no-steps.md) | problem | No steps |
 | [`dot.no-value`](dot.no-value.md) | problem | Attribute with no value |
 | [`dot.no-way-out`](dot.no-way-out.md) | problem | No way to an end |
+| [`dot.not-a-gather`](dot.not-a-gather.md) | problem | Attribute for a step where branches meet |
 | [`dot.number-id`](dot.number-id.md) | problem | Unquoted number |
 | [`dot.old-dialect`](dot.old-dialect.md) | problem | Old dialect |
+| [`dot.optional-disagrees`](dot.optional-disagrees.md) | problem | Arrows from one branch that disagree on optional |
+| [`dot.optional-with-need`](dot.optional-with-need.md) | problem | optional beside a need below all |
 | [`dot.outcome-not-complete`](dot.outcome-not-complete.md) | problem | Outcome on a step that is not a complete step |
 | [`dot.repeated-arrow`](dot.repeated-arrow.md) | problem | Two arrows for one outcome |
 | [`dot.repeated-attribute`](dot.repeated-attribute.md) | problem | Attribute given twice |
+| [`dot.shared-signal`](dot.shared-signal.md) | problem | Two branches waiting for one signal |
+| [`dot.start-in-branch`](dot.start-in-branch.md) | problem | First step inside a split |
 | [`dot.syntax`](dot.syntax.md) | problem | DOT syntax |
 | [`dot.too-many-steps`](dot.too-many-steps.md) | problem | Too many steps |
+| [`dot.two-splits-one-gather`](dot.two-splits-one-gather.md) | problem | Step where two splits meet |
 | [`dot.unclosed`](dot.unclosed.md) | problem | Never closed |
 | [`dot.undeclared-outcome`](dot.undeclared-outcome.md) | problem | Arrow for an outcome the action does not have |
 | [`dot.unknown-attribute`](dot.unknown-attribute.md) | problem | Unknown attribute |
@@ -70,6 +91,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`dot.unknown-dialect`](dot.unknown-dialect.md) | problem | Unknown dialect |
 | [`dot.unknown-kind`](dot.unknown-kind.md) | problem | Unknown kind |
 | [`dot.unknown-start`](dot.unknown-start.md) | problem | Unknown first step |
+| [`dot.unmet-arrow`](dot.unmet-arrow.md) | problem | Arrow for unmet that can never be taken |
 | [`dot.unreachable`](dot.unreachable.md) | problem | Step that cannot be reached |
 | [`dot.unsupported`](dot.unsupported.md) | problem | DOT that spore does not read |
 | [`file.absolute`](file.absolute.md) | problem | Absolute path |
@@ -81,11 +103,13 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`input.marker-no-schemas`](input.marker-no-schemas.md) | problem | Marker on a step with no schemas |
 | [`input.marker-shape`](input.marker-shape.md) | problem | Marker written with something else |
 | [`input.marker-too-deep`](input.marker-too-deep.md) | problem | Marker copy nested too deep |
+| [`mapping.arrivals-not-gather`](mapping.arrivals-not-gather.md) | problem | arrivals read where no branches meet |
 | [`mapping.get-extra-key`](mapping.get-extra-key.md) | problem | "$get" with another key |
 | [`mapping.literal-extra-key`](mapping.literal-extra-key.md) | problem | "$literal" with another key |
 | [`mapping.missing-path`](mapping.missing-path.md) | problem | "$get" path in "argv" that the step does not give |
 | [`mapping.operator-extra-key`](mapping.operator-extra-key.md) | problem | Operator with another key |
 | [`mapping.operator-shape`](mapping.operator-shape.md) | problem | Operator with the wrong operands |
+| [`mapping.other-branch`](mapping.other-branch.md) | problem | Reading a step of another branch |
 | [`mapping.path-not-list`](mapping.path-not-list.md) | problem | "$get" path that is not a list |
 | [`mapping.path-root`](mapping.path-root.md) | problem | "$get" path with an unknown start |
 | [`mapping.path-step`](mapping.path-step.md) | problem | "$get" path with a wrong step |
@@ -112,6 +136,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`schema.input-outside-subset`](schema.input-outside-subset.md) | problem | Input schema outside what spore checks |
 | [`schema.outside-subset`](schema.outside-subset.md) | problem | Schema outside what spore checks |
 | [`settings.empty`](settings.empty.md) | problem | Empty |
+| [`settings.format-mismatch`](settings.format-mismatch.md) | problem | Format of another version |
 | [`settings.from-dot`](settings.from-dot.md) | problem | Key that comes from workflow.dot |
 | [`settings.misplaced-action-key`](settings.misplaced-action-key.md) | problem | Key in the wrong place |
 | [`settings.misplaced-key`](settings.misplaced-key.md) | problem | Key in the wrong place |

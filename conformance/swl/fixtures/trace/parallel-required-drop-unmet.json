@@ -1,0 +1,212 @@
+{
+  "fixture": "trace",
+  "title": "Under need all, a required branch that drops makes the gather unmet at once: the branch still running is a loser, and the unmet route reads who arrived",
+  "spec": "parallel \u00a72, \u00a74.4, \u00a74.5, \u00a74.6, \u00a74.7",
+  "profiles": [
+    "core",
+    "parallel"
+  ],
+  "definition": {
+    "language": "swl",
+    "name": "requireddrop",
+    "start": "a",
+    "requires": [
+      "core",
+      "parallel"
+    ],
+    "actions": {
+      "step": {
+        "effect": "read-only",
+        "outcomes": [
+          "ok"
+        ]
+      },
+      "pick": {
+        "effect": "pure",
+        "outcomes": [
+          "ok",
+          "skip"
+        ]
+      }
+    },
+    "nodes": {
+      "a": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": [
+            "b",
+            "c"
+          ]
+        }
+      },
+      "b": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": "e"
+        }
+      },
+      "c": {
+        "kind": "activity",
+        "action": "pick",
+        "routes": {
+          "ok": "e",
+          "skip": "none"
+        }
+      },
+      "none": {
+        "kind": "drop"
+      },
+      "e": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": "done",
+          "unmet": "short"
+        }
+      },
+      "short": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": "done"
+        },
+        "input": {
+          "from": {
+            "$get": [
+              "from"
+            ]
+          },
+          "arrivals": {
+            "$get": [
+              "nodes",
+              "e",
+              "arrivals"
+            ]
+          }
+        }
+      },
+      "done": {
+        "kind": "complete"
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "type": "start",
+        "runId": "p30"
+      },
+      "expect": {
+        "status": "running"
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "a",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "ok"
+      },
+      "expect": {
+        "positions": [
+          "b",
+          "c"
+        ]
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "c",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "skip"
+      },
+      "expect": {
+        "status": "running",
+        "positions": [
+          "short"
+        ],
+        "commands": [
+          {
+            "type": "cancel",
+            "invocation": {
+              "node": "b",
+              "visit": 1
+            }
+          },
+          {
+            "type": "invoke",
+            "node": "short",
+            "visit": 1,
+            "attempt": 1,
+            "action": "step",
+            "input": {
+              "from": {
+                "node": "e",
+                "outcome": "unmet",
+                "output": null
+              },
+              "arrivals": {
+                "c": null
+              }
+            },
+            "params": null
+          }
+        ],
+        "nodes": {
+          "e": {
+            "visit": 0,
+            "outcome": "unmet",
+            "output": null,
+            "arrivals": {
+              "c": null
+            }
+          }
+        }
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "b",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "ok"
+      },
+      "expect": {
+        "status": "running",
+        "positions": [
+          "short"
+        ],
+        "commands": [],
+        "diagnostics": [
+          "result.stale"
+        ]
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "short",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "ok"
+      },
+      "expect": {
+        "status": "completed"
+      }
+    }
+  ]
+}

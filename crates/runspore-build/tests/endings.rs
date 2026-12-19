@@ -97,6 +97,46 @@ fn the_package_carries_the_endings() {
     assert_eq!(package["nodes"]["wait"].get("outcome"), None);
 }
 
+/// 0.3: a gather can be a named ending. `outcome` on the gather goes into the package
+/// beside its gather members, and the kernel accepts the package.
+#[test]
+fn a_gather_can_be_a_named_ending() {
+    let dot = r#"digraph "two-reviews" {
+  dialect = "runspore/0.3";
+  start   = "ask";
+
+  ask      [kind="await-signal"];
+  first    [kind="await-signal"];
+  second   [kind="await-signal"];
+  approved [kind="complete", outcome="approved", need="all"];
+
+  ask -> {first second};
+  {first second} -> approved;
+}
+"#;
+    let settings = json!({
+        "format": "runspore.workflow/0.3",
+        "outcomes": ["approved"],
+        "nodes": {
+            "ask": {"signal": "go"},
+            "first": {"signal": "first"},
+            "second": {"signal": "second"}
+        }
+    });
+    let checked = Folder::new(dot, &settings).check();
+    let built = checked
+        .built
+        .unwrap_or_else(|| panic!("not built: {}", checked.report.short()));
+    let package = built.package;
+    assert_eq!(package["outcomes"], json!(["approved"]));
+    assert_eq!(
+        package["nodes"]["ask"]["outcomes"],
+        json!({"ok": ["first", "second"]})
+    );
+    assert_eq!(package["nodes"]["approved"]["outcome"], json!("approved"));
+    assert_eq!(package["nodes"]["approved"]["need"], json!("all"));
+}
+
 /// A workflow with no endings builds the package it always did: no `outcomes`, no
 /// `outputSchemas`, no `outcome` on its complete step.
 #[test]

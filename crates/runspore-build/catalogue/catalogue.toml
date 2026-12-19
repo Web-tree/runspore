@@ -49,8 +49,8 @@ code = "dot.unknown-dialect"
 severity = "problem"
 title = '''Unknown dialect'''
 message = '''{file} is written in dialect {dialect}, which this spore does not know.'''
-fix = '''change it to "runspore/0.2", the dialect this spore reads.'''
-args = { dialect = "computed" }
+fix = '''change it to one of the dialects this spore reads: {dialects}.'''
+args = { dialect = "computed", dialects = "computed" }
 example = "dot.unknown-dialect"
 
 # ---------------------------------------------------------------------------
@@ -362,16 +362,17 @@ code = "settings.no-format"
 severity = "problem"
 title = '''No format'''
 message = '''{file} does not say its format.'''
-fix = '''add "format": "runspore.workflow/0.2".'''
+fix = '''add "format": {expected}.'''
+args = { expected = "computed" }
 example = "settings.no-format"
 
 [[code]]
 code = "settings.wrong-format"
 severity = "problem"
 title = '''Wrong format'''
-message = '''Format {format} does not agree with the dialect "runspore/0.2" of workflow.dot.'''
-fix = '''change it to "runspore.workflow/0.2".'''
-args = { format = "input" }
+message = '''Format {format} is not a format this spore reads.'''
+fix = '''change it to {expected}, the format of the dialect of workflow.dot.'''
+args = { format = "input", expected = "computed" }
 example = "settings.wrong-format"
 
 [[code]]
@@ -566,7 +567,7 @@ code = "node.from-dot"
 severity = "problem"
 title = '''Key that comes from workflow.dot'''
 message = '''{key} of step {step} comes from workflow.dot, not from {file}.'''
-fix = '''remove it; workflow.dot gives a step its kind, and its arrows give it its outcomes.'''
+fix = '''remove it; workflow.dot gives a step its kind, need and losers, and its arrows give it its outcomes and optional.'''
 args = { key = "key" }
 example = "node.from-dot"
 
@@ -1201,6 +1202,234 @@ fix = '''name an action the worker runs itself, such as a command.'''
 why = '''spore runs "onIntervention" itself when a run stops for a person, and nobody claims it there.'''
 args = { name = "input" }
 example = "on-intervention.external-action"
+
+# ---------------------------------------------------------------------------
+# Splits and gathers (dialect runspore/0.3): groups of steps beside an arrow, the
+# step where their branches meet, and the attributes need, losers and optional
+# ---------------------------------------------------------------------------
+
+[[code]]
+code = "dot.group-dialect"
+severity = "problem"
+title = '''Group of steps in an older dialect'''
+message = '''{file} draws a group of steps here, which dialect {dialect} does not have.'''
+fix = '''write dialect = {wanted} here and "format": {format} in settings.json; a group then starts its steps at the same time.'''
+why = '''a group beside an arrow starts several branches at once, which a workflow written for an older dialect never does, so spore does not guess.'''
+args = { dialect = "computed", wanted = "computed", format = "computed" }
+example = "dot.group-dialect"
+
+[[code]]
+code = "dot.group-too-small"
+severity = "problem"
+title = '''Group with fewer than two steps'''
+message = '''The group here in {file} has fewer than two steps, and a group starts two or more branches at once.'''
+fix = '''write the one step without braces, or add the steps that should start with it.'''
+example = "dot.group-too-small"
+
+[[code]]
+code = "dot.bad-attribute-value"
+severity = "problem"
+title = '''Attribute with a value it does not take'''
+message = '''Attribute {attribute}={value} in {file} has a value {attribute} does not take; it takes {takes}.'''
+fix = '''write one of {takes}.'''
+args = { attribute = "code", value = "computed", takes = "code" }
+example = "dot.bad-attribute-value"
+
+[[code]]
+code = "dot.attribute-conflict"
+severity = "problem"
+title = '''Two values for one attribute'''
+message = '''Step {step} has {attribute}={value} here, and {attribute}={other} on line {line}.'''
+fix = '''keep one.'''
+args = { attribute = "code", value = "computed", other = "computed", line = "computed" }
+example = "dot.attribute-conflict"
+
+[[code]]
+code = "dot.not-a-gather"
+severity = "problem"
+title = '''Attribute for a step where branches meet'''
+message = '''Step {step} has {attribute}, but it is not a step where the branches of a split meet.'''
+fix = '''remove it, or draw a group of steps {{a b}} before it so that their branches meet here.'''
+why = '''need, losers and optional say how a step waits for the branches of a split; spore finds that step from the arrows, so the attribute has no meaning anywhere else.'''
+args = { attribute = "code" }
+example = "dot.not-a-gather"
+
+[[code]]
+code = "dot.need-too-high"
+severity = "problem"
+title = '''need above the branches that arrive'''
+message = '''Step {step} has need={need}, and only {count} branches lead to it.'''
+fix = '''lower it to {count} or less, or write need="all".'''
+args = { need = "computed", count = "computed" }
+example = "dot.need-too-high"
+
+[[code]]
+code = "dot.optional-disagrees"
+severity = "problem"
+title = '''Arrows from one branch that disagree on optional'''
+message = '''The arrows from branch {branch} into step {step} do not agree: some have optional=true, and some, like {arrow}, do not.'''
+fix = '''mark all of them optional, or none; optional is about the branch, not one of its arrows.'''
+args = { branch = "computed", arrow = "code" }
+example = "dot.optional-disagrees"
+
+[[code]]
+code = "dot.branches-never-meet"
+severity = "problem"
+title = '''Branches that never meet'''
+message = '''The branches {branches} that start here from step {step} never all meet at one step.'''
+fix = '''draw every branch to one step where their results come together, before any other step they share.'''
+why = '''a step after a split reads each branch's result from the step where the branches meet; without one, the run would not know when to go on.'''
+args = { branches = "computed" }
+example = "dot.branches-never-meet"
+
+[[code]]
+code = "dot.arrow-crosses-branch"
+severity = "problem"
+title = '''Arrow that crosses a branch'''
+message = '''The arrow {arrow} in {file} crosses into or out of the branch that starts at {branch}, and branches run on their own until they meet.'''
+fix = '''keep each branch's arrows inside it; its last arrow goes to the step where the branches meet, to a "fail" step or to a "drop" step.'''
+args = { arrow = "code", branch = "computed" }
+example = "dot.arrow-crosses-branch"
+
+[[code]]
+code = "dot.arrow-into-gather"
+severity = "problem"
+title = '''Arrow into a meeting step from outside its branches'''
+message = '''The arrow {arrow} in {file} goes into step {gather}, where the branches of the split at step {split} meet, from outside those branches.'''
+fix = '''only the branches lead there; draw this arrow to another step.'''
+args = { arrow = "code", gather = "computed", split = "computed" }
+example = "dot.arrow-into-gather"
+
+[[code]]
+code = "dot.complete-in-branch"
+severity = "problem"
+title = '''Step that completes the run inside a branch'''
+message = '''Step {step} completes the run inside the branch that starts at {branch}, while other branches may still be running.'''
+fix = '''lead the branch to the step where the branches meet, and complete the run after it; to end just this branch, use a "drop" step.'''
+args = { branch = "computed" }
+example = "dot.complete-in-branch"
+
+[[code]]
+code = "dot.start-in-branch"
+severity = "problem"
+title = '''First step inside a split'''
+message = '''{file} starts the run at step {start}, which is inside the branches of a split or where they meet, and a run starts before any split.'''
+fix = '''start at a step before the split.'''
+args = { start = "computed" }
+example = "dot.start-in-branch"
+
+[[code]]
+code = "dot.unmet-arrow"
+severity = "problem"
+title = '''Arrow for unmet that can never be taken'''
+message = '''Step {step} has an arrow for the outcome "unmet", and it can never be left without the arrivals it needs.'''
+fix = '''remove the arrow; "unmet" is for a step where branches meet when a branch it needs can end at a "drop" step.'''
+example = "dot.unmet-arrow"
+
+[[code]]
+code = "dot.gather-can-miss"
+severity = "problem"
+title = '''Meeting step that can be left without what it needs'''
+message = '''Step {step} can be left without the arrivals it needs, because a branch it waits for can end at a "drop" step.'''
+fix = '''draw an arrow for the outcome "unmet" to the step that handles it, for example   {arrow}'''
+args = { arrow = "code" }
+example = "dot.gather-can-miss"
+
+[[code]]
+code = "dot.end-can-miss"
+severity = "problem"
+title = '''End step that can be left without what it needs'''
+message = '''Step {step} ends the run where the branches meet, and can be left without the arrivals it needs, because a branch it waits for can end at a "drop" step.'''
+fix = '''mark the arrows of that branch optional=true, or put a step before it that draws an arrow for "unmet".'''
+example = "dot.end-can-miss"
+
+[[code]]
+code = "dot.optional-with-need"
+severity = "problem"
+title = '''optional beside a need below all'''
+message = '''Step {step} has need={need} and an optional branch, and optional only goes with waiting for every branch.'''
+fix = '''remove need, or remove optional=true from the arrows into {step}.'''
+args = { need = "computed" }
+example = "dot.optional-with-need"
+
+[[code]]
+code = "dot.all-optional"
+severity = "problem"
+title = '''Every branch optional'''
+message = '''Every branch into step {step} is optional, so it could start with no arrival at all.'''
+fix = '''leave at least one branch without optional=true.'''
+example = "dot.all-optional"
+
+[[code]]
+code = "dot.shared-signal"
+severity = "problem"
+title = '''Two branches waiting for one signal'''
+message = '''Steps {other} and {step} wait for the same signal {signal} in two branches that run at the same time, so either could take a signal meant for the other.'''
+fix = '''give each branch its own signal name.'''
+args = { other = "computed", signal = "computed" }
+example = "dot.shared-signal"
+
+[[code]]
+code = "dot.losers-stop-unsafe"
+severity = "problem"
+title = '''Stopping a branch that must not be interrupted'''
+message = '''Step {step} stops the branches it no longer needs once it has enough arrivals, and step {other} in one of them runs {action_name}, an unsafe action that must not be interrupted.'''
+fix = '''let it wait for every branch instead:   {line}'''
+args = { other = "computed", action_name = "computed", line = "code" }
+example = "dot.losers-stop-unsafe"
+
+[[code]]
+code = "dot.two-splits-one-gather"
+severity = "problem"
+title = '''Step where two splits meet'''
+message = '''Step {step} is where the branches of more than one split meet: the splits at steps {splits}.'''
+fix = '''give each split its own step where its branches meet.'''
+args = { splits = "computed" }
+example = "dot.two-splits-one-gather"
+
+[[code]]
+code = "dot.drop-outside-branch"
+severity = "problem"
+title = '''Drop step outside a branch'''
+message = '''The arrow {arrow} in {file} ends at the "drop" step {drop} from a step that is in no branch, and a "drop" step only ends a branch.'''
+fix = '''draw it to a "complete" or "fail" step, which ends the run.'''
+args = { arrow = "code", drop = "computed" }
+example = "dot.drop-outside-branch"
+
+[[code]]
+code = "dot.drop-start"
+severity = "problem"
+title = '''Run that starts at a drop step'''
+message = '''{file} starts the run at step {start}, a "drop" step, which only ends a branch and is never entered.'''
+fix = '''start at the step the run begins with.'''
+args = { start = "computed" }
+example = "dot.drop-start"
+
+[[code]]
+code = "mapping.other-branch"
+severity = "problem"
+title = '''Reading a step of another branch'''
+message = '''Step {step} reads step {other}, which runs in another branch at the same time and may not have run yet.'''
+fix = '''read it after the branches meet, from the step where they meet or a later one.'''
+args = { other = "computed" }
+example = "mapping.other-branch"
+
+[[code]]
+code = "mapping.arrivals-not-gather"
+severity = "problem"
+title = '''arrivals read where no branches meet'''
+message = '''Step {step} reads "arrivals", and it is not a step where the branches of a split meet.'''
+fix = '''read "nodes" instead, or draw a group of steps before it so that their branches meet here.'''
+example = "mapping.arrivals-not-gather"
+
+[[code]]
+code = "settings.format-mismatch"
+severity = "problem"
+title = '''Format of another version'''
+message = '''Format {format} belongs to another version than the dialect {dialect} of workflow.dot.'''
+fix = '''change it to {expected}.'''
+args = { format = "input", dialect = "computed", expected = "computed" }
+example = "settings.format-mismatch"
 
 # ---------------------------------------------------------------------------
 # spore itself
