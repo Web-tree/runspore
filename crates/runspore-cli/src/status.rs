@@ -726,8 +726,9 @@ impl<'a> Stands<'a> {
         let due = shown.arrival.since_ms.max(stored.map(|i| i.not_before_ms));
         let claimed = stored.map(|i| i.status == InvocationStatus::Running);
         // A worker's try whose program, worker or lease is gone; an async step's hold
-        // is the `step`'s to show.
-        let cut = shown.needs.cut_off.as_ref();
+        // is the `step`'s to show. With several positions (0.3), this one's own try.
+        let cut = position_cut(shown.needs.cut_off.as_ref(), stored, shown.now_ms);
+        let cut = cut.as_ref();
         let state = match (claimed, due) {
             (Some(true), _) if cut.is_some() => TryState::CutOff,
             (Some(true), _) => TryState::Started,
@@ -775,6 +776,18 @@ impl<'a> Stands<'a> {
             for_ms,
         })
     }
+}
+
+/// The cut-off of one position's try: the run's `cut_off` says whether any try of the
+/// run is cut off (none while its step is held outside the worker), and with several
+/// positions it may be another branch's, so the try `stored` is looked at itself.
+fn position_cut(
+    run_cut: Option<&CutOff>,
+    stored: Option<&InvocationView>,
+    now_ms: u64,
+) -> Option<CutOff> {
+    run_cut?;
+    runspore_host::cut_off(stored?, now_ms)
 }
 
 /// Why a cut-off try's program does not run: `pid 31295 is gone`.
@@ -1382,4 +1395,47 @@ pub fn elsewhere_progress_json(slot: &HeldSlot, now_ms: u64) -> Value {
     json!({"atMs": now_ms.to_string(), "runId": slot.key.run, "startKey": slot.start_key,
            "change": "running-elsewhere", "nodeId": slot.node_id, "attempt": slot.attempt,
            "worker": slot.worker, "pid": slot.pid, "forMs": lasted})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use runspore_host::CutOffReason;
+
+    fn running_try(id: &str, lease_until_ms: u64) -> InvocationView {
+        InvocationView {
+            invocation_id: id.into(),
+            node_id: id.into(),
+            action_id: "work".into(),
+            status: InvocationStatus::Running,
+            attempt_number: 1,
+            not_before_ms: 0,
+            lease_until_ms: Some(lease_until_ms),
+            owner: None,
+            process: None,
+            attempt: None,
+            holder: None,
+            deadline_ms: None,
+            claimed_at_ms: Some(0),
+            input: Vec::new(),
+            params: None,
+            candidate: None,
+            candidate_at_ms: None,
+        }
+    }
+
+    /// One branch's try is cut off and its sibling's is not: each position shows its
+    /// own, not the run's first cut-off.
+    #[test]
+    fn a_cut_off_belongs_to_its_own_position() {
+        let now = 10_000;
+        let dead = running_try("b", 5_000);
+        let live = running_try("c", 60_000);
+        let run_cut = runspore_host::cut_off(&dead, now);
+        assert!(run_cut.is_some());
+        let mine = position_cut(run_cut.as_ref(), Some(&dead), now);
+        assert_eq!(mine.map(|c| c.reason), Some(CutOffReason::LeaseExpired));
+        assert!(position_cut(run_cut.as_ref(), Some(&live), now).is_none());
+        assert!(position_cut(None, Some(&dead), now).is_none());
+    }
 }

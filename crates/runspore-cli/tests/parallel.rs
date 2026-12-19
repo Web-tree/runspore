@@ -543,3 +543,35 @@ fn a_cancel_stays_shown_while_its_unsafe_step_needs_resolving() {
     let (_, events) = json(&dir, &["events", &run]);
     assert_eq!(events["cancel"]["reason"], "changed my mind", "{events}");
 }
+
+/// A quarantined 0.3 run takes no turn, so a cancel event would never be consumed: it
+/// is cancelled in the store instead, which lifts the quarantine and ends the run.
+#[test]
+fn a_quarantined_run_is_cancelled_at_once() {
+    let dir = folder(
+        "parallel-cancel-quarantined",
+        TWO_SIGNALS,
+        &two_signals_settings(),
+    );
+    let (code, parked) = json(&dir, &["run", "wf", "--key", "k"]);
+    assert_eq!(code, Some(3), "{parked}");
+    let run = parked["runId"].as_str().unwrap().to_string();
+    let db = rusqlite::Connection::open(dir.file("runspore.db")).unwrap();
+    db.execute("DELETE FROM artifacts", []).unwrap();
+    json(&dir, &["signal", &run, "lint", "--outcome", "clean"]);
+    json(&dir, &["continue", &run]);
+    let (_, status) = json(&dir, &["status", &run, "--no-probe"]);
+    assert!(
+        status["quarantine"].is_object(),
+        "not quarantined: {status}"
+    );
+
+    let (code, cancelled) = json(&dir, &["cancel", &run, "--reason", "abandoned"]);
+    assert_eq!(code, Some(0), "{cancelled}");
+    assert_eq!(cancelled["disposition"], "applied", "{cancelled}");
+    assert_eq!(cancelled["status"], "cancelled", "{cancelled}");
+    let (_, status) = json(&dir, &["status", &run, "--no-probe"]);
+    assert_eq!(status["status"], "cancelled", "{status}");
+    assert_eq!(status["quarantine"], Value::Null, "{status}");
+    assert_eq!(status["cancel"]["reason"], "abandoned", "{status}");
+}

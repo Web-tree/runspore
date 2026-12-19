@@ -40,7 +40,7 @@ marked **0.2** below are new since 0.1.
 | `signal <runId> <name> [--outcome <o>] [--data <json>] [--id <messageId>]` | Delivers a signal. A missing ID is generated; repeating an ID is a no-op |
 | `resolve <runId> [<invocationId>] (--complete <outcome> [--output <json>] \| --retry \| --fail <message>) [--id <requestId>]` | Answers a stuck step, or an invocation whose outcome is unknown. Without an invocation ID it answers the run's outstanding invocation; a run with none exits 2 (`run.no-invocation`). **0.3:** a run with several steps waiting for a person exits 2 (`run.several-invocations`, details `{"runId", "invocations"}`) until one is named |
 | `release <runId>` | Lifts a quarantine |
-| `cancel <runId> [--reason <text>] [--id <requestId>]` | **0.2.** Ends an unfinished run as `cancelled`, stops its running command and runs its held step's stop (§Cancelling a run). **0.3:** a kernel event, which lets a step that must not be interrupted finish first |
+| `cancel <runId> [--reason <text>] [--id <requestId>]` | **0.2.** Ends an unfinished run as `cancelled`, stops its running command and runs its held step's stop (§Cancelling a run). **0.3:** a kernel event, which lets a step that must not be interrupted finish first; a quarantined run, which takes no turn, is cancelled in the store as before |
 | `step claim [<runId>] [--actor <label>] [--holder <json>]` | **0.2.** Claims a ready external step and prints what the actor needs (§Steps outside the worker) |
 | `step renew <token>` | **0.2.** Extends the claimed attempt's lease, never past its deadline |
 | `step complete <token> --outcome <o> [--output <json>]` | **0.2.** Reports the step done with an outcome |

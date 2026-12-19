@@ -63,6 +63,12 @@ impl Engine {
                 format!("run {} does not exist", key.run),
             ))
         })?;
+        // A quarantined run takes no turn until it is released, so a cancel event would
+        // wait unconsumed: it is cancelled in the store, as a run of an older document
+        // is, which lifts the quarantine and expires its attempts.
+        if view.quarantine.is_some() {
+            return self.cancel_in_store(key, request_id, reason).await;
+        }
         let package = inner.package(&view.package_digest).await?;
         if !package.cancels_by_event() {
             return self.cancel_in_store(key, request_id, reason).await;

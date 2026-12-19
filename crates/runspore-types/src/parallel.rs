@@ -689,8 +689,20 @@ pub fn check(
                         branch: branch.clone(),
                     });
                 }
-                // P11: no reading across regions.
+                // P11: no reading across regions. `nodes` alone is every node's record,
+                // another region's among them.
                 for path in read_paths(node) {
+                    if let [root] = path {
+                        if root.as_str() == Some("nodes") {
+                            if let Some(other) = split.targets.iter().find(|t| *t != branch) {
+                                broken.push(V::ReadsOtherRegion {
+                                    node: id.clone(),
+                                    other: other.clone(),
+                                });
+                            }
+                        }
+                        continue;
+                    }
                     let [root, other, ..] = path else {
                         continue;
                     };
