@@ -151,3 +151,5 @@ case ":$PATH:" in
 	;;
 *) echo "warning: $dir is not on PATH; add it, for example: export PATH=\"$dir:\$PATH\"" ;;
 esac
+
+# ci validation
