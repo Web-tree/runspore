@@ -985,6 +985,12 @@ impl<'a> Machine<'a> {
             let Some((target, _)) = self.graph.node(target) else {
                 return Err(failure::invariant("a split target names no node"));
             };
+            // An earlier target can reach the gather at once (an await-signal that
+            // takes a buffered signal), and a gather that decides discards the branches
+            // still open: this one is a loser before it was entered.
+            if self.index(&who).is_none() {
+                continue;
+            }
             if let Flow::Fail(error) = self.enter(&who, target, Some(source), None)? {
                 self.state = saved.0;
                 self.commands.truncate(saved.1);
@@ -1293,14 +1299,11 @@ impl<'a> Machine<'a> {
         if kept.is_empty() {
             self.end(end);
         } else {
-            // The kept positions belong to no split any more: the run is ending, and
-            // no gather will decide again.
-            for branch in &mut kept {
-                branch.split = None;
-                branch.branch = None;
-            }
+            // No gather decides again, but the kept positions keep their split and
+            // branch, and the split instances stay until `end`: that pair is how a
+            // result finds its position (`index`), and two kept positions must not
+            // look alike.
             self.state.positions = kept;
-            self.state.splits.clear();
             self.state.pending = Some(end);
         }
         Ok(())

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::Dir;
 use nix::errno::Errno;
-use nix::sys::signal::kill;
+use nix::sys::signal::{kill, Signal};
 use nix::unistd::Pid;
 use serde_json::{json, Value};
 
@@ -511,4 +511,35 @@ fn a_cancel_lets_an_unsafe_step_finish_first() {
     let (_, status) = json(&dir, &["status", &run]);
     assert_eq!(status["status"], "cancelled");
     assert_eq!(status["pending"], Value::Null);
+}
+
+/// A cancelled run whose unsafe step then dies with its result unknown needs a person,
+/// and `status` still shows the cancel: its reason, time and request ID.
+#[test]
+fn a_cancel_stays_shown_while_its_unsafe_step_needs_resolving() {
+    let settings = unsafe_step_settings(json!(["/bin/sh", "-c", "echo $$ > pid; sleep 60"]));
+    let dir = folder("parallel-stopping-unknown", UNSAFE_STEP, &settings);
+    let child = dir.spawn(&args(&["--json", "run", "wf", "--key", "charge"]));
+    let pid: i32 = wait_for(&dir, "pid").trim().parse().unwrap();
+    let (_, listed) = json(&dir, &["list"]);
+    let run = listed["runs"][0]["runId"].as_str().unwrap().to_string();
+
+    let (code, cancelled) = json(&dir, &["cancel", &run, "--reason", "changed my mind"]);
+    assert_eq!(code, Some(0), "{cancelled}");
+    assert_eq!(cancelled["status"], "stopping", "{cancelled}");
+    kill(Pid::from_raw(pid), Signal::SIGKILL).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let (_, status) = json(&dir, &["status", &run, "--no-probe"]);
+    assert_eq!(status["status"], "needs-intervention", "{status}");
+    assert_eq!(status["pending"]["status"], "cancelled", "{status}");
+    assert_eq!(status["cancel"]["reason"], "changed my mind", "{status}");
+    let (_, events) = json(&dir, &["events", &run]);
+    assert_eq!(events["cancel"]["reason"], "changed my mind", "{events}");
 }

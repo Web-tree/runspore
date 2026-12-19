@@ -168,11 +168,14 @@ impl Engine {
         if let Some(cancel) = &view.cancel {
             return Ok(Some(cancel.clone()));
         }
-        // Only a cancelled or stopping run, or one with an event still pending, can
-        // hold a cancel event; a run of an older document never does.
+        // Only a cancelled or stopping run, one that waits to end (an unsafe step
+        // whose result is unknown keeps it `needs-intervention`), or one with an event
+        // still pending, can hold a cancel event; a run of an older document never
+        // does.
         let may = view.status == RunStatus::Cancelled.as_str()
             || view.status == RunStatus::Stopping.as_str()
-            || view.applied_sequence + 1 < view.next_sequence;
+            || view.state().is_some_and(|s| s.pending.is_some())
+            || view.pending();
         if !may {
             return Ok(None);
         }

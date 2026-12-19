@@ -32,12 +32,20 @@ const KNOWN: &[(&str, &str)] = &[(
     "expects two codes at once; the kernel reports the first violation only",
 )];
 
+/// The SWL fixtures, copied from the standard and never edited here.
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/swl/fixtures")
 }
 
-fn files(kind: &str) -> Vec<PathBuf> {
-    let dir = fixtures().join(kind);
+/// Runspore's own fixtures in the same format: regressions the SWL suite does not
+/// cover, or that need what only Runspore has (buffered signals, a `default` beside
+/// `$get`). Candidates for the standard where they are portable.
+fn own_fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+fn files(root: &Path, kind: &str) -> Vec<PathBuf> {
+    let dir = root.join(kind);
     let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| entry.expect("directory entry").path())
@@ -76,11 +84,10 @@ struct Report {
     skipped: Vec<(String, String)>,
 }
 
-/// One test, so the report is printed once and read as a whole.
-#[test]
-fn swl_fixtures_hold() {
+/// Runs every `definition` and `trace` fixture under `root`.
+fn run(root: &Path) -> Report {
     let mut report = Report::default();
-    for path in files("definition") {
+    for path in files(root, "definition") {
         let fixture = load(&path);
         let name = name_of(&path);
         if !claims(&fixture) {
@@ -94,7 +101,7 @@ fn swl_fixtures_hold() {
             Err(why) => report.failed.push((name, why)),
         }
     }
-    for path in files("trace") {
+    for path in files(root, "trace") {
         let fixture = load(&path);
         let name = name_of(&path);
         if !claims(&fixture) {
@@ -116,7 +123,33 @@ fn swl_fixtures_hold() {
             }
         }
     }
-    for path in files("dot") {
+    report
+}
+
+/// Runspore's own fixtures: every one must pass.
+#[test]
+fn own_fixtures_hold() {
+    let report = run(&own_fixtures());
+    println!(
+        "Runspore fixtures: {} passed, {} failed, {} skipped",
+        report.passed.len(),
+        report.failed.len(),
+        report.skipped.len()
+    );
+    assert!(report.skipped.is_empty(), "skipped: {:#?}", report.skipped);
+    assert!(
+        report.failed.is_empty(),
+        "fixtures failed: {:#?}",
+        report.failed
+    );
+    assert!(!report.passed.is_empty(), "no fixtures found");
+}
+
+/// One test, so the report is printed once and read as a whole.
+#[test]
+fn swl_fixtures_hold() {
+    let mut report = run(&fixtures());
+    for path in files(&fixtures(), "dot") {
         report.skipped.push((
             name_of(&path),
             "SWL-DOT is read by the build, not the kernel; see runspore-build".into(),

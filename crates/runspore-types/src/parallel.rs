@@ -396,7 +396,8 @@ fn reach_region(nodes: &Nodes, from: &str, blocked: &[&str]) -> BTreeSet<String>
     reached
 }
 
-/// Every `$get` path in a mapping, outside `$literal`.
+/// Every `$get` path in a mapping, outside `$literal`. A `$get` may have a `default`
+/// beside it (0.2 and later), which is a literal fallback, not a mapping.
 fn paths<'v>(value: &'v Value, out: &mut Vec<&'v [Value]>) {
     match value {
         Value::Array(items) => items.iter().for_each(|item| paths(item, out)),
@@ -404,8 +405,8 @@ fn paths<'v>(value: &'v Value, out: &mut Vec<&'v [Value]>) {
             if map.len() == 1 && map.contains_key("$literal") {
                 return;
             }
-            match (map.len(), map.get("$get")) {
-                (1, Some(Value::Array(steps))) => out.push(steps),
+            match map.get("$get") {
+                Some(Value::Array(steps)) => out.push(steps),
                 _ => map.values().for_each(|member| paths(member, out)),
             }
         }
