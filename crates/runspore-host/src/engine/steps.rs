@@ -279,10 +279,16 @@ impl Engine {
     /// (spec/host.md §2, Waiting on a step, The handshake): an external step, ready or
     /// held, or an async command's held attempt.
     pub async fn async_step(&self, view: &RunView) -> Result<Option<AsyncStep>, HostError> {
-        let state = view.state();
         // With several positions (0.3), the first scheduled invocation that is an
         // async step is the step shown and claimed; the next one follows it.
-        let scheduled: Vec<InvocationState> = state
+        Ok(self.open_steps(view).await?.0.into_iter().next())
+    }
+
+    /// Every scheduled invocation of the run that is an async step, in position order,
+    /// and whether another scheduled invocation is a step a worker runs.
+    async fn open_steps(&self, view: &RunView) -> Result<(Vec<AsyncStep>, bool), HostError> {
+        let scheduled: Vec<InvocationState> = view
+            .state()
             .map(|s| {
                 s.invocations()
                     .filter(|i| i.state == InvocationPhase::Scheduled)
@@ -291,12 +297,14 @@ impl Engine {
             })
             .unwrap_or_default();
         let package = self.inner.package(&view.package_digest).await?;
+        let (mut steps, mut worker_step) = (Vec::new(), false);
         for scheduled in scheduled {
-            if let Some(step) = self.async_step_of(view, &package, &scheduled).await? {
-                return Ok(Some(step));
+            match self.async_step_of(view, &package, &scheduled).await? {
+                Some(step) => steps.push(step),
+                None => worker_step = true,
             }
         }
-        Ok(None)
+        Ok((steps, worker_step))
     }
 
     /// The async step `scheduled` is, if it is one (see `async_step`).
@@ -465,7 +473,8 @@ impl Engine {
     /// What the run needs (spec/cli.md, What a run needs), with the async step it is at
     /// and its cut-off try. `runs` are where to look for the runs it started.
     pub async fn needs(&self, view: &RunView, runs: &[RunView]) -> Result<Needs, HostError> {
-        let step = self.async_step(view).await?;
+        let (steps, worker_step) = self.open_steps(view).await?;
+        let deciding = crate::needs::deciding(&steps, worker_step).cloned();
         let child_unfinished = runs.iter().any(|run| {
             !run.ended()
                 && run
@@ -474,19 +483,20 @@ impl Engine {
                     .is_some_and(|p| p.run_id == view.key.run)
         });
         // A try held outside the worker is never cut off: its probe and its lease say.
-        let cut_off = match step.is_none() && !view.ended() {
+        let cut_off = match deciding.is_none() && !view.ended() {
             true => self.cut_off_try(view).await?,
             false => None,
         };
         let facts = Facts {
-            step: step.as_ref(),
+            step: deciding.as_ref(),
             cut_off: cut_off.is_some(),
             child_unfinished,
         };
         Ok(Needs {
             need: need(view, &facts),
             cut_off,
-            step,
+            // The step that explains the need, else the first one, to show.
+            step: deciding.or_else(|| steps.into_iter().next()),
         })
     }
 

@@ -727,7 +727,7 @@ impl<'a> Stands<'a> {
         let claimed = stored.map(|i| i.status == InvocationStatus::Running);
         // A worker's try whose program, worker or lease is gone; an async step's hold
         // is the `step`'s to show. With several positions (0.3), this one's own try.
-        let cut = position_cut(shown.needs.cut_off.as_ref(), stored, shown.now_ms);
+        let cut = position_cut(stored, shown.now_ms);
         let cut = cut.as_ref();
         let state = match (claimed, due) {
             (Some(true), _) if cut.is_some() => TryState::CutOff,
@@ -778,15 +778,10 @@ impl<'a> Stands<'a> {
     }
 }
 
-/// The cut-off of one position's try: the run's `cut_off` says whether any try of the
-/// run is cut off (none while its step is held outside the worker), and with several
-/// positions it may be another branch's, so the try `stored` is looked at itself.
-fn position_cut(
-    run_cut: Option<&CutOff>,
-    stored: Option<&InvocationView>,
-    now_ms: u64,
-) -> Option<CutOff> {
-    run_cut?;
+/// The cut-off of one position's try, looked at by itself: the run's `cut_off` is the
+/// first cut-off try anywhere, and none while another branch is an async step. A try
+/// held outside the worker is never cut off (`runspore_host::cut_off`).
+fn position_cut(stored: Option<&InvocationView>, now_ms: u64) -> Option<CutOff> {
     runspore_host::cut_off(stored?, now_ms)
 }
 
@@ -1431,11 +1426,15 @@ mod tests {
         let now = 10_000;
         let dead = running_try("b", 5_000);
         let live = running_try("c", 60_000);
-        let run_cut = runspore_host::cut_off(&dead, now);
-        assert!(run_cut.is_some());
-        let mine = position_cut(run_cut.as_ref(), Some(&dead), now);
+        let mine = position_cut(Some(&dead), now);
         assert_eq!(mine.map(|c| c.reason), Some(CutOffReason::LeaseExpired));
-        assert!(position_cut(run_cut.as_ref(), Some(&live), now).is_none());
-        assert!(position_cut(None, Some(&dead), now).is_none());
+        assert!(position_cut(Some(&live), now).is_none());
+        // Whatever another branch is: no run-level answer hides a dead try.
+        let mut held = running_try("d", 5_000);
+        held.deadline_ms = Some(90_000);
+        assert!(
+            position_cut(Some(&held), now).is_none(),
+            "held outside the worker"
+        );
     }
 }

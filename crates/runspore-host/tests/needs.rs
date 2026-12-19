@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use runspore_host::needs::{need, Facts, Need};
+use runspore_host::needs::{deciding, need, Facts, Need};
 use runspore_host::{AsyncStep, StepState};
 use runspore_types::store::{Quarantine, RunKey, RunView};
 
@@ -212,4 +212,37 @@ fn each_need_reads_as_the_spec_names_it() {
         serde_json::to_value(Need::ExternalReady).unwrap(),
         "external-ready"
     );
+}
+
+/// 0.3: with several branches open, the run waits on the outside only when no branch
+/// moves without it. A step a worker runs keeps it working; a held step the engine
+/// follows wins over an external step nobody holds; else the first step decides.
+#[test]
+fn the_step_that_decides_is_the_one_the_engine_still_moves() {
+    let ready = step(StepState::Ready);
+    let held = AsyncStep {
+        kind: "command".into(),
+        node_id: "build".into(),
+        ..step(StepState::Held)
+    };
+    let waiting = AsyncStep {
+        waits: Some("approve the change".into()),
+        ..held.clone()
+    };
+    let both = [ready.clone(), held.clone()];
+    assert_eq!(
+        deciding(&both, true),
+        None,
+        "a worker step keeps the run working"
+    );
+    assert_eq!(deciding(&both, false), Some(&held));
+    let facts = Facts {
+        step: deciding(&both, false),
+        ..alone()
+    };
+    assert_eq!(need(&run("running"), &facts), Some(Need::Held));
+    // A held step whose holder waits on a person moves no more than the external one.
+    let stalled = [ready.clone(), waiting];
+    assert_eq!(deciding(&stalled, false), Some(&ready));
+    assert_eq!(deciding(&[], false), None);
 }
