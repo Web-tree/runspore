@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.0](https://github.com/Web-tree/runspore/compare/v0.13.0...v0.14.0) (2026-12-19)
+
+
+### Features
+
+* workflow actions in the build, a step whose action is a child workflow ([#399](https://github.com/Web-tree/runspore/issues/399)) ([1daa6e3](https://github.com/Web-tree/runspore/commit/1daa6e3d870bf4ac9614ef148e36324c4e9ebb80))
+* workflow endings, named outcomes and an output schema per outcome ([#392](https://github.com/Web-tree/runspore/issues/392)) ([3e87e39](https://github.com/Web-tree/runspore/commit/3e87e39facb17e9f2cd096a4fea730b91b5bf355)), refs [#386](https://github.com/Web-tree/runspore/issues/386)
+
 ## [0.13.0](https://github.com/Web-tree/runspore/compare/v0.12.1...v0.13.0) (2026-12-18)
 
 
