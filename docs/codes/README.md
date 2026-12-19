@@ -9,6 +9,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`action.bad-name`](action.bad-name.md) | problem | Action name with other characters |
 | [`action.bad-outcome`](action.bad-outcome.md) | problem | Not an outcome name |
 | [`action.component-unsupported`](action.component-unsupported.md) | problem | Component program |
+| [`action.effect-weaker-than-child`](action.effect-weaker-than-child.md) | problem | Workflow action that is not unsafe, running an unsafe action |
 | [`action.lease-too-long`](action.lease-too-long.md) | problem | Lease not shorter than the deadline |
 | [`action.no-effect`](action.no-effect.md) | problem | Missing "effect" |
 | [`action.no-kind`](action.no-kind.md) | problem | Missing "kind" |
@@ -20,7 +21,9 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`action.unknown-effect`](action.unknown-effect.md) | problem | Unknown effect |
 | [`action.unknown-function`](action.unknown-function.md) | problem | Unknown native function |
 | [`action.unknown-kind`](action.unknown-kind.md) | problem | Unknown kind of action |
+| [`action.unknown-workflow`](action.unknown-workflow.md) | problem | Workflow action naming no child workflow |
 | [`action.unsupported-effect`](action.unsupported-effect.md) | problem | Effect this spore cannot run |
+| [`action.workflow-member`](action.workflow-member.md) | problem | Key a workflow action takes from its child |
 | [`command.argv-spaces`](command.argv-spaces.md) | warning | Program name with spaces |
 | [`command.bad-exit-code`](command.bad-exit-code.md) | problem | Not an exit code |
 | [`command.cwd-not-pointer`](command.cwd-not-pointer.md) | problem | Working folder from input not a JSON Pointer |
@@ -43,6 +46,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`dot.kind-conflict`](dot.kind-conflict.md) | problem | Two kinds for one step |
 | [`dot.misplaced-attribute`](dot.misplaced-attribute.md) | problem | Attribute in the wrong place |
 | [`dot.missing-arrow`](dot.missing-arrow.md) | problem | Missing arrow |
+| [`dot.missing-child-arrow`](dot.missing-child-arrow.md) | problem | Missing arrow for an ending of a child workflow |
 | [`dot.missing-outcome-arrow`](dot.missing-outcome-arrow.md) | problem | Missing arrow |
 | [`dot.no-arrows`](dot.no-arrows.md) | problem | Signal step with no arrows |
 | [`dot.no-dialect`](dot.no-dialect.md) | problem | No dialect line |
@@ -62,6 +66,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`dot.unclosed`](dot.unclosed.md) | problem | Never closed |
 | [`dot.undeclared-outcome`](dot.undeclared-outcome.md) | problem | Arrow for an outcome the action does not have |
 | [`dot.unknown-attribute`](dot.unknown-attribute.md) | problem | Unknown attribute |
+| [`dot.unknown-child-outcome`](dot.unknown-child-outcome.md) | problem | Arrow for an outcome the child workflow does not end with |
 | [`dot.unknown-dialect`](dot.unknown-dialect.md) | problem | Unknown dialect |
 | [`dot.unknown-kind`](dot.unknown-kind.md) | problem | Unknown kind |
 | [`dot.unknown-start`](dot.unknown-start.md) | problem | Unknown first step |
@@ -94,6 +99,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`node.limit-too-high`](node.limit-too-high.md) | problem | Loop limit too high |
 | [`node.limit-unknown-outcome`](node.limit-unknown-outcome.md) | problem | Loop limit for an outcome with no arrow |
 | [`node.missing-field`](node.missing-field.md) | problem | Step without what its kind needs |
+| [`node.params-for-workflow`](node.params-for-workflow.md) | problem | Params for a step that runs a workflow |
 | [`node.schema-reserved-outcome`](node.schema-reserved-outcome.md) | problem | Schema for an outcome with no output |
 | [`node.schema-unknown-outcome`](node.schema-unknown-outcome.md) | problem | Schema for an outcome the step does not have |
 | [`node.signal-schemas-differ`](node.signal-schemas-differ.md) | problem | One signal, two schemas |
@@ -132,6 +138,9 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`spore.missed-check`](spore.missed-check.md) | problem | spore missed a check |
 | [`spore.unworded-shape`](spore.unworded-shape.md) | problem | spore has no words for a shape problem |
 | [`workflow.bad-outcome`](workflow.bad-outcome.md) | problem | Workflow outcome that is not an outcome name |
+| [`workflow.child-name-mismatch`](workflow.child-name-mismatch.md) | problem | Child workflow named other than its folder |
+| [`workflow.cycle`](workflow.cycle.md) | problem | Workflow that runs itself |
+| [`workflow.nested-workflows`](workflow.nested-workflows.md) | problem | Child workflow with children of its own |
 | [`workflow.no-outcomes`](workflow.no-outcomes.md) | problem | Workflow with an empty "outcomes" |
 | [`workflow.repeated-outcome`](workflow.repeated-outcome.md) | problem | Workflow outcome listed twice |
 | [`workflow.reserved-outcome`](workflow.reserved-outcome.md) | problem | Workflow outcome spore keeps for itself |
@@ -140,3 +149,4 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`workflow.schema-unknown-outcome`](workflow.schema-unknown-outcome.md) | problem | Schema for an outcome the workflow does not end with |
 | [`workflow.undeclared-outcome`](workflow.undeclared-outcome.md) | problem | Complete step ending with an outcome the workflow does not list |
 | [`workflow.unended-outcome`](workflow.unended-outcome.md) | problem | Workflow outcome no complete step ends with |
+| [`workflow.unused-child`](workflow.unused-child.md) | problem | Child workflow that nothing runs |

@@ -45,6 +45,7 @@ The rules marked 0.2 so far:
 | Every node is reachable from `start`, and an end from every node | §2 (W14, W15) | documents in format `runspore.workflow/0.2`, under either semantics |
 | Activity nodes may carry `params`; the operators `$if`, `$uuid`, `$json`, `$join` | §2 (W01, W10), §4, §7.4 | documents in format `runspore.workflow/0.2`, under either semantics |
 | Named endings: `outcomes` and `outputSchemas` at top level, `outcome` on a `complete` node, the state's `outcome`, the check of a run's output | §2 (W01, W16), §3, §7.4 | documents in format `runspore.workflow/0.2`, under either semantics |
+| Workflow actions: actions of kind `workflow` and their derived contract, the root's `workflows` | §2 (W01, W07, W17) | documents in format `runspore.workflow/0.2`, under either semantics |
 
 ## 1. Canonical data
 
@@ -97,13 +98,15 @@ bytes are the package; `digest::package` of them is the package digest.
 From an action the kernel reads `outcomes` (default `["ok"]`), `effect` (required), and
 `retry` (default one attempt). It ignores every other action field. A package built
 from a workflow folder states three attempts for a repeatable action that sets none
-([dot.md](dot.md) §4).
+([dot.md](dot.md) §4). A workflow action (0.2, below) is the exception: the kernel
+derives its contract and reads only its `effect`.
 
 ### Validation
 
 Validation runs on every transition, before anything else that depends on the graph.
-Rules are checked in this order; nodes and actions are visited in ascending byte order
-of their IDs; the first violation is reported.
+Rules are checked in this order, except W17, which is checked right after W06 because
+W07 to W13 read the contracts it derives; nodes and actions are visited in ascending
+byte order of their IDs; the first violation is reported.
 
 | Rule | Requirement |
 | --- | --- |
@@ -123,13 +126,14 @@ of their IDs; the first violation is reported.
 | W14 | (0.2) Every node is reachable from `start` by following `outcomes` |
 | W15 | (0.2) From every node, following `outcomes` reaches a `complete` or `fail` node |
 | W16 | (0.2) Endings: `outcomes` is non-empty, unique, matches the outcome pattern and holds none of `failed`, `exhausted` and `unmet` (which SWL reserves); each `complete` node's `outcome` (`ok` when absent) is one of `outcomes` (`["ok"]` when absent); each outcome a written `outcomes` lists is some `complete` node's; `outputSchemas` is non-empty, each key one of `outcomes` and each value a JSON object |
+| W17 | (0.2) Workflow actions and the closure, across the root and every entry of its `workflows`, in this order: each workflow action's `workflow` names an entry or the root's `name`; a workflow action has no member but `kind`, `workflow` and `effect`; a workflow action whose effect is not `unsafe` reaches no `unsafe` action through its child, transitively; no document reaches itself through workflow actions, the root included; no activity node with `params` has a workflow action; each `workflows` key is its entry's `name`, no entry has `workflows`, and every entry is reached from the root through workflow actions. Then each entry is validated as a document of its own by W01–W16, its workflow actions taking their contracts from the root's `workflows`; a violation there names the entry |
 
 A violation is `invalid-input` / `workflow.invalid`; its details name the node. An
 action with effect `reconcilable` is `incompatible-version` /
 `workflow.unsupported-effect`, checked as part of W07. In a `runspore.workflow/0.1`
 document, a node that carries `outputSchemas` or `params`, a `complete` node that
-carries `outcome`, or a document that carries `inputSchema`, `outcomes` or
-`outputSchemas`, violates W01.
+carries `outcome`, or a document that carries `inputSchema`, `outcomes`,
+`outputSchemas` or `workflows`, violates W01.
 
 **Params (0.2).** An `activity` node of a `runspore.workflow/0.2` document may carry
 `params`: a mapping (§4) saying how the node sets up its action, kept apart from
@@ -194,6 +198,37 @@ fields gives the same decisions, byte for byte, as before they existed.
                 "output": {"reviewer": {"$get": ["from", "output", "reviewer"]}}},
   "withdrawn": {"kind": "complete", "outcome": "withdrawn"}
 }
+```
+
+**Workflow actions (0.2).** An action of a `runspore.workflow/0.2` document whose
+`kind` is `workflow` is a **workflow action**: `{"kind": "workflow", "workflow":
+"<name>", "effect": "<effect>"}`. Its implementation is a child workflow, the entry
+`<name>` of the root document's `workflows`: an object from name to a complete
+workflow document, each entry the child's package as a build makes it. Only the root
+carries `workflows`; it holds every child of the **closure**, the children the root's
+workflow actions name and the children theirs name, at any depth, each once. A
+child's workflow actions name entries of the same map. The closure is part of the
+document, so the package digest covers every child, and a run pins every child when
+it starts. These are the workflow actions of the SWL `subworkflows` profile (its §3
+and §4, rules W1 to W6); W17 checks them.
+
+A workflow action's contract is derived, not parsed (W07 does not read it):
+
+| Field | Value |
+| --- | --- |
+| `outcomes` | The child's `outcomes`; `["ok"]` when it has none |
+| `effect` | As written on the action, limited by W17: `unsafe` when the child's closure holds an `unsafe` action |
+| `retry` | One attempt |
+
+Every rule that reads an action's contract reads this one: W08 requires the node to
+route each ending of the child, W13 keys its `outputSchemas` by them, and a result
+reports one of them. A transition never looks inside `workflows`. No host runs a
+workflow action yet; how one runs a child run for it is its own rule
+([host.md](host.md) §2).
+
+```json
+"actions": {"review": {"kind": "workflow", "workflow": "review", "effect": "idempotent"}},
+"workflows": {"review": {"format": "runspore.workflow/0.2", "name": "review", "…": "…"}}
 ```
 
 **Input schema (0.2).** A `runspore.workflow/0.2` document may carry `inputSchema` at
@@ -640,8 +675,8 @@ and `runspore.workflow/0.2`, and require the same expectations, so a 0.1 documen
 accepted. The exceptions are the traces of a rule that names a format, which must change:
 the three 0.1 traces above, where a 0.2 step is stuck, which the `14*` traces pin, and
 the 0.2 traces of `from`, `$get` `default`, the stuck step, `outputSchemas`, loop limits,
-W12, W14, W15, `params` and the operators, endings, and the 0.1 trace that refuses
-`params` (W01).
+W12, W14, W15, `params` and the operators, endings, the accepted workflow action, and
+the 0.1 trace that refuses `params` (W01).
 
 The loop-limit traces: the limit used up takes `exhausted` with the real result
 recorded; another outcome resets the streak; taking `exhausted` resets it; a signal
@@ -671,3 +706,8 @@ records it beside its output, the outcome having no schema; an output that does 
 fit its ending's schema ends the run `failed` with `output.invalid` and no outcome;
 and an outcome `outcomes` lists that no `complete` node ends with is
 `workflow.invalid` (W16).
+
+Workflow actions have theirs (`19*`): a workflow action that is not `unsafe` while its
+child holds an `unsafe` action is `workflow.invalid` (W17), and a document carrying its
+child in `workflows` is accepted, schedules the workflow action's step with its mapped
+input, and routes one of the child's endings as the step's outcome.

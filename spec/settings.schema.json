@@ -53,6 +53,23 @@
               "module"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "workflow"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "workflow"
+            ]
+          }
         }
       ],
       "description": "What an action does when a step runs it.",
@@ -149,6 +166,10 @@
         "timeoutMs": {
           "$ref": "#/$defs/Millis",
           "description": "`command`: how long it may run, in milliseconds."
+        },
+        "workflow": {
+          "description": "`workflow`: the child workflow the step runs, the name of a folder in\n`workflows/` of the root workflow's folder. A workflow action has only `kind`,\n`workflow` and `effect`: its outcomes are the child's, and it is tried once.",
+          "type": "string"
         }
       },
       "required": [
@@ -328,7 +349,8 @@
         "command",
         "native",
         "external",
-        "component"
+        "component",
+        "workflow"
       ],
       "type": "string"
     },

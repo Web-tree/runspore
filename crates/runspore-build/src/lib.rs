@@ -11,6 +11,7 @@
 
 pub mod catalogue;
 mod checks;
+mod closure;
 mod component;
 mod compose;
 pub mod diagnostic;
@@ -22,7 +23,7 @@ pub mod runner;
 pub mod settings;
 pub mod spans;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -30,8 +31,9 @@ use std::path::{Path, PathBuf};
 use runspore_types::artifact::{self, EntryKind, Manifest, Owner};
 use runspore_types::capabilities::HostCapabilities;
 use runspore_types::{canonical, digest};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+pub use closure::WORKFLOWS_DIR;
 pub use component::encode as encode_artifact;
 pub use compose::{compose, ARTIFACT_INTERFACE, MACHINE_INTERFACE};
 pub use diagnostic::{Applicability, Diagnostic, Severity};
@@ -319,7 +321,83 @@ pub struct Checked {
 /// Checks the folder and builds it when nothing is wrong. Only a folder that cannot be
 /// read at all (a missing `workflow.dot` or `settings.json`) is an error; everything
 /// else is in the report.
+///
+/// Each child workflow in `workflows/` of the folder is checked as a folder of its
+/// own, in the root's context, and its report is a child of the root's. The package
+/// carries every child under `workflows`, and the artifact seals each child's files
+/// under `workflows/<name>/` (spec/dot.md §1 and §5, spec/artifact.md §2).
 pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
+    let closure = closure::Closure::read(folder, &folder_name(folder));
+    let mut root = check_folder(folder, machine, &closure, None)?;
+    let mut packages = Map::new();
+    let mut drafts = Map::new();
+    let mut files: BTreeMap<String, File> = BTreeMap::new();
+    let mut every_child_built = true;
+    for name in closure.children.keys() {
+        let child_folder = closure::child_folder(folder, name);
+        let child = check_folder(&child_folder, machine, &closure, Some(name))?;
+        let within = format!("{}/{name}", closure::WORKFLOWS_DIR);
+        root.report.add_child(&within, child.report);
+        if let Some(mut draft) = child.draft {
+            // A child's own children are not read: the draft says they are there.
+            if closure.children[name].nested {
+                draft["workflows"] = Value::Object(Map::new());
+            }
+            drafts.insert(name.clone(), draft);
+        }
+        match child.built {
+            Some(built) => {
+                packages.insert(name.clone(), built.package);
+                // The child's files are the closure's sources; which of its steps and
+                // actions owns each is for the host that runs children.
+                for file in built.files {
+                    let path = format!("{within}/{}", file.path);
+                    files.entry(path.clone()).or_insert(File {
+                        path,
+                        kind: EntryKind::Source,
+                        owner: None,
+                        ..file
+                    });
+                }
+            }
+            None => every_child_built = false,
+        }
+    }
+    if !closure.children.is_empty() {
+        if let Some(draft) = &mut root.draft {
+            draft["workflows"] = Value::Object(drafts);
+        }
+        if !every_child_built {
+            root.built = None;
+        }
+        if let Some(built) = &mut root.built {
+            built.package["workflows"] = Value::Object(packages);
+            // A file the root names itself is its entry already.
+            let own: BTreeSet<String> = built
+                .files
+                .iter()
+                .filter(|f| f.owner.is_none())
+                .map(|f| f.path.clone())
+                .collect();
+            built
+                .files
+                .extend(files.into_values().filter(|f| !own.contains(&f.path)));
+            // By path, then owner (spec/artifact.md §2), as the root's own are.
+            built
+                .files
+                .sort_by(|a, b| (&a.path, &a.owner).cmp(&(&b.path, &b.owner)));
+        }
+    }
+    Ok(root)
+}
+
+/// Checks one folder of the closure: the root (`here` is `None`), or the child `here`.
+fn check_folder(
+    folder: &Path,
+    machine: &Machine,
+    closure: &closure::Closure,
+    here: Option<&str>,
+) -> Result<Checked, BuildError> {
     let dot_path = folder.join(DOT_FILE);
     let settings_path = folder.join(SETTINGS_FILE);
     let dot_text = read_file(&dot_path)?;
@@ -362,6 +440,8 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
                     &settings_text,
                     &mut found,
                     machine,
+                    closure,
+                    here,
                 );
                 checks.run();
                 let package = graph.map(|g| checks.package(g));
@@ -518,6 +598,10 @@ impl Drop for Scratch {
     }
 }
 
+/// A file of a fixed folder (`catalogue/fixed/<code>/`) listing the paths, one per
+/// line, that the fix removes from the example.
+pub const REMOVED: &str = ".removed";
+
 /// A code's example, checked: the example's name, its report, the block of the code
 /// itself, and the fix as a diff between the example and its fixed folder.
 pub struct Example {
@@ -535,16 +619,17 @@ pub fn example(code: &str) -> Option<Example> {
     let wrong = examples::folder(&format!("examples/{name}"));
     let scratch = Scratch::new(&name, &wrong).ok()?;
     let mut checked = check(&scratch.0.join(&name), &Machine::examples()).ok()?;
-    checked.report.folder = name.clone();
-    let resolved = checked.report.resolved();
-    let block = resolved
-        .iter()
-        .find(|r| r.code == code)
-        .map(|r| checked.report.block(r))
-        .unwrap_or_default();
+    checked.report.set_folder(name.clone());
+    let block = checked.report.block_of(code).unwrap_or_default();
     let fixed = examples::folder(&format!("fixed/{code}"));
     let mut diff = String::new();
     for (path, after) in &fixed {
+        if *path == REMOVED {
+            for removed in String::from_utf8_lossy(after).lines() {
+                diff.push_str(&format!("{name}/{removed}: removed\n"));
+            }
+            continue;
+        }
         let before = wrong
             .iter()
             .find(|(p, _)| p == path)

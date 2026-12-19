@@ -1,0 +1,9 @@
+digraph "notify" {
+  dialect = "runspore/0.2";
+  start   = "send";
+
+  send [label="Tell the team"];
+  sent [kind="complete"];
+
+  send -> sent;
+}

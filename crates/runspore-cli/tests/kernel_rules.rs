@@ -1,4 +1,4 @@
-//! Every rule of the kernel's validation (spec/kernel.md §2, W01–W16) has a broken
+//! Every rule of the kernel's validation (spec/kernel.md §2, W01–W17) has a broken
 //! folder: the kernel refuses the package the folder would give, by that rule, and
 //! `spore validate` reports the build's own code instead, with no word of the
 //! kernel's.
@@ -17,7 +17,7 @@ fn examples() -> PathBuf {
 }
 
 /// Each rule, and a catalogue example that breaks it with the code spore gives.
-const RULES: [(&str, &str); 16] = [
+const RULES: [(&str, &str); 17] = [
     ("W01", "settings.wrong-format"),
     ("W02", "dot.bad-name"),
     ("W03", "dot.bad-step-name"),
@@ -34,6 +34,7 @@ const RULES: [(&str, &str); 16] = [
     ("W14", "dot.unreachable"),
     ("W15", "dot.no-way-out"),
     ("W16", "workflow.unended-outcome"),
+    ("W17", "action.effect-weaker-than-child"),
 ];
 
 /// Every other build code for a workflow's endings, and what the kernel or the host
@@ -76,7 +77,7 @@ fn every_kernel_rule_is_the_builds_own_problem() {
             }
         }
         let mut checked = runspore_build::check(&folder, &Machine::examples()).unwrap();
-        checked.report.folder = code.to_string();
+        checked.report.set_folder(code);
         let draft = checked.draft.as_ref().expect("the folder reads");
         let refused = kernel(draft);
         assert!(
@@ -98,6 +99,34 @@ fn every_kernel_rule_is_the_builds_own_problem() {
             out.stderr
         );
         assert!(!out.stderr.contains(&format!("{rule}:")), "{}", out.stderr);
+    }
+}
+
+/// Every other build code for workflow actions and the closure, and the rule the
+/// kernel refuses its package by.
+const WORKFLOW_ACTIONS: [(&str, &str); 9] = [
+    ("action.unknown-workflow", "W17"),
+    ("action.workflow-member", "W17"),
+    ("workflow.cycle", "W17"),
+    ("node.params-for-workflow", "W17"),
+    ("workflow.child-name-mismatch", "W17"),
+    ("workflow.nested-workflows", "W17"),
+    ("workflow.unused-child", "W17"),
+    ("dot.missing-child-arrow", "W08"),
+    ("dot.unknown-child-outcome", "W08"),
+];
+
+#[test]
+fn every_workflow_action_code_is_a_package_the_kernel_refuses() {
+    for (code, rule) in WORKFLOW_ACTIONS {
+        let checked = runspore_build::check(&examples().join(code), &Machine::examples()).unwrap();
+        assert!(
+            checked.report.codes().contains(&code.to_string()),
+            "{code}: {:?}",
+            checked.report.codes()
+        );
+        let refused = kernel(checked.draft.as_ref().expect("the folder reads"));
+        assert!(refused.contains(&format!("{rule}:")), "{code}: {refused:?}");
     }
 }
 

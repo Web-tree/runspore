@@ -759,6 +759,10 @@ pub struct Edge {
 #[derive(Debug, Clone)]
 pub struct Graph {
     pub name: String,
+    /// Where the name is written; `None` when the graph has none.
+    pub name_spot: Option<Spot>,
+    /// The line of `digraph`.
+    pub head_line: usize,
     pub start: Option<(String, Spot)>,
     pub nodes: BTreeMap<String, Node>,
     /// Node IDs in the order of their first mention.
@@ -910,6 +914,7 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
         dialect: None,
         unsure: BTreeSet::new(),
     };
+    let name_spot = parsed.name.as_ref().map(|(_, spot)| *spot);
     let name = checker.name(parsed.name, parsed.head, parsed.open, folder);
     for a in &parser.repeated {
         checker.repeated(a);
@@ -1005,6 +1010,8 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
     }
     let graph = Graph {
         name,
+        name_spot,
+        head_line: parsed.head.line,
         start: checker.start.take(),
         nodes,
         order: std::mem::take(&mut checker.order),

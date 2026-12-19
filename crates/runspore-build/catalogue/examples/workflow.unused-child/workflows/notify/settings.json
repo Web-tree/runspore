@@ -1,0 +1,9 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {
+    "send": { "kind": "command", "argv": ["echo", "released"], "effect": "idempotent" }
+  },
+  "nodes": {
+    "send": { "action": "send" }
+  }
+}

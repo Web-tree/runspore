@@ -12,7 +12,7 @@ use runspore_host::needs::{Need, Needs};
 use runspore_host::{
     validate_artifact, ActivityRegistry, Engine, EngineConfig, HeldSlot, HostError, NativeRunner,
     Observer, StartOutcome, StepClaim, StepReport, ARTIFACT_UNREADABLE, FILES_DIR_MISSING,
-    FILES_UNWRITABLE,
+    FILES_UNWRITABLE, WORKFLOW_ACTION_UNSUPPORTED,
 };
 use runspore_kernel::NativeReducer;
 use runspore_store_sqlite::{Migration, SqliteStore, COMMIT_DATE, VERSION, VERSION_TEXT};
@@ -839,23 +839,35 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
     let mut fixed = Vec::new();
     let mut messages = String::new();
     if options.fix {
-        let applied = checked.report.apply(Applicability::Safe);
-        for (path, content) in [
-            (runspore_build::DOT_FILE, &applied.dot),
-            (runspore_build::SETTINGS_FILE, &applied.settings),
-        ] {
-            if let Some(content) = content {
-                let target = folder.join(path);
-                std::fs::write(&target, content).map_err(|e| {
-                    Fail::internal("file.unwritable", format!("{}: {e}", target.display()))
-                })?;
+        // The root's files, then each child's, in its folder under the root's.
+        let reports = std::iter::once(&checked.report).chain(&checked.report.children);
+        let mut changed = false;
+        for report in reports {
+            let applied = report.apply(Applicability::Safe);
+            let dir = match report.within() {
+                Some(within) => folder.join(within),
+                None => folder.clone(),
+            };
+            for (path, content) in [
+                (runspore_build::DOT_FILE, &applied.dot),
+                (runspore_build::SETTINGS_FILE, &applied.settings),
+            ] {
+                if let Some(content) = content {
+                    let target = dir.join(path);
+                    std::fs::write(&target, content).map_err(|e| {
+                        Fail::internal("file.unwritable", format!("{}: {e}", target.display()))
+                    })?;
+                }
+            }
+            for (code, file, _) in &applied.changes {
+                fixed.push(json!({"code": code, "file": report.path_of(*file)}));
+            }
+            if !applied.changes.is_empty() {
+                messages.push_str(&applied.text(report));
+                changed = true;
             }
         }
-        for (code, file, _) in &applied.changes {
-            fixed.push(json!({"code": code, "file": checked.report.path_of(*file)}));
-        }
-        if !applied.changes.is_empty() {
-            messages.push_str(&applied.text(&checked.report));
+        if changed {
             checked = runspore_build::check(&folder, &machine).map_err(build_fail)?;
         }
     }
@@ -871,7 +883,7 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
     }
     if options.short {
         messages.push_str(&report.short());
-    } else if !report.diagnostics.is_empty() {
+    } else if !report.is_clean() {
         messages.push_str(&report.text(&short_command(&report)));
     }
     let text = if failed {
@@ -2166,11 +2178,13 @@ impl Source {
     /// A rejection of a package names the folder or artifact file it came from. A
     /// rejection of the run's input (`input.invalid`) is about the input, not the
     /// workflow, and names neither. The kernel refusing a folder the build accepted is
-    /// a check the build missed.
+    /// a check the build missed; a workflow action, which the build accepts and no run
+    /// takes yet, is not.
     fn fail(&self, e: HostError) -> Fail {
         let about_input = matches!(e, HostError::InputInvalid(_));
         let about_workflow = matches!(&e, HostError::Invalid { .. } | HostError::Kernel(_))
-            && (e.code().starts_with("workflow.") || e.code().starts_with("action."));
+            && (e.code().starts_with("workflow.") || e.code().starts_with("action."))
+            && e.code() != WORKFLOW_ACTION_UNSUPPORTED;
         if let (Some(report), true) = (&self.report, about_workflow) {
             let mut report = report.clone();
             report.add(missed_check());

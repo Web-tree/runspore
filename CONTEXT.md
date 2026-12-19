@@ -138,6 +138,18 @@ _Avoid_: counter, loop variable
 How a completed run ended: the `outcome` of the complete step it ended at, `ok` when that step names none. A workflow lists the ones it can end with in `outcomes`, as an action lists its outcomes, so a caller can route on them; `outputSchemas` gives each its output's shape.
 _Avoid_: exit code, result status (a run's status is `completed` whatever its ending)
 
+**Workflow action**:
+An action of kind `workflow` that names a child workflow as its implementation: `{"kind": "workflow", "workflow": "<name>", "effect": …}` and nothing else. Its outcomes are the child's ending outcomes and it is tried once, so the step routes each way the child can end.
+_Avoid_: subworkflow node, call node, nested workflow (DOT has no node kind for it)
+
+**Child workflow**:
+A workflow a workflow action runs, written as a folder `workflows/<name>/` in the root workflow's folder and carried in the root's package under `workflows`. Every child of the closure sits in the root's `workflows/`, a child's children too.
+_Avoid_: subflow, sub-workflow folder, embedded workflow
+
+**Closure**:
+A root workflow with every child workflow its workflow actions reach, transitively. A build checks and seals it as one: the package digest covers every child, and no workflow of it may run itself.
+_Avoid_: bundle, workflow tree
+
 **Safety net**:
 The workflow-wide limits, `maxVisitsPerNode` and `maxActivations`. Reaching one fails the run; no arrow can route it.
 _Avoid_: loop limit

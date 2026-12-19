@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use runspore_types::canonical;
 use runspore_types::model::{
-    code, ActionPolicy, Effect, Node, Workflow, WorkflowLimits, MAX_NODES, OUTCOME_EXHAUSTED,
-    OUTCOME_FAILED, OUTCOME_OK, OUTCOME_UNMET, WORKFLOW_FORMATS, WORKFLOW_FORMAT_0_2,
+    code, workflow_action, ActionPolicy, Effect, Node, Workflow, WorkflowLimits, MAX_NODES,
+    OUTCOME_EXHAUSTED, OUTCOME_FAILED, OUTCOME_OK, OUTCOME_UNMET, WORKFLOW_FORMATS,
+    WORKFLOW_FORMAT_0_2,
 };
 use runspore_types::reducer::Failure;
 use serde::Deserialize;
@@ -25,9 +26,10 @@ pub(crate) struct Graph {
 }
 
 impl Graph {
-    /// Decodes a canonical workflow document and applies rules W01–W16 in order.
-    /// Within W10, a 0.2 document's mappings may use `from` and `default`; W12 admits
-    /// `loopLimits` only in a 0.2 document, and W14 and W15 apply only to one.
+    /// Decodes a canonical workflow document and applies rules W01–W17 in order, W17
+    /// after W06 since W07–W13 read the contracts it derives. Within W10, a 0.2
+    /// document's mappings may use `from` and `default`; W12 admits `loopLimits` only
+    /// in a 0.2 document, and W14, W15 and W17 apply only to one.
     pub(crate) fn load(bytes: &[u8]) -> Result<Self, Failure> {
         let workflow: Workflow = canonical::decode(bytes).map_err(|error| {
             failure::invalid(
@@ -35,7 +37,7 @@ impl Graph {
                 format!("workflow document: {error}"),
             )
         })?;
-        let policies = validate(&workflow)?;
+        let policies = validate(&workflow, None)?;
         Ok(Self { workflow, policies })
     }
 
@@ -89,7 +91,12 @@ fn violation(rule: &str, details: impl AsRef<str>) -> Failure {
 
 /// Rules are checked in order; within a rule, nodes and actions are visited in
 /// ascending byte order of their IDs, which is the iteration order of the maps.
-fn validate(workflow: &Workflow) -> Result<BTreeMap<String, ActionPolicy>, Failure> {
+/// `root` is the document whose `workflows` holds `workflow`, for an entry of it: its
+/// workflow actions take their contracts from the root's entries.
+fn validate(
+    workflow: &Workflow,
+    root: Option<&Workflow>,
+) -> Result<BTreeMap<String, ActionPolicy>, Failure> {
     let nodes = &workflow.nodes;
 
     if !WORKFLOW_FORMATS.contains(&workflow.format.as_str()) {
@@ -125,6 +132,12 @@ fn validate(workflow: &Workflow) -> Result<BTreeMap<String, ActionPolicy>, Failu
             return Err(violation(
                 "W01",
                 format!("outputSchemas needs format {WORKFLOW_FORMAT_0_2:?}"),
+            ));
+        }
+        if workflow.workflows.is_some() {
+            return Err(violation(
+                "W01",
+                format!("workflows needs format {WORKFLOW_FORMAT_0_2:?}"),
             ));
         }
         if let Some(id) = nodes
@@ -204,9 +217,14 @@ fn validate(workflow: &Workflow) -> Result<BTreeMap<String, ActionPolicy>, Failu
     }
 
     let v0_2 = is_0_2(workflow);
+    if v0_2 && root.is_none() {
+        closure(workflow)?;
+    }
+
+    let children = root.unwrap_or(workflow).workflows.as_ref();
     let mut policies = BTreeMap::new();
     for (id, action) in &workflow.actions {
-        policies.insert(id.clone(), action_policy(id, action, v0_2)?);
+        policies.insert(id.clone(), action_policy(id, action, v0_2, children)?);
     }
 
     // In a 0.2 document, a node routes `exhausted` only when it has loop limits.
@@ -601,13 +619,35 @@ fn dialect(workflow: &Workflow) -> Dialect {
 
 /// Rule W07 for one action. An effect this semantics version does not support is
 /// reported as soon as the action parses, ahead of the action's other requirements.
+/// A workflow action of a 0.2 document is not parsed: its contract is derived from
+/// the entry of `children` it names (W17), with the effect it writes.
 fn action_policy(
     id: &str,
     action: &serde_json::Value,
     v0_2: bool,
+    children: Option<&BTreeMap<String, Workflow>>,
 ) -> Result<ActionPolicy, Failure> {
-    let policy = ActionPolicy::deserialize(action)
-        .map_err(|error| violation("W07", format!("action {id:?}: {error}")))?;
+    let derived = match workflow_action(action).filter(|_| v0_2) {
+        Some(name) => {
+            let child = name.and_then(|name| children?.get(name)).ok_or_else(|| {
+                violation("W17", format!("action {id:?} names no entry of workflows"))
+            })?;
+            let effect = action
+                .get("effect")
+                .ok_or_else(|| violation("W07", format!("action {id:?}: missing field `effect`")))
+                .and_then(|effect| {
+                    Effect::deserialize(effect)
+                        .map_err(|error| violation("W07", format!("action {id:?}: {error}")))
+                })?;
+            Some(ActionPolicy::derived(child, effect))
+        }
+        None => None,
+    };
+    let policy = match derived {
+        Some(policy) => policy,
+        None => ActionPolicy::deserialize(action)
+            .map_err(|error| violation("W07", format!("action {id:?}: {error}")))?,
+    };
     if policy.effect == Effect::Reconcilable {
         return Err(failure::incompatible(
             code::WORKFLOW_UNSUPPORTED_EFFECT,
@@ -648,6 +688,222 @@ fn action_policy(
         ));
     }
     Ok(policy)
+}
+
+/// The effect an action writes, as written.
+fn effect_of(action: &Value) -> &str {
+    action
+        .get("effect")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// Whether an action's effect is the one whose attempts are never issued again.
+fn never_repeated(action: &Value) -> bool {
+    action
+        .get("effect")
+        .and_then(|effect| Effect::deserialize(effect).ok())
+        == Some(Effect::Unsafe)
+}
+
+/// The members a workflow action may have: SWL subworkflows W2, with `kind` naming
+/// the binding as every Runspore action does.
+const WORKFLOW_ACTION_MEMBERS: [&str; 3] = ["kind", "workflow", "effect"];
+
+/// Rule W17 (0.2), the workflow actions of the root document and the closure in its
+/// `workflows` (the SWL subworkflows profile, its §5 rules W1 to W6), then each entry
+/// validated as a workflow of its own with rules W01–W16 in the root's context. Each
+/// part is checked across the root and every entry, in key order, before the next.
+fn closure(root: &Workflow) -> Result<(), Failure> {
+    let empty = BTreeMap::new();
+    let entries = root.workflows.as_ref().unwrap_or(&empty);
+    // The root first, then each entry; `None` names the root.
+    let defs: Vec<(Option<&str>, &Workflow)> = std::iter::once((None, root))
+        .chain(
+            entries
+                .iter()
+                .map(|(key, entry)| (Some(key.as_str()), entry)),
+        )
+        .collect();
+    let at = |def: Option<&str>, details: String| match def {
+        None => details,
+        Some(key) => format!("workflows {key:?}: {details}"),
+    };
+    // Every workflow action: where it is, its ID, the action, and the name it gives.
+    // A 0.1 entry has none: it reads every action as a contract.
+    let mut calls = Vec::new();
+    for (def, workflow) in defs.iter().filter(|(_, w)| is_0_2(w)) {
+        for (id, action) in &workflow.actions {
+            if let Some(name) = workflow_action(action) {
+                calls.push((*def, id.as_str(), action, name));
+            }
+        }
+    }
+    // The definition a name reaches: an entry, else the root by its name.
+    let resolve = |name: &str| -> Option<Option<&str>> {
+        if let Some((key, _)) = entries.get_key_value(name) {
+            Some(Some(key.as_str()))
+        } else {
+            (name == root.name).then_some(None)
+        }
+    };
+
+    // SWL W1: `workflow` names an entry (or the root, which SWL W4 refuses below).
+    for (def, id, _, name) in &calls {
+        if name.and_then(resolve).is_none() {
+            return Err(violation(
+                "W17",
+                at(*def, format!("action {id:?} names no entry of workflows")),
+            ));
+        }
+    }
+    // SWL W2: nothing but the binding and the effect; the rest of the contract is
+    // the child's.
+    for (def, id, action, _) in &calls {
+        let members = action.as_object().into_iter().flatten().map(|(k, _)| k);
+        if let Some(member) = members
+            .into_iter()
+            .find(|k| !WORKFLOW_ACTION_MEMBERS.contains(&k.as_str()))
+        {
+            return Err(violation(
+                "W17",
+                at(
+                    *def,
+                    format!("workflow action {id:?} has {member:?}, which comes from its child"),
+                ),
+            ));
+        }
+    }
+    // The definitions each definition names, in order.
+    let named = |def: Option<&str>| -> Vec<Option<&str>> {
+        calls
+            .iter()
+            .filter(|(d, ..)| *d == def)
+            .filter_map(|(.., name)| name.and_then(resolve))
+            .collect()
+    };
+    let workflow_of = |def: Option<&str>| match def {
+        None => root,
+        Some(key) => &entries[key],
+    };
+    // SWL W3: an action whose effect is not `Effect::Unsafe` may not reach one whose
+    // effect is: the child could stop with work in flight that the caller would retry.
+    for (def, id, action, name) in &calls {
+        if never_repeated(action) {
+            continue;
+        }
+        let mut seen = BTreeSet::new();
+        let mut frontier: Vec<Option<&str>> = name.and_then(resolve).into_iter().collect();
+        let mut held_at = None;
+        while let Some(reached) = frontier.pop() {
+            if !seen.insert(reached) {
+                continue;
+            }
+            let held = workflow_of(reached)
+                .actions
+                .iter()
+                .find(|(_, a)| never_repeated(a));
+            if let Some((held_id, held)) = held {
+                held_at = Some((reached, held_id, held));
+                break;
+            }
+            frontier.extend(named(reached));
+        }
+        if let Some((reached, held_id, held)) = held_at {
+            let holder = reached.unwrap_or(root.name.as_str());
+            return Err(violation(
+                "W17",
+                at(
+                    *def,
+                    format!(
+                        "workflow action {id:?} has effect {:?}, and reaches action \
+                         {held_id:?} of {holder:?}, whose effect is {:?}",
+                        effect_of(action),
+                        effect_of(held)
+                    ),
+                ),
+            ));
+        }
+    }
+    // SWL W4: no definition reaches itself, the root included.
+    for (def, _) in &defs {
+        let mut seen = BTreeSet::new();
+        let mut frontier = named(*def);
+        while let Some(reached) = frontier.pop() {
+            if reached == *def {
+                let name = def.unwrap_or(root.name.as_str());
+                return Err(violation(
+                    "W17",
+                    format!("{name:?} reaches itself through workflow actions"),
+                ));
+            }
+            if seen.insert(reached) {
+                frontier.extend(named(reached));
+            }
+        }
+    }
+    // SWL W5: a child takes only its input.
+    for (def, workflow) in &defs {
+        for (node_id, node) in &workflow.nodes {
+            let Node::Activity {
+                action,
+                params: Some(_),
+                ..
+            } = node
+            else {
+                continue;
+            };
+            let called = workflow.actions.get(action).and_then(workflow_action);
+            if called.is_some() && is_0_2(workflow) {
+                return Err(violation(
+                    "W17",
+                    at(
+                        *def,
+                        format!("node {node_id:?} has params, and its action is a workflow action"),
+                    ),
+                ));
+            }
+        }
+    }
+    // SWL W6: entries keyed by name, one level deep, each one called.
+    for (key, entry) in entries {
+        if entry.name != *key {
+            return Err(violation(
+                "W17",
+                format!("workflows {key:?} holds a workflow named {:?}", entry.name),
+            ));
+        }
+        if entry.workflows.is_some() {
+            return Err(violation(
+                "W17",
+                format!("workflows {key:?} has workflows of its own"),
+            ));
+        }
+    }
+    let mut reached = BTreeSet::new();
+    let mut frontier = named(None);
+    while let Some(def) = frontier.pop() {
+        if reached.insert(def) {
+            frontier.extend(named(def));
+        }
+    }
+    if let Some(key) = entries
+        .keys()
+        .find(|k| !reached.contains(&Some(k.as_str())))
+    {
+        return Err(violation(
+            "W17",
+            format!("workflows {key:?} is named by no workflow action"),
+        ));
+    }
+
+    for (key, entry) in entries {
+        validate(entry, Some(root)).map_err(|mut failure| {
+            failure.details = format!("workflows {key:?}: {}", failure.details);
+            failure
+        })?;
+    }
+    Ok(())
 }
 
 fn targets_exist(

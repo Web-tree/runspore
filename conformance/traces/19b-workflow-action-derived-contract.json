@@ -1,0 +1,219 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "workflow-action-derived-contract",
+  "description": "A 0.2 document carries its child review in workflows, and its step review runs it as a workflow action whose contract is derived: the document is accepted, the step is scheduled with the mapped input, and it routes withdrawn, one of the child's endings, as any action's outcome.",
+  "workflow": {
+    "actions": {
+      "build": {
+        "argv": ["make"],
+        "effect": "idempotent",
+        "kind": "command",
+        "retry": {"maxAttempts": 3}
+      },
+      "review": {"effect": "idempotent", "kind": "workflow", "workflow": "review"}
+    },
+    "format": "runspore.workflow/0.2",
+    "name": "release",
+    "nodes": {
+      "abandon": {
+        "error": {"code": "release.withdrawn", "message": "The review was withdrawn."},
+        "kind": "fail"
+      },
+      "build": {"action": "build", "kind": "activity", "outcomes": {"ok": "review"}},
+      "publish": {"kind": "complete"},
+      "review": {
+        "action": "review",
+        "input": {"pr": {"$get": ["nodes", "build", "output", "pr"]}},
+        "kind": "activity",
+        "outcomes": {"approved": "publish", "withdrawn": "abandon"}
+      }
+    },
+    "start": "build",
+    "workflows": {
+      "review": {
+        "format": "runspore.workflow/0.2",
+        "name": "review",
+        "nodes": {
+          "approved": {"kind": "complete", "outcome": "approved"},
+          "wait": {
+            "kind": "await-signal",
+            "outcomes": {"approved": "approved", "withdrawn": "withdrawn"},
+            "signal": "review"
+          },
+          "withdrawn": {"kind": "complete", "outcome": "withdrawn"}
+        },
+        "outcomes": ["approved", "withdrawn"],
+        "start": "wait"
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": {}, "runId": "run_child", "tenant": "default"}
+      },
+      "expect": {
+        "snapshot": {
+          "activations": 1,
+          "format": "runspore.state/0.1",
+          "input": {},
+          "invocation": {
+            "actionId": "build",
+            "activationId": "build/1",
+            "attempt": 1,
+            "inputDigest": "sha256:ebb01f5521e6649f4fe9caac75d4ab1a92ffead7bc7d55a0ae556d9d7a6c91e0",
+            "invocationId": "inv_f1f4cdf3680d7bc18fae73786dfa237f",
+            "nodeId": "build",
+            "state": "scheduled"
+          },
+          "lastAcceptedAtMs": "1000",
+          "lastSequence": "1",
+          "nodes": {},
+          "position": {"activationId": "build/1", "nodeId": "build", "visit": 1},
+          "result": null,
+          "runId": "run_child",
+          "semantics": "0.1",
+          "signals": [],
+          "status": "running",
+          "tenant": "default",
+          "visits": {"build": 1}
+        },
+        "snapshotDigest": "sha256:5e6fc00da265b3b8adf798d851cee68af73c333b0be63322faf5bd7920638624",
+        "commands": [
+          {
+            "commandId": "cmd_534285fb1a40d07ae06555e963c786c0",
+            "activationId": "build/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "build",
+              "activationId": "build/1",
+              "attempt": 1,
+              "effectKey": "inv_f1f4cdf3680d7bc18fae73786dfa237f",
+              "input": null,
+              "invocationId": "inv_f1f4cdf3680d7bc18fae73786dfa237f",
+              "nodeId": "build",
+              "notBeforeMs": "1000"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:26ef508ee0c121e35ba8cb9a439b1808de4c1db226250e88fd8875c7e3609287"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_f1f4cdf3680d7bc18fae73786dfa237f.1",
+        "sequence": "2",
+        "acceptedAtMs": "1400",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_f1f4cdf3680d7bc18fae73786dfa237f.1",
+          "invocationId": "inv_f1f4cdf3680d7bc18fae73786dfa237f",
+          "output": {"pr": 7},
+          "status": "success"
+        }
+      },
+      "expect": {
+        "snapshot": {
+          "activations": 2,
+          "format": "runspore.state/0.1",
+          "input": {},
+          "invocation": {
+            "actionId": "review",
+            "activationId": "review/1",
+            "attempt": 1,
+            "inputDigest": "sha256:983eb4fac46e6f828696f83f3aed7e880100aec5922d0f6fd37ad8bf9ef69440",
+            "invocationId": "inv_aad194f3eb2bc45079853f17177027f9",
+            "nodeId": "review",
+            "state": "scheduled"
+          },
+          "lastAcceptedAtMs": "1400",
+          "lastSequence": "2",
+          "nodes": {"build": {"outcome": "ok", "output": {"pr": 7}, "visit": 1}},
+          "position": {"activationId": "review/1", "nodeId": "review", "visit": 1},
+          "result": null,
+          "runId": "run_child",
+          "semantics": "0.1",
+          "signals": [],
+          "status": "running",
+          "tenant": "default",
+          "visits": {"build": 1, "review": 1}
+        },
+        "snapshotDigest": "sha256:c7ebfe2cb5f2bd6c24f5a2138fd8342eb551e561b8b7191dcc63004e0c53c025",
+        "commands": [
+          {
+            "commandId": "cmd_d9a32250c9bdbc07bab5f7cd43f7a71d",
+            "activationId": "review/1",
+            "kind": "activity.schedule",
+            "payload": {
+              "actionId": "review",
+              "activationId": "review/1",
+              "attempt": 1,
+              "effectKey": "inv_aad194f3eb2bc45079853f17177027f9",
+              "input": {"pr": 7},
+              "invocationId": "inv_aad194f3eb2bc45079853f17177027f9",
+              "nodeId": "review",
+              "notBeforeMs": "1400"
+            }
+          }
+        ],
+        "diagnostics": [],
+        "decisionDigest": "sha256:6d8e78ff3c8ce224d431674ba3b8aa2bac5074352cf0a042af0eeca6ce66fe50"
+      }
+    },
+    {
+      "event": {
+        "eventId": "att:inv_aad194f3eb2bc45079853f17177027f9.1",
+        "sequence": "3",
+        "acceptedAtMs": "1900",
+        "kind": "activity.result",
+        "payload": {
+          "attempt": 1,
+          "attemptId": "inv_aad194f3eb2bc45079853f17177027f9.1",
+          "invocationId": "inv_aad194f3eb2bc45079853f17177027f9",
+          "outcome": "withdrawn",
+          "output": {"reason": "stale"},
+          "status": "success"
+        }
+      },
+      "expect": {
+        "snapshot": {
+          "activations": 3,
+          "format": "runspore.state/0.1",
+          "input": {},
+          "invocation": null,
+          "lastAcceptedAtMs": "1900",
+          "lastSequence": "3",
+          "nodes": {
+            "build": {"outcome": "ok", "output": {"pr": 7}, "visit": 1},
+            "review": {"outcome": "withdrawn", "output": {"reason": "stale"}, "visit": 1}
+          },
+          "position": null,
+          "result": {
+            "error": {
+              "code": "release.withdrawn",
+              "details": null,
+              "message": "The review was withdrawn.",
+              "nodeId": "abandon"
+            }
+          },
+          "runId": "run_child",
+          "semantics": "0.1",
+          "signals": [],
+          "status": "failed",
+          "tenant": "default",
+          "visits": {"abandon": 1, "build": 1, "review": 1}
+        },
+        "snapshotDigest": "sha256:8d82eaa15eb56a5abc0ccfa4b4226b766c81ca2364962a94cc19fce8705a0b30",
+        "commands": [],
+        "diagnostics": [],
+        "decisionDigest": "sha256:6c0517b08336379192f81ad9a304acd1f2f0736d9bbfc2d0861d002be8c13e2f"
+      }
+    }
+  ]
+}

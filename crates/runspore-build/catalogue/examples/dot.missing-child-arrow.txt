@@ -1,0 +1,10 @@
+── Missing arrow for an ending of a child workflow ── dot.missing-child-arrow/workflow.dot:6  dot.missing-child-arrow
+Step "review" runs workflow "review", which can end with "withdrawn", but no arrow leaves the step for "withdrawn".
+
+  6 │   review  [label="Review it"];
+    │   ^^^^^^
+
+To fix: draw the arrow, for example   review -> publish [on="withdrawn"];
+Why: a step that runs a workflow ends as that workflow ends, so the run needs a way on from each of its endings.
+
+1 problem in release. Nothing was run.

@@ -15,7 +15,7 @@ use runspore_types::digest::{self, ids};
 use runspore_types::failpoint;
 use runspore_types::model::{
     event_kind, ActivityResult, AttemptStatus, InvocationResolved, Resolution, RunStarted,
-    RunStatus, SignalReceived, State, Workflow, WorkflowLimits, OUTCOME_EXHAUSTED,
+    RunStatus, SignalReceived, State, Workflow, WorkflowLimits, KIND_WORKFLOW, OUTCOME_EXHAUSTED,
     OUTCOME_RECEIVED, WORKFLOW_FORMAT_0_2,
 };
 use runspore_types::reducer::{Envelope, Identity, Limits, Reducer, TransitionRequest};
@@ -623,11 +623,34 @@ fn check_workflow(
         canonical::to_vec(&workflow).map_err(|e| HostError::invalid(e.code(), e.to_string()))?;
     let offered = activities.capabilities();
     let mut result_channels = BTreeMap::new();
-    let actions = workflow.get("actions").and_then(Value::as_object);
-    for (action_id, action) in actions.into_iter().flatten() {
+    // The root's actions, then each child's: the closure is checked before any effect.
+    let children = workflow.get("workflows").and_then(Value::as_object);
+    let actions = std::iter::once((None, &workflow)).chain(
+        children
+            .into_iter()
+            .flatten()
+            .map(|(name, child)| (Some(name.as_str()), child)),
+    );
+    let actions = actions.flat_map(|(child, w)| {
+        let actions = w.get("actions").and_then(Value::as_object);
+        actions
+            .into_iter()
+            .flatten()
+            .map(move |(id, action)| (child, id, action))
+    });
+    for (child, action_id, action) in actions {
+        let action_id = &match child {
+            Some(child) => format!("{child}/{action_id}"),
+            None => action_id.clone(),
+        };
         let kind = action.get("kind").and_then(Value::as_str).ok_or_else(|| {
             HostError::invalid("action.kind-missing", format!("action `{action_id}`"))
         })?;
+        // The kernel derives a workflow action's contract from its child (kernel.md
+        // W17); no runner of this host takes it, and `start` refuses it.
+        if kind == KIND_WORKFLOW {
+            continue;
+        }
         // First what the host offers, so a component program or a channel it lacks is
         // named as such rather than as a malformed field.
         if let Some(shortfall) = offered.shortfalls(action).into_iter().next() {
@@ -645,7 +668,9 @@ fn check_workflow(
                 HostError::invalid("action.invalid", format!("action `{action_id}`: {e}"))
             })?;
         }
-        if let (true, Some(channel)) = (capabilities::is_async(action), offered.pick(action)) {
+        if let (true, Some(channel), None) =
+            (capabilities::is_async(action), offered.pick(action), child)
+        {
             result_channels.insert(action_id.clone(), channel);
         }
         // An external action has no runner: an actor outside the worker does it.
@@ -668,13 +693,34 @@ fn check_workflow(
         },
         frozen_limits: limits,
     })?;
-    check_schemas(&workflow)?;
+    check_schemas(&workflow, 0)?;
+    for (name, child) in children.into_iter().flatten() {
+        check_schemas(child, runspore_schema::ENTRY_DEPTH)
+            .map_err(|e| HostError::invalid(e.code(), format!("workflows.{name}: {e}")))?;
+    }
     intervention::check(&workflow)?;
     Ok(Checked {
         package,
         workflow,
         result_channels,
     })
+}
+
+/// The code of a start refused because the package has a workflow action, which no
+/// host runs yet.
+pub const WORKFLOW_ACTION_UNSUPPORTED: &str = "action.workflow-unsupported";
+
+/// The root's workflow actions, with the child each names.
+fn workflow_actions(workflow: &Value) -> impl Iterator<Item = (&String, &str)> {
+    let actions = workflow.get("actions").and_then(Value::as_object);
+    actions
+        .into_iter()
+        .flatten()
+        .filter(|(_, action)| action.get("kind").and_then(Value::as_str) == Some(KIND_WORKFLOW))
+        .map(|(id, action)| {
+            let child = action.get("workflow").and_then(Value::as_str);
+            (id, child.unwrap_or_default())
+        })
 }
 
 /// The refusal of an action the host falls short of: its code, the action, and what to
@@ -689,16 +735,17 @@ fn refused(action_id: &str, shortfall: &Shortfall) -> HostError {
 /// Every schema in a node's `outputSchemas` and in the workflow's against the subset
 /// (spec/schema.md §1), and the package's `inputSchema` against the subset and for
 /// its object root (§4).
-/// The kernel has already checked the fields' shapes (W13; an object).
-fn check_schemas(workflow: &Value) -> Result<(), HostError> {
+/// The kernel has already checked the fields' shapes (W13; an object). `depth` is how
+/// much deeper `workflow` sits in the package: an entry of its `workflows` is deeper.
+fn check_schemas(workflow: &Value, depth: usize) -> Result<(), HostError> {
     if let Some(schema) = workflow.get("inputSchema") {
-        runspore_schema::check_input(schema).map_err(|e| {
-            HostError::invalid(runspore_schema::INVALID_SCHEMA, format!("inputSchema: {e}"))
-        })?;
+        runspore_schema::check_input_at(schema, runspore_schema::INPUT_LEVEL + depth).map_err(
+            |e| HostError::invalid(runspore_schema::INVALID_SCHEMA, format!("inputSchema: {e}")),
+        )?;
     }
     let endings = workflow.get("outputSchemas").and_then(Value::as_object);
     for (outcome, schema) in endings.into_iter().flatten() {
-        runspore_schema::check(schema, runspore_schema::ENDING_LEVEL).map_err(|e| {
+        runspore_schema::check(schema, runspore_schema::ENDING_LEVEL + depth).map_err(|e| {
             HostError::invalid(
                 runspore_schema::INVALID_SCHEMA,
                 format!("outputSchemas.{outcome}: {e}"),
@@ -709,7 +756,7 @@ fn check_schemas(workflow: &Value) -> Result<(), HostError> {
     for (id, node) in nodes.into_iter().flatten() {
         let schemas = node.get("outputSchemas").and_then(Value::as_object);
         for (outcome, schema) in schemas.into_iter().flatten() {
-            runspore_schema::check(schema, runspore_schema::ROOT_LEVEL).map_err(|e| {
+            runspore_schema::check(schema, runspore_schema::ROOT_LEVEL + depth).map_err(|e| {
                 HostError::invalid(
                     runspore_schema::INVALID_SCHEMA,
                     format!("nodes.{id}.outputSchemas.{outcome}: {e}"),
@@ -866,6 +913,17 @@ impl Engine {
             workflow_json,
             &started,
         )?;
+        // A run reaching a workflow action would need a child run, which this host does
+        // not start yet: refused before anything is created (spec/host.md §2).
+        if let Some((id, child)) = workflow_actions(&workflow).next() {
+            return Err(HostError::invalid(
+                WORKFLOW_ACTION_UNSUPPORTED,
+                format!(
+                    "action `{id}` runs workflow `{child}`: this spore checks and builds \
+                     workflow actions, but does not run them yet"
+                ),
+            ));
+        }
         // The input against the workflow's inputSchema, before anything is created
         // (spec/host.md §2, spec/schema.md §4).
         if let Some(schema) = workflow.get("inputSchema") {

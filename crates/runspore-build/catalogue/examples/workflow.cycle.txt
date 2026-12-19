@@ -1,0 +1,10 @@
+── Workflow that runs itself ── workflow.cycle/workflows/review/settings.json:5  workflow.cycle
+Action "post" of workflow "review" runs workflow "release", which leads back to workflow "review".
+
+  5 │     "post": { "kind": "workflow", "workflow": "release", "effect": "idempotent" }
+    │                                               ^^^^^^^^^
+
+To fix: break the circle: a workflow cannot run itself, directly or through other workflows.
+Why: a run of a workflow that runs itself would never end.
+
+1 problem in release. Nothing was run.
