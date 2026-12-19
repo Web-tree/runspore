@@ -210,3 +210,4 @@ Sources: https://github.com/serverlessworkflow/specification/blob/v1.0.0/dsl.md 
 - Inngest: https://www.inngest.com/docs/reference/functions/step-invoke, https://www.inngest.com/docs/reference/typescript/functions/triggers, https://www.inngest.com/docs/reference/typescript/functions/errors, https://www.inngest.com/docs/reference/functions/step-wait-for-event, https://www.inngest.com/docs/reference/functions/create, https://www.inngest.com/docs/features/inngest-functions/cancellation/cancel-on-events, https://github.com/inngest/inngest/issues/5042
 - Schema compatibility: https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html, https://www.typescriptlang.org/tsconfig/strictFunctionTypes.html
 - Runspore and SWL: Web-tree/runspore#369, Web-tree/spore-workflow-language#16, SWL `spec/definition.md` §3–4 and `spec/execution.md` §3–5 (read at the local clone), `docs/06-graph-semantics.md`, `spec/schema.md`, `CONTEXT.md`
+
