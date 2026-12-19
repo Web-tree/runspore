@@ -36,9 +36,6 @@ pub struct Stopped {
     pub exit: Option<i32>,
 }
 
-/// How many ticks a cancel of a 0.3 run takes at most to see its event consumed.
-const CANCEL_TICKS: usize = 8;
-
 impl Engine {
     /// Ends an unfinished run as `cancelled`. Repeating `request_id` is a duplicate
     /// and runs no stop; a run that has already ended is left as it is.
@@ -109,7 +106,10 @@ impl Engine {
         if receipt.disposition == Disposition::Applied {
             // The run's turns, this run alone and with nothing claimed, until the
             // event is consumed or the run is parked another way.
-            for _ in 0..CANCEL_TICKS {
+            // However many events are queued ahead of the cancel: each turn consumes
+            // at least one, and a tick that consumes none means the run is parked.
+            let mut applied = view.applied_sequence;
+            loop {
                 let report = self
                     .tick_for(Some(std::slice::from_ref(key)), Some(&[]))
                     .await?;
@@ -117,10 +117,13 @@ impl Engine {
                 let view = self.get_run(key).await?.ok_or_else(|| {
                     HostError::invalid("run.not-found", format!("run {} is gone", key.run))
                 })?;
-                let pending = view.applied_sequence + 1 < view.next_sequence;
-                if !pending || view.ended() || view.quarantine.is_some() {
+                if !view.pending() || view.ended() || view.quarantine.is_some() {
                     break;
                 }
+                if view.applied_sequence == applied {
+                    break;
+                }
+                applied = view.applied_sequence;
             }
         }
         let view = self.get_run(key).await?.ok_or_else(|| {

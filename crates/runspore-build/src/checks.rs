@@ -2714,6 +2714,13 @@ impl<'a> Checks<'a> {
                     .arg("arrow", arrow(from, to))
                     .arg("drop", Arg::computed(to.clone()))
             }
+            V::DropStart { start } => {
+                let at = graph
+                    .start
+                    .as_ref()
+                    .map_or_else(|| node_at(start), |(_, spot)| spot.at());
+                Diagnostic::new("dot.drop-start", at).arg("start", Arg::computed(start.clone()))
+            }
         };
         // One arrow can break a rule twice over (leaving one branch, entering another).
         if self

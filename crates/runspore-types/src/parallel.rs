@@ -175,6 +175,8 @@ pub enum Violation {
     ArrivalsNotGather { node: String },
     /// P14: a route to a `drop` node from a node that is in no region.
     DropOutsideRegion { from: String, to: String },
+    /// P14: `start` is a `drop` node, which only ends a branch and is never entered.
+    DropStart { start: String },
 }
 
 impl Violation {
@@ -207,7 +209,7 @@ impl Violation {
             V::ReadsOtherRegion { .. } | V::ArrivalsNotGather { .. } => 11,
             V::SharedSignal { .. } => 12,
             V::StopsUnsafe { .. } => 13,
-            V::DropOutsideRegion { .. } => 14,
+            V::DropOutsideRegion { .. } | V::DropStart { .. } => 14,
             V::TwoSplits { .. } | V::NestedGatherOutside { .. } | V::NestedRegionOutside { .. } => {
                 15
             }
@@ -347,6 +349,7 @@ impl fmt::Display for Violation {
                     "route to a drop node from outside a region: {from} -> {to}"
                 )
             }
+            V::DropStart { start } => write!(f, "start is a drop node: {start}"),
         }
     }
 }
@@ -888,6 +891,12 @@ pub fn check(
         }
     }
 
+    // P14: a run never starts at a drop node, which ends a branch and is not entered.
+    if is_drop(nodes, &workflow.start) {
+        broken.push(V::DropStart {
+            start: workflow.start.clone(),
+        });
+    }
     // P8 (members), P11 (arrivals), P14 (drop) on every node.
     for (id, node) in nodes {
         if !gathers.contains(id.as_str()) {

@@ -50,6 +50,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`dot.branches-never-meet`](dot.branches-never-meet.md) | problem | Branches that never meet |
 | [`dot.complete-in-branch`](dot.complete-in-branch.md) | problem | Step that completes the run inside a branch |
 | [`dot.drop-outside-branch`](dot.drop-outside-branch.md) | problem | Drop step outside a branch |
+| [`dot.drop-start`](dot.drop-start.md) | problem | Run that starts at a drop step |
 | [`dot.end-can-miss`](dot.end-can-miss.md) | problem | End step that can be left without what it needs |
 | [`dot.exhausted-arrow`](dot.exhausted-arrow.md) | problem | Arrow for "exhausted" without a loop limit |
 | [`dot.gather-can-miss`](dot.gather-can-miss.md) | problem | Meeting step that can be left without what it needs |

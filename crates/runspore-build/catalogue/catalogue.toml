@@ -1397,6 +1397,15 @@ args = { arrow = "code", drop = "computed" }
 example = "dot.drop-outside-branch"
 
 [[code]]
+code = "dot.drop-start"
+severity = "problem"
+title = '''Run that starts at a drop step'''
+message = '''{file} starts the run at step {start}, a "drop" step, which only ends a branch and is never entered.'''
+fix = '''start at the step the run begins with.'''
+args = { start = "computed" }
+example = "dot.drop-start"
+
+[[code]]
 code = "mapping.other-branch"
 severity = "problem"
 title = '''Reading a step of another branch'''
