@@ -158,6 +158,27 @@ fn a_run_at_a_held_async_step_is_held_whatever_its_holder_reports() {
     assert_eq!(need(&run("running"), &facts), Some(Need::Held));
 }
 
+/// 0.3: a held async command whose holder still works decides before a held workflow
+/// step listed ahead of it, so following the run goes on while that command works.
+#[test]
+fn a_working_async_step_decides_before_a_workflow_step() {
+    let mut workflow = step(StepState::Held);
+    workflow.kind = "workflow".into();
+    workflow.child_run = Some("child_1".into());
+    let command = AsyncStep {
+        kind: "command".into(),
+        node_id: "build".into(),
+        ..step(StepState::Held)
+    };
+    let both = [workflow, command.clone()];
+    assert_eq!(deciding(&both, false), Some(&command));
+    let facts = Facts {
+        step: deciding(&both, false),
+        ..alone()
+    };
+    assert_eq!(need(&run("running"), &facts), Some(Need::Held));
+}
+
 /// A held workflow step waits on its child run: the run needs `child`.
 #[test]
 fn a_run_at_a_held_workflow_step_waits_on_its_child() {
