@@ -248,3 +248,41 @@ async fn a_floor_of_zero_never_pauses() {
     let view = rig.engine.run_until_parked(&key).await.unwrap();
     assert_eq!(view.status, "completed");
 }
+
+/// A workflow step is a step like any other: on a full disk it is not claimed and its
+/// child run is not created until space returns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_on_a_full_disk_starts_no_child_run() {
+    let rig = rig("disk-child", 0);
+    let workflow = serde_json::to_vec(&json!({
+        "format": "runspore.workflow/0.2", "name": "parent", "start": "call",
+        "actions": {"call": {"kind": "workflow", "workflow": "child", "effect": "idempotent"}},
+        "nodes": {
+            "call": {"kind": "activity", "action": "call", "outcomes": {"ok": "done"}},
+            "done": {"kind": "complete"}
+        },
+        "workflows": {"child": {
+            "format": "runspore.workflow/0.2", "name": "child", "start": "done",
+            "nodes": {"done": {"kind": "complete"}}
+        }}
+    }))
+    .unwrap();
+    let key = rig
+        .engine
+        .start(&workflow, json!({}), "k")
+        .await
+        .unwrap()
+        .key;
+    for _ in 0..5 {
+        assert_eq!(rig.engine.tick().await.unwrap().dispatched, 0);
+    }
+    assert_eq!(rig.engine.runs().await.unwrap().len(), 1, "no child run");
+    assert_eq!(
+        paused(&rig.changes),
+        vec![(None, "disk full (0 B free on /data)".to_string())]
+    );
+
+    rig.free.store(PLENTY, Ordering::SeqCst);
+    let done = rig.engine.run_until_parked(&key).await.unwrap();
+    assert_eq!(done.status, "completed");
+}

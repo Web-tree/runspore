@@ -1913,16 +1913,17 @@ impl Inner {
         if this.left_alone(&key, &invocation_id).await {
             return Ok(Dispatched::Not);
         }
-        // A workflow action runs as a child run, held from its claim (§2, Child runs).
-        if this.is_workflow(&key, &invocation_id).await {
-            return Inner::start_child(this, key, invocation_id).await;
-        }
         // On a full disk no new step is taken (spec/host.md §2, Disk pressure).
         if let Some(full) = this.disk_full() {
             this.held_back(&key, None, &full).await;
             return Ok(Dispatched::Not);
         }
         this.unpaused(&key);
+        // A workflow action runs as a child run, held from its claim (§2, Child runs):
+        // like any step, not while the disk is full.
+        if this.is_workflow(&key, &invocation_id).await {
+            return Inner::start_child(this, key, invocation_id).await;
+        }
         let delivery = match this.deliver(&key, &invocation_id).await? {
             Ok(delivery) => delivery,
             Err(Undeliverable::Quarantined) => return Ok(Dispatched::Quarantined),
