@@ -300,6 +300,18 @@ impl Inner {
             );
             return Ok(Attached::Ended(unknown(message, &child_run)));
         }
+        // A parent that stopped or let go of the step before the child existed found
+        // no child to cancel: the child is cancelled now, before any step of it runs.
+        let child = match child.ended() {
+            true => child,
+            false => {
+                Inner::reconcile_child(this, &child).await?;
+                match retry(false, || this.store.get_run(&child.key)).await? {
+                    Some(now) => now,
+                    None => child,
+                }
+            }
+        };
         if !child.ended() {
             return Ok(Attached::Running);
         }

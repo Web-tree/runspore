@@ -659,3 +659,86 @@ async fn a_losing_branch_cancels_its_child() {
         format!("cancel/parent:{}", slow.invocation_id)
     );
 }
+
+/// Cancels the parent through another engine right after the parent's workflow step is
+/// claimed, before its child exists.
+struct CancelAtClaim {
+    other: Engine,
+    fired: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Hook for CancelAtClaim {
+    async fn claimed(
+        &self,
+        _inner: &SqliteStore,
+        receipt: Receipt<Claim>,
+    ) -> StoreResult<Receipt<Claim>> {
+        if receipt.value.node_id == "ship" && !self.fired.swap(true, Ordering::SeqCst) {
+            let key = receipt.value.attempt.key.clone();
+            let cancelled = self.other.cancel(&key, "c1", Some("stop")).await.unwrap();
+            assert_eq!(cancelled.status, "stopping", "awaits the step");
+        }
+        Ok(receipt)
+    }
+}
+
+/// 0.3: a parent cancelled by another engine after its `unsafe` workflow step is claimed
+/// and before the child exists awaits that step, and its cancel finds no child. The
+/// child is cancelled as soon as it is created, before any step of it is claimed, and
+/// the parent then ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parent_cancelled_before_its_child_exists_cancels_it_at_once() {
+    let path = temp_db("child-cancel-early");
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = calls.clone();
+    let native = NativeRunner::new().function("deploy", move |_ctx, _input| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        async move {
+            ActivityOutput::Success {
+                outcome: "ok".into(),
+                output: json!(null),
+            }
+        }
+    });
+    // The other engine's first sweep is spent, so its cancel does not start the child
+    // itself: the parent's cancel finds no child.
+    let other = engine_on(&path);
+    other.tick().await.unwrap();
+    let store = Hooked {
+        inner: Arc::new(SqliteStore::open(&path).unwrap()),
+        hook: CancelAtClaim {
+            other,
+            fired: AtomicBool::new(false),
+        },
+    };
+    let engine = Engine::new(
+        Arc::new(store),
+        Arc::new(NativeReducer),
+        ActivityRegistry::with_builtins(native),
+        config(&path),
+    );
+    let workflow = serde_json::to_vec(&json!({
+        "format": "runspore.workflow/0.3", "name": "ship", "start": "ship",
+        "actions": {"deploy": {"kind": "workflow", "workflow": "deploy", "effect": "unsafe"}},
+        "nodes": {
+            "ship": {"kind": "activity", "action": "deploy", "outcomes": {"ok": "done"}},
+            "done": {"kind": "complete"}
+        },
+        "workflows": {"deploy": {
+            "format": "runspore.workflow/0.3", "name": "deploy", "start": "deploy",
+            "actions": {"deploy": {"kind": "native", "function": "deploy", "effect": "unsafe"}},
+            "nodes": {
+                "deploy": {"kind": "activity", "action": "deploy", "outcomes": {"ok": "done"}},
+                "done": {"kind": "complete"}
+            }
+        }}
+    }))
+    .unwrap();
+    let key = engine.start(&workflow, json!({}), "s1").await.unwrap().key;
+    let done = engine.run_until_parked(&key).await.unwrap();
+    assert_eq!(done.status, STATUS_CANCELLED);
+    let child = child_of(&engine, &key).await;
+    assert_eq!(child.status, STATUS_CANCELLED);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "no step of the child ran");
+}
