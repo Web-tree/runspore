@@ -98,6 +98,39 @@ fn a_child_folder_alone_may_run_another_child() {
     assert_eq!(out.code(), Some(0), "{}", out.stderr);
 }
 
+/// A child folder checked by itself reports the problems of a child it runs, at that
+/// child's file, and is not valid.
+#[test]
+fn a_child_folder_alone_reports_a_broken_child_it_runs() {
+    let dir = Dir::new("workflow-actions-child-alone-broken");
+    closure(&dir);
+    let mut child = review();
+    child["actions"] =
+        json!({"tell": {"kind": "workflow", "workflow": "tell", "effect": "idempotent"}});
+    child["start"] = json!("tell");
+    child["nodes"]["tell"] =
+        json!({"kind": "activity", "action": "tell", "outcomes": {"ok": "wait"}});
+    dir.folder("release/workflows/review", &child);
+    dir.folder(
+        "release/workflows/tell",
+        &json!({
+            "format": "runspore.workflow/0.2", "name": "tell", "start": "send",
+            "actions": {"send": {"kind": "command", "argv": ["echo"]}},
+            "nodes": {"send": {"kind": "activity", "action": "send", "outcomes": {"ok": "done"}},
+                      "done": {"kind": "complete"}}
+        }),
+    );
+    let out = dir.run(&[
+        "--native-kernel",
+        "validate",
+        "--short",
+        "release/workflows/review",
+    ]);
+    assert_eq!(out.code(), Some(2), "{}{}", out.stdout, out.stderr);
+    assert!(out.stderr.contains("tell/settings.json"), "{}", out.stderr);
+    assert!(out.stderr.contains("action.no-effect"), "{}", out.stderr);
+}
+
 /// A start no longer refuses a workflow action: the run is created.
 #[test]
 fn a_run_with_a_workflow_action_starts() {

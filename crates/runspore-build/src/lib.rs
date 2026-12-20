@@ -403,18 +403,25 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
         &closure,
         Some(name),
     )?;
-    let Some(built) = &mut checked.built else {
+    let Some(built) = &checked.built else {
         return Ok(checked);
     };
     let mut packages = Map::new();
     let mut files = Vec::new();
+    let mut every_one_built = true;
     let mut frontier = closure::calls(&built.package);
     while let Some(next) = frontier.pop() {
-        if packages.contains_key(&next) || next == name {
+        if packages.contains_key(&next) || next == name || !closure.children.contains_key(&next) {
             continue;
         }
         let folder = closure::child_folder(root, &next);
-        match check_folder(&folder, machine, &closure, Some(&next))?.built {
+        let sibling = check_folder(&folder, machine, &closure, Some(&next))?;
+        // Its problems are the child's too: the child does not build without it. It
+        // is shown beside the child's own folder, at `../<name>`.
+        checked
+            .report
+            .add_child(&format!("../{next}"), sibling.report);
+        match sibling.built {
             Some(sibling) => {
                 frontier.extend(closure::calls(&sibling.package));
                 // Its files under its folder with its own owners, as the root's build
@@ -427,12 +434,16 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
                 packages.insert(next, sibling.package);
             }
             None => {
-                checked.built = None;
-                return Ok(checked);
+                every_one_built = false;
+                packages.insert(next, Value::Null);
             }
         }
     }
-    if !packages.is_empty() {
+    if !every_one_built {
+        checked.built = None;
+        return Ok(checked);
+    }
+    if let (Some(built), false) = (&mut checked.built, packages.is_empty()) {
         built.package["workflows"] = Value::Object(packages);
         built.files.extend(files);
         // By path, then owner (spec/artifact.md §2).

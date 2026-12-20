@@ -330,7 +330,8 @@ of them):
 each invocation of a workflow action as a child run (host.md §2, Child runs). A child
 folder checked by itself, `spore validate release/workflows/review`, is checked in its
 root's closure: it may run the root's other children, and its package carries those
-it reaches.
+it reaches, with their files. A problem of a child it reaches is reported too, at that
+child's file (`<child>/../<other>/settings.json`), and the folder is not valid.
 
 Two more rules cover a workflow action's neighbours:
 
