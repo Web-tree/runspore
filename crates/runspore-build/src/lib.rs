@@ -407,6 +407,7 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
         return Ok(checked);
     };
     let mut packages = Map::new();
+    let mut files = Vec::new();
     let mut frontier = closure::calls(&built.package);
     while let Some(next) = frontier.pop() {
         if packages.contains_key(&next) || next == name {
@@ -416,6 +417,13 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
         match check_folder(&folder, machine, &closure, Some(&next))?.built {
             Some(sibling) => {
                 frontier.extend(closure::calls(&sibling.package));
+                // Its files under its folder with its own owners, as the root's build
+                // seals them, so a child run of it gets its step files.
+                let within = format!("{}/{next}", closure::WORKFLOWS_DIR);
+                files.extend(sibling.files.into_iter().map(|file| File {
+                    path: format!("{within}/{}", file.path),
+                    ..file
+                }));
                 packages.insert(next, sibling.package);
             }
             None => {
@@ -426,6 +434,11 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
     }
     if !packages.is_empty() {
         built.package["workflows"] = Value::Object(packages);
+        built.files.extend(files);
+        // By path, then owner (spec/artifact.md §2).
+        built
+            .files
+            .sort_by(|a, b| (&a.path, &a.owner).cmp(&(&b.path, &b.owner)));
     }
     Ok(checked)
 }
