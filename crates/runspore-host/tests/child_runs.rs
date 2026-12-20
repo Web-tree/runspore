@@ -305,6 +305,82 @@ async fn a_retry_of_a_stuck_workflow_step_starts_a_new_child() {
     assert_eq!(result(&done), json!({"output": "ok"}));
 }
 
+/// `release` whose child `review` has one step, of action `action`.
+fn release_running(action: Value) -> Vec<u8> {
+    let mut workflow: Value = serde_json::from_slice(&release("idempotent")).unwrap();
+    workflow["workflows"]["review"] = json!({
+        "format": "runspore.workflow/0.2", "name": "review", "start": "work",
+        "outcomes": ["approved", "withdrawn"],
+        "actions": {"work": action},
+        "nodes": {
+            "work": {"kind": "activity", "action": "work",
+                     "outcomes": {"approved": "approved", "withdrawn": "withdrawn"}},
+            "approved": {"kind": "complete", "outcome": "approved"},
+            "withdrawn": {"kind": "complete", "outcome": "withdrawn"}
+        }
+    });
+    serde_json::to_vec(&workflow).unwrap()
+}
+
+/// The error of the parent's step, taken through its `failed` arrow.
+async fn step_error(engine: &Engine, key: &RunKey) -> Value {
+    let done = engine.run_until_parked(key).await.unwrap();
+    assert_eq!(done.status, "completed", "through the failed route");
+    let results = results(engine, key).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results[0]["retryable"], false);
+    result(&done)["output"]["error"].clone()
+}
+
+/// A child whose step runner the artifact does not hold (here: no artifact at all) is
+/// refused when it starts, as `start` refuses a root: the parent's step fails at once
+/// with the refusal's code, and no child run is created.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_whose_runner_is_missing_fails_the_step_at_its_start() {
+    let path = temp_db("child-no-runner");
+    let engine = engine_on(&path);
+    let action = json!({"kind": "component", "module": "runner.wasm", "effect": "idempotent",
+                        "outcomes": ["approved", "withdrawn"]});
+    let key = engine
+        .start(&release_running(action), json!({}), "r1")
+        .await
+        .unwrap()
+        .key;
+    let error = step_error(&engine, &key).await;
+    assert_eq!(error["code"], "component.no-artifact", "{error}");
+    assert_eq!(engine.runs().await.unwrap().len(), 1, "no child run");
+}
+
+/// A child with an action of a kind the host that reaches it does not run is refused
+/// at its start the same way, rather than left waiting for a capable host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_this_host_cannot_run_fails_the_step_at_its_start() {
+    let path = temp_db("child-kind-missing");
+    let native = NativeRunner::new().function("decide", |_ctx, _input| async move {
+        ActivityOutput::Success {
+            outcome: "approved".into(),
+            output: json!(null),
+        }
+    });
+    let starter = engine_with(&path, native, config(&path));
+    let action = json!({"kind": "native", "function": "decide", "effect": "idempotent",
+                        "outcomes": ["approved", "withdrawn"]});
+    let key = starter
+        .start(&release_running(action), json!({}), "r1")
+        .await
+        .unwrap()
+        .key;
+    // A host with no `native` runner works the run.
+    let worker = Engine::new(
+        Arc::new(SqliteStore::open(&path).unwrap()),
+        Arc::new(NativeReducer),
+        ActivityRegistry::new().with("command", Arc::new(runspore_host::CommandRunner)),
+        config(&path),
+    );
+    let error = step_error(&worker, &key).await;
+    assert_eq!(error["code"], "action.kind-unregistered", "{error}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_the_parent_cancels_its_child() {
     let path = temp_db("parent-cancelled");

@@ -97,6 +97,14 @@ pub fn child_package(package: &[u8], name: &str) -> Result<Vec<u8>, String> {
     canonical::to_vec(&child).map_err(|e| e.to_string())
 }
 
+/// A package's `name`.
+fn package_name(workflow: &Value) -> &str {
+    workflow
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 /// What a child run says for its parent's attempt.
 enum Attached {
     /// The child has not ended: the attempt stays held.
@@ -374,6 +382,19 @@ impl Inner {
                 }),
             None => None,
         };
+        // Each step runner the child's `component` actions name, as `start` checks the
+        // root's: sealed under the child's folder of the artifact, and a runner.
+        let manifest = match &view.artifact_digest {
+            Some(digest) => this.manifest(digest).await.ok(),
+            None => None,
+        };
+        let sealed = manifest
+            .as_deref()
+            .zip(artifact.as_ref().map(|a| &a.bytes[..]));
+        let within = format!("workflows/{}/", package_name(&workflow));
+        if let Err(e) = crate::component::check_runners_in(&bytes, sealed, &within) {
+            return Ok(Err(refused(e)));
+        }
         let package_digest = digest::package(&bytes);
         let request = CreateRun {
             mutation: mutation(

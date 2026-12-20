@@ -667,7 +667,12 @@ holds for it and it can run its siblings. The same parent package always gives t
 same child package, which is stored as any package is. A grandchild's package is made
 from its parent's the same way. The child records the parent's artifact digest and
 base folder, and its input is the invocation's evaluated input. `start`'s checks apply
-to it: the handshake, `onIntervention`, the dry transition and its `inputSchema`.
+to it, against the host that starts it: the handshake and each action's runner,
+`onIntervention`, the dry transition, its `inputSchema`, and the step runner of each
+`component` action, which must be an `asset` of that action under `workflows/<name>/`
+of the parent's artifact (`component.no-artifact`, `component.module-missing`,
+`component.invalid`). A refusal fails the parent's step at once (Result, below), so a
+child this host cannot run never waits for one that can.
 
 **Start.** Dispatch (`tick`) claims a due invocation of a workflow action with a
 holder handle `{"childRun": "<child run ID>"}` and a lease and deadline of
