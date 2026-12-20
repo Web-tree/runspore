@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.0](https://github.com/Web-tree/runspore/compare/v0.14.0...v0.15.0) (2026-12-20)
+
+
+### Features
+
+* parallel branches for runspore/0.3: splits, gathers, cancellation ([#397](https://github.com/Web-tree/runspore/issues/397)) ([6953067](https://github.com/Web-tree/runspore/commit/6953067cc5d9e1e9b58adcc96df5f4da7c595a87)), refs [#186](https://github.com/Web-tree/runspore/issues/186)
+* run a workflow action as a child run ([#405](https://github.com/Web-tree/runspore/issues/405)) ([fd2eff3](https://github.com/Web-tree/runspore/commit/fd2eff3e41464a45d0369a7b21d12975b1493d90))
+
 ## [0.14.0](https://github.com/Web-tree/runspore/compare/v0.13.0...v0.14.0) (2026-12-19)
 
 
