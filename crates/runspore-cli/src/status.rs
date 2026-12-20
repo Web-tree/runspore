@@ -1175,7 +1175,8 @@ impl Status<'_> {
             "step       {} {}{actor}, attempt {}",
             s.kind, s.state, s.attempt
         );
-        if let Some(deadline) = &s.deadline_ms {
+        // A workflow step is held until its child ends: it has no deadline to show.
+        if let (Some(deadline), None) = (&s.deadline_ms, s.child_run) {
             text += &format!(", deadline {deadline} ms");
         }
         text += "\n";

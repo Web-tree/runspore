@@ -383,7 +383,8 @@ impl Engine {
                 };
                 step.missing = missing;
                 step.child_run = is_workflow
-                    .then(|| ids::child_run(&view.key.tenant, &view.key.run, &step.invocation_id));
+                    .then(|| super::child::child_of(invocation.holder.as_deref()))
+                    .flatten();
                 step.waits = match is_workflow {
                     true => None,
                     false => self.holder_waits(&view.key),
@@ -996,8 +997,8 @@ impl Engine {
         match retry(true, || self.inner.store.expire_attempt(request.clone())).await {
             Ok(receipt) => {
                 // An abandoned workflow step's child is cancelled, as its parent's cancel.
-                if step.child_run.is_some() {
-                    Inner::cancel_child_of(&self.inner, key, &step.invocation_id).await?;
+                if let Some(child) = &step.child_run {
+                    Inner::cancel_child_of(&self.inner, key, &step.invocation_id, child).await?;
                 }
                 Ok(StepReport {
                     key: key.clone(),

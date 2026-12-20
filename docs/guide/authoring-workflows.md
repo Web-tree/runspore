@@ -308,6 +308,8 @@ The child is a run of its own, with its own ID:
   step as a failure, `subworkflows.child-cancelled`, which the step's `failed` arrow
   can take;
 - a child that fails ends the step as a failure with the child's error, tried once.
+- a step left stuck by its child is answered in the parent. `spore resolve <parent>
+  --retry` starts a new child for the step; the old one stays as it ended.
 
 The parent and every child always come from the same artifact, the one the run
 started from: changing the child's folder later changes nothing a started run sees.

@@ -236,6 +236,75 @@ async fn a_child_someone_else_cancels_is_child_cancelled() {
     );
 }
 
+/// A person's retry of a stuck workflow step is attempt 2 of the same invocation: it
+/// starts a new child, named by the attempt too, and the run goes on with that child.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_of_a_stuck_workflow_step_starts_a_new_child() {
+    let path = temp_db("child-retry");
+    let engine = engine_on(&path);
+    let mut workflow: Value = serde_json::from_slice(&release("idempotent")).unwrap();
+    // No `failed` arrow: a failure makes the step stuck (0.2).
+    workflow["nodes"]["review"]["outcomes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("failed");
+    workflow["nodes"].as_object_mut().unwrap().remove("broken");
+    let workflow = serde_json::to_vec(&workflow).unwrap();
+    let key = engine.start(&workflow, json!({}), "r1").await.unwrap().key;
+    engine.run_until_parked(&key).await.unwrap();
+    let first = child_of(&engine, &key).await;
+    engine.cancel(&first.key, "person", None).await.unwrap();
+    let stuck = engine.run_until_parked(&key).await.unwrap();
+    assert_eq!(stuck.status, "needs-intervention");
+    let invocation = engine.list_invocations(&key).await.unwrap()[0]
+        .invocation_id
+        .clone();
+    let last = engine.last_results(&stuck).await.unwrap();
+    assert_eq!(
+        last[&invocation].error.as_ref().unwrap().code,
+        CHILD_CANCELLED
+    );
+
+    engine
+        .resolve(&key, "again", &invocation, Resolution::Retry)
+        .await
+        .unwrap();
+    let parked = engine.run_until_parked(&key).await.unwrap();
+    assert_eq!(parked.status, "running", "held at the new child");
+    let open: Vec<RunView> = engine
+        .runs()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.parent.is_some() && !r.ended())
+        .collect();
+    assert_eq!(open.len(), 1, "{open:?}");
+    let second = &open[0];
+    assert_ne!(second.key.run, first.key.run);
+    assert_eq!(
+        second.key.run,
+        ids::child_run("default", &key.run, &invocation, 2)
+    );
+    assert_eq!(second.start_key, "r1/review/1.2");
+    let runs = engine.runs().await.unwrap();
+    let step = engine.needs(&parked, &runs).await.unwrap().step.unwrap();
+    assert_eq!(step.child_run.as_deref(), Some(second.key.run.as_str()));
+
+    engine
+        .signal(
+            &second.key,
+            "m1",
+            "review",
+            Some("approved".into()),
+            json!("ok"),
+        )
+        .await
+        .unwrap();
+    let done = engine.run_until_parked(&key).await.unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(result(&done), json!({"output": "ok"}));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_the_parent_cancels_its_child() {
     let path = temp_db("parent-cancelled");
@@ -265,7 +334,7 @@ async fn cancelling_the_parent_cancels_its_child() {
 async fn a_child_that_cannot_be_read_is_unknown() {
     let path = temp_db("child-unreachable");
     let invocation = ids::invocation("default", "run_parent", "review/1");
-    let squatter = ids::child_run("default", "run_parent", &invocation);
+    let squatter = ids::child_run("default", "run_parent", &invocation, 1);
     let other = engine_with(
         &path,
         NativeRunner::new(),
@@ -339,7 +408,7 @@ async fn a_restart_attaches_to_the_same_child() {
     let invocation = engine_on(&path).list_invocations(&key).await.unwrap()[0]
         .invocation_id
         .clone();
-    let child_run = ids::child_run("default", &key.run, &invocation);
+    let child_run = ids::child_run("default", &key.run, &invocation, 1);
     // The claim the dying worker made, as it makes it.
     let store = SqliteStore::open(&path).unwrap();
     let holder = canonical::to_vec(&json!({"childRun": child_run})).unwrap();

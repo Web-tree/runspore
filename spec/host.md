@@ -651,9 +651,14 @@ in the same store and tenant, whose parent is the step that started it. This is 
 its parent gives it.
 
 **Identity.** The child's run ID is `ids::child_run(tenant, parentRunId,
-invocationId)`, `child_<32 lowercase hex>`, so one invocation always names one child.
-Its start key is the parent's start key and the step's activation, `<parent start
-key>/<node>/<visit>`. It records the parent as `{runId, nodeId}` (store.md §2
+invocationId, attempt)`, `child_<32 lowercase hex>`. Attempt 1 is named by the run
+and the invocation alone, as SWL §6 says, so one invocation's try always names one
+child. A later attempt exists only when a person retries the step (`resolve` with
+`retry`, since the attempt cap is 1); its child is a new one, whose ID also takes the
+attempt number. Its start key is the parent's start key and the step's activation,
+`<parent start key>/<node>/<visit>`, with `.<attempt>` after it for a later attempt.
+The holder handle `{"childRun": …}` records which child an attempt started, and every
+later step that needs the child (settling, cancelling, `async_step`) reads it there. It records the parent as `{runId, nodeId}` (store.md §2
 `create_run`), so `list` shows it under its parent (cli.md, Runs that start runs).
 
 **Its package.** The parent's entry `workflows[name]`, made a root: it carries, under
@@ -699,9 +704,8 @@ refusal's code: the same input would be refused again. An `unknown` result goes 
 the kernel as any other: an `unsafe` step waits for a person, and with one attempt a
 repeatable step is out of attempts (kernel.md §7.3). A `resolve` of it is recorded in
 the parent alone; it does not change, end or replace the child. A `resolve` retry is a new
-attempt of the same invocation, so it attaches to the same child: a child that has
-ended gives the new attempt its result again at once. Running the child again takes a
-new visit of the step, a new invocation and so a new child.
+attempt of the same invocation, and starts a new child for it (Identity, above); the
+child of the earlier attempt is left as it ended.
 
 Settling happens right after the child's last turn commits (`tick`, Coordinate), in
 the sweep, and in `probe_step`, so a worker that dies between the child's end and the

@@ -270,3 +270,41 @@ fn cancelling_the_parent_cancels_the_child() {
     let status = spore(&dir, None, &["status", &child]).json();
     assert_eq!(status["status"], "cancelled", "{status}");
 }
+
+/// A child cancelled by someone else leaves the parent's step stuck; `resolve --retry`
+/// starts a new child for the new attempt, and the run completes with it.
+#[test]
+fn a_retry_of_a_stuck_step_starts_a_new_child() {
+    let dir = project("child-runs-retry");
+    let out = spore(&dir, None, &["run", "release-review", "--key", "r1"]);
+    assert_eq!(out.code(), Some(6), "{}", out.stderr);
+    let run = out.json()["runId"].as_str().unwrap().to_string();
+    let first = the_child(&dir);
+    let out = spore(&dir, None, &["cancel", &first]);
+    assert_eq!(out.code(), Some(0), "{}", out.stderr);
+    let out = spore(&dir, None, &["continue", &run, "--wait", "--exit-status"]);
+    assert_eq!(out.code(), Some(4), "stuck: {}{}", out.stdout, out.stderr);
+    let out = spore(&dir, None, &["resolve", &run, "--retry"]);
+    assert_eq!(out.code(), Some(0), "{}", out.stderr);
+    let out = spore(&dir, None, &["continue", &run, "--wait"]);
+    let json = out.json();
+    assert_eq!(json["needs"], "child", "{json}");
+    let second = json["step"]["childRun"].as_str().unwrap().to_string();
+    assert_ne!(second, first);
+    let out = spore(
+        &dir,
+        None,
+        &[
+            "signal",
+            &second,
+            "review",
+            "--outcome",
+            "approved",
+            "--data",
+            r#"{"by": "bo"}"#,
+        ],
+    );
+    assert_eq!(out.code(), Some(0), "{}", out.stderr);
+    let out = spore(&dir, None, &["continue", &run, "--wait", "--exit-status"]);
+    assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+}

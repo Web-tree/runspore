@@ -45,6 +45,13 @@ pub(super) fn holder(child_run: &str) -> Value {
     json!({"childRun": child_run})
 }
 
+/// The child run a held attempt waits for, read from its holder handle
+/// `{"childRun": …}`, the record of which child the attempt started.
+pub(super) fn child_of(holder: Option<&[u8]>) -> Option<String> {
+    let holder: Value = serde_json::from_slice(holder?).ok()?;
+    holder.get("childRun")?.as_str().map(String::from)
+}
+
 /// The cancel request a parent run makes of its child, so the child's cancel record says
 /// who cancelled it.
 fn parent_request(invocation_id: &str) -> String {
@@ -127,7 +134,16 @@ impl Inner {
         key: RunKey,
         invocation_id: String,
     ) -> Result<Dispatched, HostError> {
-        let child = ids::child_run(&key.tenant, &key.run, &invocation_id);
+        // The attempt the claim takes: the one the invocation's pending state authorizes.
+        let pending = retry(false, || this.store.list_invocations(&key)).await?;
+        let Some(number) = pending
+            .iter()
+            .find(|i| i.invocation_id == invocation_id)
+            .map(|i| i.attempt_number)
+        else {
+            return Ok(Dispatched::Not);
+        };
+        let child = ids::child_run(&key.tenant, &key.run, &invocation_id, number);
         let handle = canonical::to_vec(&holder(&child))
             .map_err(|e| HostError::invalid(e.code(), e.to_string()))?;
         let request = ClaimAttempt {
@@ -144,6 +160,17 @@ impl Inner {
             deadline_duration_ms: Some(CHILD_HOLD_MS),
         };
         match retry(true, || this.store.claim_attempt(request.clone())).await {
+            Ok(receipt) if receipt.value.attempt_number != number => {
+                // Not the attempt the handle names; never reached, since a claim takes
+                // the attempt the invocation authorizes. The handle is the record.
+                return Err(HostError::invalid(
+                    "host.child-attempt",
+                    format!(
+                        "claimed attempt {} of {invocation_id}, not {number}",
+                        receipt.value.attempt_number
+                    ),
+                ));
+            }
             Ok(_) => {}
             Err(f) if matches!(f.kind, StoreFailureKind::Conflict | StoreFailureKind::Stale) => {
                 return Ok(Dispatched::Not)
@@ -168,7 +195,7 @@ impl Inner {
             .iter()
             .any(|i| i.invocation_id == invocation_id && i.status == InvocationStatus::Running);
         if !running {
-            Inner::cancel_child_of(this, &key, &invocation_id).await?;
+            Inner::cancel_child_of(this, &key, &invocation_id, &child).await?;
         }
         Ok(Dispatched::Started)
     }
@@ -231,7 +258,14 @@ impl Inner {
         invocation: &InvocationView,
         name: &str,
     ) -> Result<Attached, HostError> {
-        let child_run = ids::child_run(&view.key.tenant, &view.key.run, &invocation.invocation_id);
+        let child_run = child_of(invocation.holder.as_deref()).unwrap_or_else(|| {
+            ids::child_run(
+                &view.key.tenant,
+                &view.key.run,
+                &invocation.invocation_id,
+                invocation.attempt_number,
+            )
+        });
         let child_key = RunKey::new(&view.key.tenant, &child_run);
         let bytes = match child_package(&package.bytes, name) {
             Ok(bytes) => bytes,
@@ -322,11 +356,15 @@ impl Inner {
             package.max_visits,
         )
         .unwrap_or(1);
-        let start_key = format!(
+        // A later attempt, a person's retry, starts its own child: `<visit>.<attempt>`.
+        let mut start_key = format!(
             "{}/{}",
             view.start_key,
             ids::activation(&invocation.node_id, visit)
         );
+        if invocation.attempt_number > 1 {
+            start_key += &format!(".{}", invocation.attempt_number);
+        }
         let artifact = match &view.artifact_digest {
             Some(digest) => retry(false, || this.store.get_artifact(digest))
                 .await?
@@ -436,7 +474,13 @@ impl Inner {
                     continue;
                 }
                 if let Ok(cancel) = serde_json::from_slice::<CancelActivity>(&command.payload) {
-                    let _ = Inner::cancel_child_of(this, key, &cancel.invocation_id).await;
+                    let child = ids::child_run(
+                        &key.tenant,
+                        &key.run,
+                        &cancel.invocation_id,
+                        cancel.attempt,
+                    );
+                    let _ = Inner::cancel_child_of(this, key, &cancel.invocation_id, &child).await;
                 }
             }
             // `RunStatus::parse` reads no 0.3 status, so the ended ones are named here.
@@ -466,7 +510,7 @@ impl Inner {
         let invocations = retry(false, || this.store.list_invocations(&parent_key)).await?;
         let invocation = invocations.iter().find(|i| {
             i.status == InvocationStatus::Running
-                && ids::child_run(&key.tenant, &parent.run_id, &i.invocation_id) == key.run
+                && child_of(i.holder.as_deref()).as_deref() == Some(key.run.as_str())
         });
         match invocation {
             Some(invocation) => Inner::settle_child(this, &view, invocation).await,
@@ -474,18 +518,16 @@ impl Inner {
         }
     }
 
-    /// Cancels the child run of the invocation `invocation_id` of `key`, if it has one
-    /// that has not ended, as its parent's cancel.
+    /// Cancels `child_run`, the child run of the invocation `invocation_id` of `key`,
+    /// if it exists, is that run's child and has not ended, as its parent's cancel.
     pub(super) fn cancel_child_of<'a>(
         this: &'a Arc<Self>,
         key: &'a RunKey,
         invocation_id: &'a str,
+        child_run: &'a str,
     ) -> Boxed<'a, Result<(), HostError>> {
         Box::pin(async move {
-            let child_key = RunKey::new(
-                &key.tenant,
-                ids::child_run(&key.tenant, &key.run, invocation_id),
-            );
+            let child_key = RunKey::new(&key.tenant, child_run);
             let Some(child) = retry(false, || this.store.get_run(&child_key)).await? else {
                 return Ok(());
             };
@@ -572,12 +614,17 @@ impl Inner {
         key: &RunKey,
         expired: &[CancelledAttempt],
     ) {
-        let invocations: BTreeSet<&str> = expired
+        let children: BTreeSet<(&str, String)> = expired
             .iter()
-            .map(|c| c.attempt.invocation_id.as_str())
+            .filter_map(|c| {
+                Some((
+                    c.attempt.invocation_id.as_str(),
+                    child_of(c.holder.as_deref())?,
+                ))
+            })
             .collect();
-        for invocation_id in invocations {
-            let _ = Inner::cancel_child_of(this, key, invocation_id).await;
+        for (invocation_id, child) in &children {
+            let _ = Inner::cancel_child_of(this, key, invocation_id, child).await;
         }
     }
 
