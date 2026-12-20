@@ -98,6 +98,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`file.absolute`](file.absolute.md) | problem | Absolute path |
 | [`file.backslash`](file.backslash.md) | problem | Backslash in a path |
 | [`file.fixed-name`](file.fixed-name.md) | problem | Reference to workflow.dot or settings.json |
+| [`file.in-child-folder`](file.in-child-folder.md) | problem | File of the root inside a child workflow's folder |
 | [`file.missing`](file.missing.md) | problem | File not found |
 | [`file.not-a-file`](file.not-a-file.md) | problem | Not a file |
 | [`file.outside`](file.outside.md) | problem | File outside the folder |

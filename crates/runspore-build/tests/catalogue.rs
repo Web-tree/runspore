@@ -57,7 +57,8 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 /// A copy of the example folder with `overlay` written over it, in a scratch folder.
-/// An overlay file `.removed` lists paths, one per line, the fix removes instead.
+/// An overlay file `.removed` lists paths, folders or files, one per line, the fix
+/// removes instead.
 struct Copy(PathBuf);
 
 impl Copy {
@@ -85,7 +86,11 @@ impl Copy {
                 .lines()
                 .filter(|l| !l.is_empty())
             {
-                std::fs::remove_dir_all(dir.join(path)).unwrap();
+                let path = dir.join(path);
+                match path.is_dir() {
+                    true => std::fs::remove_dir_all(path).unwrap(),
+                    false => std::fs::remove_file(path).unwrap(),
+                }
             }
         }
         // Symbolic links of the example come along as links.

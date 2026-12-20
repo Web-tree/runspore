@@ -338,6 +338,7 @@ Two more rules cover a workflow action's neighbours:
 | --- | --- |
 | `workflow` on an action whose `kind` is not `workflow` | `action.workflow-without-kind` |
 | `onIntervention` naming a workflow action | `on-intervention.workflow-action` |
+| A file the root names (an asset, instructions, a step runner, a schema) inside a child's folder, `workflows/<name>/` | `file.in-child-folder` |
 
 `inputSchema` is written the same way: one schema inline, or a file reference to a
 JSON file holding one, either in the authoring form. The build puts it into the

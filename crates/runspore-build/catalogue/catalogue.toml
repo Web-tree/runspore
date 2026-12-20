@@ -1172,6 +1172,16 @@ args = { path = "input" }
 example = "file.fixed-name"
 
 [[code]]
+code = "file.in-child-folder"
+severity = "problem"
+title = '''File of the root inside a child workflow's folder'''
+message = '''{path} is inside the folder of child workflow {child}, which belongs to that child.'''
+fix = '''move the file out of workflows/ and name it there.'''
+why = '''a child's folder holds the child's own files, and a run of the child takes its step files from there; a file of the root in it would be taken for the child's.'''
+args = { path = "input", child = "computed" }
+example = "file.in-child-folder"
+
+[[code]]
 code = "file.not-a-file"
 severity = "problem"
 title = '''Not a file'''

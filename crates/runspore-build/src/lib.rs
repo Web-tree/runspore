@@ -661,8 +661,8 @@ impl Drop for Scratch {
     }
 }
 
-/// A file of a fixed folder (`catalogue/fixed/<code>/`) listing the paths, one per
-/// line, that the fix removes from the example.
+/// A file of a fixed folder (`catalogue/fixed/<code>/`) listing the paths, folders or
+/// files, one per line, that the fix removes from the example.
 pub const REMOVED: &str = ".removed";
 
 /// A code's example, checked: the example's name, its report, the block of the code

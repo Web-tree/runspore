@@ -2395,6 +2395,16 @@ impl<'a> Checks<'a> {
             self.push(refuse("file.fixed-name"));
             return None;
         }
+        // A child's folder is the child's: the root's own files live outside it.
+        if self.here.is_none() {
+            let child = self.closure.children.keys().find(|c| {
+                entry_path.starts_with(&format!("{}/{c}/", crate::closure::WORKFLOWS_DIR))
+            });
+            if let Some(child) = child.cloned() {
+                self.push(refuse("file.in-child-folder").arg("child", Arg::computed(child)));
+                return None;
+            }
+        }
         let folder = std::fs::canonicalize(self.folder).ok()?;
         let Ok(target) = std::fs::canonicalize(self.folder.join(reference)) else {
             let mut d = refuse("file.missing");
