@@ -510,6 +510,10 @@ impl Inner {
         loop {
             let page = retry(false, || this.store.list_runs(tenant, cursor.clone(), PAGE)).await?;
             for view in &page.items {
+                // A child whose parent no longer waits for it is cancelled, even when
+                // a crash came between the parent's cancel and the child's (§2, Child
+                // runs).
+                Inner::reconcile_child(this, view).await?;
                 if view.ended() || view.quarantine.is_some() {
                     continue;
                 }
@@ -545,7 +549,9 @@ impl Engine {
             return Ok(None);
         };
         // A held workflow step is looked after by reading its child run's state; no
-        // program runs.
+        // program runs. A child the run no longer waits for is cancelled.
+        Inner::reconcile_children(&self.inner, &view).await?;
+        Inner::reconcile_child(&self.inner, &view).await?;
         if !view.ended() && view.quarantine.is_none() {
             Inner::settle_children(&self.inner, &view).await?;
         }

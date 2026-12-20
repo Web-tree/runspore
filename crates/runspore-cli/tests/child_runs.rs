@@ -308,3 +308,75 @@ fn a_retry_of_a_stuck_step_starts_a_new_child() {
     let out = spore(&dir, None, &["continue", &run, "--wait", "--exit-status"]);
     assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
 }
+
+/// A 0.3 parent `p` whose step `call` runs the child `wait`, which waits for a signal;
+/// the workflow action's effect is `effect`.
+fn parallel_parent(dir: &Dir, effect: &str) {
+    let write = |path: &str, text: &str| {
+        let path = dir.file(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "p/workflow.dot",
+        "digraph \"p\" {\n  dialect = \"runspore/0.3\";\n  start = \"call\";\n  call;\n  done [kind=\"complete\"];\n  call -> done;\n}\n",
+    );
+    write(
+        "p/settings.json",
+        &json!({
+            "format": "runspore.workflow/0.3",
+            "actions": {"call": {"kind": "workflow", "workflow": "wait", "effect": effect}},
+            "nodes": {"call": {"action": "call"}}
+        })
+        .to_string(),
+    );
+    write(
+        "p/workflows/wait/workflow.dot",
+        "digraph \"wait\" {\n  dialect = \"runspore/0.3\";\n  start = \"wait\";\n  wait [kind=\"await-signal\"];\n  done [kind=\"complete\"];\n  wait -> done;\n}\n",
+    );
+    write(
+        "p/workflows/wait/settings.json",
+        &json!({"format": "runspore.workflow/0.3", "nodes": {"wait": {"signal": "go"}}})
+            .to_string(),
+    );
+}
+
+/// The binary dies right after the turn that takes a 0.3 parent's cancel commits, before
+/// it cancels the child. A later `spore` cancels the child as the parent's cancel: the
+/// sweep for a parent that ended at once, and `status` for one that stops and awaits
+/// the child, which then ends.
+#[test]
+fn a_crash_after_the_parents_cancel_still_cancels_the_child() {
+    for effect in ["idempotent", "unsafe"] {
+        let dir = Dir::new(&format!("child-runs-cancel-crash-{effect}"));
+        parallel_parent(&dir, effect);
+        let out = spore(&dir, None, &["run", "p", "--key", "k"]);
+        assert_eq!(out.code(), Some(6), "{effect}: {}", out.stderr);
+        let run = out.json()["runId"].as_str().unwrap().to_string();
+        let child = the_child(&dir);
+        let out = spore(&dir, Some("host.turn.after-commit"), &["cancel", &run]);
+        assert!(killed(&out), "{effect}: {}{}", out.stdout, out.stderr);
+        let status = spore(&dir, None, &["status", &child, "--no-probe"]).json();
+        assert_eq!(status["status"], "waiting", "{effect}: the child was left");
+
+        match effect {
+            // The parent ended at once: a worker's sweep finds the child left behind.
+            "idempotent" => {
+                let out = spore(&dir, None, &["continue", &child]);
+                assert_eq!(out.code(), Some(7), "{}{}", out.stdout, out.stderr);
+            }
+            // The parent stops and awaits the child: its status cancels the child,
+            // whose end the parent then takes.
+            _ => {
+                let parent = spore(&dir, None, &["status", &run]).json();
+                assert_eq!(parent["status"], "stopping", "{parent}");
+                let out = spore(&dir, None, &["continue", &run, "--wait", "--exit-status"]);
+                assert_eq!(out.code(), Some(7), "{}{}", out.stdout, out.stderr);
+            }
+        }
+        let status = spore(&dir, None, &["status", &child]).json();
+        assert_eq!(status["status"], "cancelled", "{effect}: {status}");
+        let parent = spore(&dir, None, &["status", &run]).json();
+        assert_eq!(parent["status"], "cancelled", "{effect}: {parent}");
+    }
+}

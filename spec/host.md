@@ -219,7 +219,8 @@ One bounded pass. It never blocks on an activity.
    its action declares a probe, and starts a watch when its action declares a watch
    and this engine does not watch it yet. **0.2:** at the same pace it settles every held
    attempt of a workflow action (Child runs, below): it starts the child when it does
-   not exist yet, and finishes the attempt when the child has ended.
+   not exist yet, and finishes the attempt when the child has ended; and it cancels
+   each child run its parent no longer waits for.
 2. **Coordinate.** For each key of `scan_ready`, up to `turns_per_run` times:
    `load_turn`; fetch the package (cached by digest); call `reducer.transition` with
    the semantics the run's snapshot records, not the kernel's default, so a newer
@@ -254,7 +255,8 @@ One bounded pass. It never blocks on an activity.
    0.1 took them in `scan_due` order alone.
    **0.2:** an invocation of an `external` action is skipped: an actor claims it.
    **0.2:** an invocation of a workflow action is claimed and held at once, and its
-   child run started, with no runner and no slot (Child runs, below).
+   child run started, with no runner and no slot (Child runs, below), and like any
+   step not while the disk is full.
    **0.2:** so is one whose action this host falls short of (The handshake, below):
    nothing is claimed, and the step is `capability-missing` until a host that has the
    capability serves the run. 0.1 claimed it and failed the attempt with
@@ -726,6 +728,13 @@ store failure leaves the attempt held for the next try.
 - a turn's `activity.cancel` command (0.3: the run stops, or a branch loses at its
   gather) cancels the child of the invocation it names, awaited or not;
 - `abandon_step` of a held workflow step cancels its child.
+
+The cancel is made again until it holds: the sweep and `probe_step` cancel, as the
+parent's cancel, each unfinished child whose parent no longer waits for it, the
+attempt its holder handle is named in having ended (cancelled, abandoned, expired) or
+the parent stopping (0.3), so a worker that dies after the parent's cancel commits
+and before the child's (`host.turn.after-commit`) leaves no child running. Repeating it
+is a duplicate.
 
 A child of a 0.3 document takes the cancel as a `run.cancelled` event, and the engine
 takes its turns at once, so its own children are cancelled in turn. A child that keeps

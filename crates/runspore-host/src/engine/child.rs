@@ -629,6 +629,54 @@ impl Inner {
         })
     }
 
+    /// Cancels `child`, a child run of a workflow step, when its parent no longer waits
+    /// for it, as the parent's cancel: the step's attempt was cancelled, abandoned or
+    /// expired, or the parent stops (0.3) and awaits it. What a crash between the
+    /// parent's cancel and its child's would leave undone. Repeating it changes nothing.
+    pub(super) async fn reconcile_child(
+        this: &Arc<Self>,
+        child: &RunView,
+    ) -> Result<(), HostError> {
+        let Some(parent) = child.parent.as_ref().filter(|_| !child.ended()) else {
+            return Ok(());
+        };
+        let parent_key = RunKey::new(&child.key.tenant, &parent.run_id);
+        let Some(view) = retry(false, || this.store.get_run(&parent_key)).await? else {
+            return Ok(());
+        };
+        let invocations = retry(false, || this.store.list_invocations(&parent_key)).await?;
+        // A run started by `spore start` from a step is named by no holder handle.
+        let Some(invocation) = invocations
+            .iter()
+            .find(|i| child_of(i.holder.as_deref()).as_deref() == Some(child.key.run.as_str()))
+        else {
+            return Ok(());
+        };
+        let stopping = view.state().is_some_and(|s| s.pending.is_some());
+        if invocation.status == InvocationStatus::Running && !stopping && !view.ended() {
+            return Ok(());
+        }
+        Inner::cancel_child_of(this, &parent_key, &invocation.invocation_id, &child.key.run).await
+    }
+
+    /// [`Inner::reconcile_child`] of each child run the workflow steps of `view` started.
+    pub(super) async fn reconcile_children(
+        this: &Arc<Self>,
+        view: &RunView,
+    ) -> Result<(), HostError> {
+        let invocations = retry(false, || this.store.list_invocations(&view.key)).await?;
+        for invocation in &invocations {
+            let Some(child) = child_of(invocation.holder.as_deref()) else {
+                continue;
+            };
+            let key = RunKey::new(&view.key.tenant, &child);
+            if let Some(child) = retry(false, || this.store.get_run(&key)).await? {
+                Inner::reconcile_child(this, &child).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Cancels the child run of each of `expired`, the attempts a store cancel ended.
     pub(super) async fn cancel_children(
         this: &Arc<Self>,
