@@ -104,6 +104,12 @@ fn the_example_routes_on_two_endings_of_its_child() {
     assert_eq!(out.code(), Some(6), "held at its child: {}", out.stderr);
     let run = out.json()["runId"].as_str().unwrap().to_string();
     let child = waits_on_the_child(&dir, &run);
+    let shown = spore(&dir, None, &["step", "show", &run]).json();
+    assert_eq!(
+        shown["outcomes"],
+        json!(["approved", "rejected"]),
+        "the step ends as its child does: {shown}"
+    );
     let out = spore(
         &dir,
         None,

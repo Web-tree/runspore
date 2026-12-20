@@ -53,6 +53,7 @@ fn step(state: StepState) -> AsyncStep {
         missing: None,
         candidate: None,
         waits: None,
+        child_run: None,
     }
 }
 
@@ -155,6 +156,19 @@ fn a_run_at_a_held_async_step_is_held_whatever_its_holder_reports() {
         ..alone()
     };
     assert_eq!(need(&run("running"), &facts), Some(Need::Held));
+}
+
+/// A held workflow step waits on its child run: the run needs `child`.
+#[test]
+fn a_run_at_a_held_workflow_step_waits_on_its_child() {
+    let mut held = step(StepState::Held);
+    held.kind = "workflow".into();
+    held.child_run = Some("child_1".into());
+    let facts = Facts {
+        step: Some(&held),
+        ..alone()
+    };
+    assert_eq!(need(&run("running"), &facts), Some(Need::Child));
 }
 
 #[test]

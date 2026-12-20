@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use runspore_build::{check, Checked, Machine};
-use runspore_types::artifact::EntryKind;
+use runspore_types::artifact::{EntryKind, Owner};
 use serde_json::{json, Map, Value};
 
 /// A folder tree in a fresh temporary directory, removed when dropped.
@@ -179,7 +179,8 @@ fn the_package_and_the_artifact_carry_the_closure() {
         "a child's package is built as any other"
     );
 
-    // Each child's files are sealed under its folder, as sources.
+    // Each child's files are sealed under its folder, with the child's own owners: a
+    // child run takes its step files from there.
     let sealed = built.seal().unwrap();
     let entries: Vec<(&str, EntryKind)> = sealed
         .manifest
@@ -194,12 +195,28 @@ fn the_package_and_the_artifact_carry_the_closure() {
             ("workflow.dot", EntryKind::Source),
             ("workflows/notify/settings.json", EntryKind::Source),
             ("workflows/notify/workflow.dot", EntryKind::Source),
-            ("workflows/review/instructions/post.md", EntryKind::Source),
+            (
+                "workflows/review/instructions/post.md",
+                EntryKind::Instructions
+            ),
             ("workflows/review/settings.json", EntryKind::Source),
             ("workflows/review/workflow.dot", EntryKind::Source),
         ]
     );
-    assert!(sealed.manifest.entries.iter().all(|e| e.owner.is_none()));
+    let owners: Vec<(&str, &Owner)> = sealed
+        .manifest
+        .entries
+        .iter()
+        .filter_map(|e| Some((e.path.as_str(), e.owner.as_ref()?)))
+        .collect();
+    assert_eq!(
+        owners,
+        [(
+            "workflows/review/instructions/post.md",
+            &Owner::Node("post".into())
+        )],
+        "the child's own step owns it"
+    );
 }
 
 /// The package digest covers every child: a change in one is another package.

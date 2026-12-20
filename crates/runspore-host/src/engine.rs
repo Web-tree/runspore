@@ -322,6 +322,14 @@ impl Package {
         Some(routed.collect())
     }
 
+    /// The outcomes the child `name` of `workflows` ends with; `["ok"]` when it
+    /// declares none.
+    fn child_outcomes(&self, name: &str) -> Vec<String> {
+        let workflow: Value = serde_json::from_slice(&self.bytes).unwrap_or(Value::Null);
+        let child = workflow.pointer(&format!("/workflows/{name}"));
+        held::outcomes(child.unwrap_or(&Value::Null))
+    }
+
     /// The schema node `node_id` declares for `outcome`, if any.
     fn schema(&self, node_id: &str, outcome: &str) -> Option<&Value> {
         self.nodes.get(node_id)?.get("outputSchemas")?.get(outcome)

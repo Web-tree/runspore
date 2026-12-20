@@ -430,7 +430,12 @@ impl Engine {
             "activity" => {
                 let action_id = node["action"].as_str().unwrap_or_default().to_string();
                 let action = package.actions.get(&action_id).unwrap_or(&Value::Null);
-                (Some(action_id), None, outcomes(action))
+                // A workflow action's outcomes are its child's endings (kernel.md W17).
+                let outcomes = match workflow_action(action).flatten() {
+                    Some(child) => package.child_outcomes(child),
+                    None => outcomes(action),
+                };
+                (Some(action_id), None, outcomes)
             }
             "await-signal" => {
                 let routed = node["outcomes"].as_object().into_iter().flatten();

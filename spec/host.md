@@ -698,7 +698,10 @@ attempt). A child the checks of `start` refuse is a `failure`, not retryable, wi
 refusal's code: the same input would be refused again. An `unknown` result goes to
 the kernel as any other: an `unsafe` step waits for a person, and with one attempt a
 repeatable step is out of attempts (kernel.md §7.3). A `resolve` of it is recorded in
-the parent alone; it does not change, end or replace the child.
+the parent alone; it does not change, end or replace the child. A `resolve` retry is a new
+attempt of the same invocation, so it attaches to the same child: a child that has
+ended gives the new attempt its result again at once. Running the child again takes a
+new visit of the step, a new invocation and so a new child.
 
 Settling happens right after the child's last turn commits (`tick`, Coordinate), in
 the sweep, and in `probe_step`, so a worker that dies between the child's end and the

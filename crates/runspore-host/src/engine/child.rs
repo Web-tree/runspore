@@ -484,7 +484,7 @@ impl Inner {
         Box::pin(async move {
             let child_key = RunKey::new(
                 &key.tenant,
-                &ids::child_run(&key.tenant, &key.run, invocation_id),
+                ids::child_run(&key.tenant, &key.run, invocation_id),
             );
             let Some(child) = retry(false, || this.store.get_run(&child_key)).await? else {
                 return Ok(());
