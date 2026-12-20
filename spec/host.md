@@ -97,10 +97,7 @@ process on its own.
      `validate` fails (**0.2:** or the action asks for anything else this host does
      not offer: The handshake, below); run a dry `run.started` transition and reject
      on failure.
-     **0.2:** then the checks of `validate_workflow` below. A package with a workflow
-     action (kernel.md §2) is then refused with `invalid-input` /
-     `action.workflow-unsupported`, naming the action and its child, and nothing is
-     created: this host checks a closure, but does not run a child yet. When the
+     **0.2:** then the checks of `validate_workflow` below. When the
      package carries `inputSchema`, check `input` against it ([schema.md](schema.md)
      §4): input that does not fit is refused with `invalid-input` / `input.invalid`
      and the errors, and nothing is created. A package without `inputSchema` accepts
@@ -159,8 +156,8 @@ process on its own.
   its actions against the handshake and their runners, and its schemas at their own
   depth (an entry sits two levels down); an error names the entry. A workflow action
   needs no runner, and the handshake does not check it: the kernel derives its
-  contract. `validate_workflow` has
-  no input to check: only `start` checks one.
+  contract; the engine runs it as a child run (Child runs, below). `validate_workflow`
+  has no input to check: only `start` checks one.
 - `release(key)`: `release_run`, with a request ID derived from the quarantine it
   lifts, so repeating it is a duplicate.
 - **0.2.** `cancel(key, request_id, reason)`: ends an unfinished run as `cancelled`
@@ -176,6 +173,10 @@ process on its own.
     Async commands) and keeps its output with `record_late_evidence`; its failure is
     ignored. The stop runs only when the cancel is `applied`: a replay, a second
     cancel, and a cancel of a run that has already ended run nothing.
+
+  **0.2:** each expired attempt of a workflow action has its child run cancelled, and
+  a cancelled run that is itself a child gives its parent's step its result (Child
+  runs, below).
 
   Returns the run's status, its cancel record, the disposition, and for each stop that
   ran, the invocation, the attempt number and how the stop exited. A cancelled run
@@ -216,7 +217,10 @@ One bounded pass. It never blocks on an activity.
    same pace, starting with its first tick, it looks after every held async attempt
    of the tenant, whoever started it (§3, Async commands): it probes the attempt when
    its action declares a probe, and starts a watch when its action declares a watch
-   and this engine does not watch it yet.
+   and this engine does not watch it yet. **0.2:** at the same pace it settles every held
+   attempt of a workflow action (Child runs, below): it starts the child when it does
+   not exist yet, and finishes the attempt when the child has ended; and it cancels
+   each child run its parent no longer waits for.
 2. **Coordinate.** For each key of `scan_ready`, up to `turns_per_run` times:
    `load_turn`; fetch the package (cached by digest); call `reducer.transition` with
    the semantics the run's snapshot records, not the kernel's default, so a newer
@@ -235,6 +239,10 @@ One bounded pass. It never blocks on an activity.
      (Telling a person, below). **0.3:** an `applied` turn whose `activity.cancel`
      commands expired held attempts (the receipt's `cancelled`) then runs each one's
      `async.stop` once, as `cancel` does; the tick report lists the stops.
+     **0.2:** after an `applied` turn, and after the failpoint `host.turn.after-commit`,
+     the turn's `activity.cancel` commands cancel the child run of each workflow
+     action they name, and a turn that ended a child run gives its parent's step its
+     result (Child runs, below).
    - on a failure: `quarantine_run` with its code and details.
    The decision's commands are **never** acted on directly. Only committed work,
    read back through `scan_due`, is dispatched.
@@ -246,6 +254,9 @@ One bounded pass. It never blocks on an activity.
    were scheduled; Kubernetes schedules a pod of a higher priority class first.
    0.1 took them in `scan_due` order alone.
    **0.2:** an invocation of an `external` action is skipped: an actor claims it.
+   **0.2:** an invocation of a workflow action is claimed and held at once, and its
+   child run started, with no runner and no slot (Child runs, below), and like any
+   step not while the disk is full.
    **0.2:** so is one whose action this host falls short of (The handshake, below):
    nothing is claimed, and the step is `capability-missing` until a host that has the
    capability serves the run. 0.1 claimed it and failed the attempt with
@@ -443,16 +454,18 @@ repeatable effect or parks an `unsafe` one in `needs-intervention` (kernel §7.3
 **Waiting on a step.** A run is **at an async step** when it is `running`, has no
 pending event, and its outstanding invocation (kernel §3) is `scheduled` with an
 external action, or with an async command or a `component` action whose attempt is held (its holder handle
-recorded by `hold_attempt`). An external step is `ready` while that invocation is
+recorded by `hold_attempt`), or (0.2) with a workflow action whose attempt is held
+(Child runs, below). An external step is `ready` while that invocation is
 pending and `held` while an attempt of it runs; an async command's step is only ever
 `held`. `run_until_parked` also returns there, since the worker has nothing to do until
 an actor or the work reports or the attempt expires, unless it watches the attempt.
-`Engine::async_step(view)` describes it: the action's kind (`external`, `command` or
-`component`)
+`Engine::async_step(view)` describes it: the action's kind (`external`, `command`,
+`component` or `workflow`)
 and actor, `ready` or `held`, the attempt number, and while held the holder handle,
 `deadlineMs`, `leaseUntilMs` and (0.2) the candidate answer it holds, its outcome and
-when it was stored, or none (Candidate answers, below). It never shows the input, the
-owner, the fence or a candidate's output.
+when it was stored, or none (Candidate answers, below), and for kind `workflow` the
+child's run ID, `childRun`. It never shows the input, the owner, the fence or a
+candidate's output.
 **0.2:** it also describes a step that is `capability-missing` (The handshake).
 
 **Describing a step (0.2).** `Engine::describe_step(view)` describes the step an
@@ -473,6 +486,8 @@ way.
   probe, runs the probe (§3, Async commands); a `dead` answer expires the attempt with
   reason `probe-dead`, and (0.2) `dead` and `stopped` commit a candidate answer
   (Candidate answers, below). Returns the answer, or none when nothing was probed.
+  **0.2:** first it settles the run's held workflow steps by reading their children
+  (Child runs, below); no program runs for them.
   `status` calls it unless asked not to (cli.md).
 - `claim_step(run, actor, holder)`: claims a ready external step whose action's label
   equals `actor` (both absent counts as equal). With a run, that run's step; without
@@ -509,7 +524,8 @@ way.
   then honours up to `maxAttempts`.
 - `abandon_step(key)`: expires the run's held async attempt at once with reason
   `abandoned` (store §2), whatever its lease; the effect class then decides. A run with
-  no held async step is `invalid-input` / `step.not-held`. It is a person's act,
+  no held async step is `invalid-input` / `step.not-held`. **0.2:** abandoning a held
+  workflow step also cancels its child run (Child runs, below). It is a person's act,
   never automatic: the old holder may still be at work.
 - **0.2.** `propose_step(token, outcome, output)`: checks the answer exactly as
   `complete_step` does, with the same refusals, and on a refusal records nothing and
@@ -581,7 +597,7 @@ sorted:
 
 | Field | Value |
 | --- | --- |
-| `actionKinds` | The kinds it runs: the kind of every runner in its registry, and `external` |
+| `actionKinds` | The kinds it runs: the kind of every runner in its registry, `external`, and `workflow`, which the engine runs itself as a child run |
 | `asyncKinds` | The kinds it runs async: `external`, `command` when its registry runs commands (§3, Async commands), and `component` when it runs step runners (§3, `component`) |
 | `resultChannels` | The result channels it offers: `store`, where `complete_step` and `fail_step` write the result through the store's `finish_attempt` |
 | `componentWorlds` | **0.2.** The WIT worlds of the step runners it runs, the newest version of each semver track it runs, `runspore:runner/runner@0.1.1` and `runspore:runner/runner@0.2.0` when it runs kind `component`; empty when it runs none. A runner of an older version on a listed track runs too |
@@ -627,6 +643,124 @@ restore, for example "this host has no runner for kind `native`; it runs `comman
 `external`: use a host that registers one, or one of those kinds". A held async step
 stays `held`: its attempt is its holder's, and the host does not touch it.
 `run_until_parked` returns at a capability-missing step, as at an async one.
+
+### Child runs (0.2)
+
+A **workflow action** (kernel.md §2, W17) names a child workflow, an entry of the
+package's `workflows`. Each invocation of it runs as a **child run**: an ordinary run
+in the same store and tenant, whose parent is the step that started it. This is SWL's
+`subworkflows` profile, §6; Temporal runs a child workflow the same way, under an ID
+its parent gives it.
+
+**Identity.** The child's run ID is `ids::child_run(tenant, parentRunId,
+invocationId, attempt)`, `child_<32 lowercase hex>`. Attempt 1 is named by the run
+and the invocation alone, as SWL §6 says, so one invocation's try always names one
+child. A later attempt exists only when a person retries the step (`resolve` with
+`retry`, since the attempt cap is 1); its child is a new one, whose ID also takes the
+attempt number. Its start key is the parent's start key and the step's activation,
+`<parent start key>/<node>/<visit>`, with `.<attempt>` after it for a later attempt.
+The holder handle `{"childRun": …}` records which child an attempt started, and every
+later step that needs the child (settling, cancelling, `async_step`) reads it there. It records the parent as `{runId, nodeId}` (store.md §2
+`create_run`), so `list` shows it under its parent (cli.md, Runs that start runs).
+
+**Its package.** The parent's entry `workflows[name]`, made a root: it carries, under
+its own `workflows`, the entries its workflow actions reach, and no others, so W17
+holds for it and it can run its siblings. The same parent package always gives the
+same child package, which is stored as any package is. A grandchild's package is made
+from its parent's the same way. The child records the parent's artifact digest and
+base folder, and its input is the invocation's evaluated input. `start`'s checks apply
+to it, against the host that starts it: the handshake and each action's runner,
+`onIntervention`, the dry transition, its `inputSchema`, and the step runner of each
+`component` action, which must be an `asset` of that action under `workflows/<name>/`
+of the parent's artifact (`component.no-artifact`, `component.module-missing`,
+`component.invalid`). A refusal fails the parent's step at once (Result, below), so a
+child this host cannot run never waits for one that can.
+
+**Start.** Dispatch (`tick`) claims a due invocation of a workflow action with a
+holder handle `{"childRun": "<child run ID>"}` and a lease and deadline of
+`CHILD_HOLD_MS` (about 100 years): no deadline in practice. The child's own limits
+bound it, and a cancel ends it; nobody renews the attempt, and it takes no worker
+slot. It then creates the child with request ID `child/<child run ID>`. The attempt is
+held from its claim, as an external step's is, not after a start command as an async
+command's is: the child's run ID is known before it exists, so the handle needs no
+program to print it.
+
+**Attaching.** The engine **settles** a held attempt of a workflow action by reading
+its child: if the child does not exist, it creates it, with the same request, which
+finds the same run if another engine created it first; if the child has not ended,
+nothing more. This is the same attempt each time: a worker that dies after the claim
+(failpoint `host.attempt.after-claim`) or after the child is created
+(`host.attempt.after-effect`) leaves a held attempt, and the next sweep, `probe_step`
+or `status` attaches to the one child. A cancel that lands between the claim and the
+child's start fences the attempt out first; the child is then cancelled at once.
+
+**Result.** Once the child has ended, settling finishes the parent's attempt
+(`finish_attempt`, request ID `finish/<attempt ID>`, so two engines finish it once):
+
+| Child ends | The step's result |
+| --- | --- |
+| `completed` | `success`, with the child's ending outcome (`ok` when it names none) and its output |
+| `failed` | `failure`, not retryable, with the child's error code and message; `details` is `{childRun, nodeId, details}` with the child's node and details |
+| `cancelled` by its parent | `failure`, not retryable, `subworkflows.cancelled-by-parent` |
+| `cancelled` by anyone else | `failure`, not retryable, `subworkflows.child-cancelled` |
+| Its state cannot be read: another run holds its ID, a package or parent that differs, no result | `unknown`, `subworkflows.child-unreachable`, details `{childRun}` |
+
+A success is checked against the step's `outputSchemas` like any result (§2, One
+attempt). A child the checks of `start` refuse is a `failure`, not retryable, with the
+refusal's code: the same input would be refused again. An `unknown` result goes to
+the kernel as any other: an `unsafe` step waits for a person, and with one attempt a
+repeatable step is out of attempts (kernel.md §7.3). A `resolve` of it is recorded in
+the parent alone; it does not change, end or replace the child. A `resolve` retry is a new
+attempt of the same invocation, and starts a new child for it (Identity, above); the
+child of the earlier attempt is left as it ended.
+
+Settling happens right after the child's last turn commits (`tick`, Coordinate), in
+the sweep, and in `probe_step`, so a worker that dies between the child's end and the
+parent's result (`host.turn.after-commit`) loses nothing: the next one settles it. A
+store failure leaves the attempt held for the next try.
+
+**Cancel.** Cancelling goes down the tree. The parent cancels a child with request ID
+`cancel/parent:<invocation ID>` and the reason `its parent run <run> cancelled step
+<node>`, so the child's cancel record says who cancelled it:
+
+- a store cancel (`cancel` of a 0.1 or 0.2 run, or of a quarantined one) cancels the
+  child of each workflow action whose attempt it expired;
+- a turn's `activity.cancel` command (0.3: the run stops, or a branch loses at its
+  gather) cancels the child of the invocation it names, awaited or not;
+- `abandon_step` of a held workflow step cancels its child.
+
+The cancel is made again until it holds: the sweep and `probe_step` cancel, as the
+parent's cancel, each unfinished child whose parent no longer waits for it, the
+attempt its holder handle is named in having ended (cancelled, abandoned, expired) or
+the parent stopping (0.3), so a worker that dies after the parent's cancel commits
+and before the child's (`host.turn.after-commit`) leaves no child running. Repeating it
+is a duplicate.
+
+A child of a 0.3 document takes the cancel as a `run.cancelled` event, and the engine
+takes its turns at once, so its own children are cancelled in turn. A child that keeps
+an `unsafe` step goes `stopping`; W3 makes its workflow action `unsafe`, so the
+parent's cancel of it is awaited and the parent stays `stopping` too, until the
+child's result arrives: `subworkflows.cancelled-by-parent`, which the parent records
+and routes nowhere (kernel.md §7.4, Stop).
+
+**Signals and intervention.** A child is a run of its own: a signal for its
+await-signal node is sent to the child's run ID, and a stuck child is resolved in the
+child. The parent's signals never reach the child.
+
+**Waiting on the child.** A held workflow step is an async step (Steps outside the
+worker, above) of kind `workflow`. `async_step` shows it `held`, with the holder
+handle and `childRun`, the child's run ID, and the run needs `child` (cli.md, What a
+run needs). `run_until_parked` and `follow` work the child with the parent,
+as they work every run below a run, and stop where the child stops.
+
+**Step files.** A child run takes its files from the parent's artifact: the entries
+under `workflows/<name>/` with their owners (artifact.md §2), written without that
+prefix to `<files_dir>/steps/<hex>/workflows.<name>/<node>/`, which no node ID can
+name. A root run takes no entry under `workflows/<child>/`.
+
+**Depth.** W4 refuses a workflow that runs itself, so a closure is a finite tree and
+bounds how deep children nest. This host sets no other bound on depth or on the
+children open at once.
 
 ### Telling a person (0.2)
 
@@ -681,8 +815,9 @@ Functions' top-level `Catch` do the same in their engines.
 - **Checks.** `validate_workflow` and `start` refuse, with `workflow.invalid`, an
   `onIntervention` whose action the workflow does not define, an `external` action
   (the worker runs `onIntervention`; nobody would claim it), an async command (its
-  result would come back to no attempt), and `params` that are not a mapping over
-  those roots.
+  result would come back to no attempt), (0.2) a workflow action (a child run is the
+  child of a step, and `onIntervention` is none), and `params` that are not a mapping
+  over those roots.
 - **Known limit.** Telling is at most once: an engine that stops before the action
   ends (a crash, or a shutdown whose last tick commits the turn) does not run it
   again, and the next engine does not either. The run's status still says it needs a
@@ -693,9 +828,9 @@ Functions' top-level `Catch` do the same in their engines.
 | Name | Position |
 | --- | --- |
 | `host.turn.after-reduce` | decision computed, before `commit_turn` |
-| `host.turn.after-commit` | `commit_turn` returned |
-| `host.attempt.after-claim` | claim held, activity not started |
-| `host.attempt.after-effect` | activity returned, before `finish_attempt` |
+| `host.turn.after-commit` | `commit_turn` returned; **0.2:** before a turn's child runs are cancelled or settled (§2, Child runs) |
+| `host.attempt.after-claim` | claim held, activity not started; **0.2:** for a workflow action, before its child run is created |
+| `host.attempt.after-effect` | activity returned, before `finish_attempt`; **0.2:** for a workflow action, its child run was just created |
 | `host.attempt.after-finish` | `finish_attempt` returned |
 | `host.component.after-spawn` | **0.2.** A step runner's `start-process` started its program (§3, `component`) |
 | `host.component.after-start` | **0.2.** A step runner's `start` returned a handle, before `hold_attempt` |
@@ -1349,6 +1484,11 @@ entry) and those owned by `N`'s action (its `asset` entries, bundled probe, watc
 stop programs included), each once, at its entry path. It holds nothing of any other
 node, so a step cannot quietly depend on a file it never declared. `S` exists, empty,
 for a node that declares no files.
+**0.2:** a child run of `A` (§2, Child runs), of the child `C`, takes the entries under
+`workflows/<C>/` instead, at their paths without that prefix, in
+`S = <files_dir>/steps/<hex>/workflows.<C>/<N>/`; a run of `A`'s own workflow takes
+no entry under `workflows/<child>/` of a child it carries. A run is a child of `A` when
+its package digest is not the manifest's `main`.
 
 1. **Making `S`.** The host reads the stored artifact (store.md `get_artifact`), checks
    that its bytes match the run's artifact digest, loads it in the sandbox (§1) and

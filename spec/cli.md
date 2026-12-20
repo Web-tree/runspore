@@ -293,7 +293,7 @@ before it starts anything. It reads no database and needs no project folder:
 {"format": "runspore.cli/0.3", "version": "0.2.0",
  "contracts": {"artifact": "0.1", "cli": "0.2", "dot": "0.2", "host": "0.2",
                "kernel": "0.2", "schema": "0.2", "store": "0.2"},
- "actionKinds": ["command", "component", "external", "native"],
+ "actionKinds": ["command", "component", "external", "native", "workflow"],
  "asyncKinds": ["command", "component", "external"], "resultChannels": ["store"],
  "componentWorlds": ["runspore:runner/runner@0.1.1", "runspore:runner/runner@0.2.0"]}
 ```
@@ -325,9 +325,9 @@ and a step runner that does not fit the world or a grant this `spore` does not o
 (`component.invalid`, `component.import-unsupported`, `component.grant-unsupported`).
 `start` of an artifact also refuses an action of a kind this `spore` does not run or
 does not run async (`action.kind-unregistered`, `action.async-unsupported`; host.md
-§2). `validate` and `build` take a workflow with a workflow action and check its
-children (dot.md §4); `start` and `run` refuse it, exit 2, with
-`action.workflow-unsupported`, since no `spore` runs a child yet. `start` records the result channel it picked for each async action with the run,
+§2). `validate`, `build`, `start` and `run` take a workflow with a workflow action and
+check its children (dot.md §4); a run runs each invocation of one as a child run
+(§Runs that start runs). `start` records the result channel it picked for each async action with the run,
 and `step claim` returns it as `resultChannel`.
 When a later `spore` cannot act on a step the way the run recorded, it leaves the step
 untouched: `status` shows the step as `capability-missing` with what to restore, and
@@ -342,6 +342,25 @@ node in `RUNSPORE_RUN_ID` and `RUNSPORE_NODE_ID`, which the host gives every com
 a run has no parent. A `start` whose key names an existing run keeps the parent
 recorded first (store.md §2 `create_run`). Because a step's `spore` reaches the run's
 own database (§Project folder), parent and child share one.
+
+A step whose action is a workflow action (dot.md §4) starts its child run itself, with
+no `spore start`: the run ID is `child_<hex>`, the start key `<parent start
+key>/<node>/<visit>`, and the step waits until the child ends, then takes the arrow for
+how it ended (host.md §2, Child runs). The parent needs `child` meanwhile. A signal for
+the child goes to the child's run ID, which `status` of the parent shows as
+`step.childRun` and `continue` names in the commands it prints:
+
+```text
+$ spore continue run_8beb… --wait
+run run_8beb… at review waits for its child run child_e163…
+run child_e163… waits at decide for signal review
+  spore step show child_e163…
+  spore signal child_e163… review --outcome approved --data <json>
+  spore signal child_e163… review --outcome rejected
+```
+
+Cancelling the parent cancels the child; a child cancelled by anyone else ends the
+parent's step as a failure, `subworkflows.child-cancelled`.
 
 Every step of a child run gets the parent's run ID as `RUNSPORE_PARENT_RUN_ID`
 (host.md §3), so a child's last step tells its parent it is done with no input naming
@@ -390,7 +409,7 @@ An **unfinished run** is one that has not completed, failed or been cancelled
 | `working` | A worker has something to do: the run has not taken its first turn, it has an event not yet applied (a signal already sent to the node it waits at, for one), or it is `running` at a step a worker runs |
 | `driver` | It would be `working`, but its try is cut off (`status` shows `running.state` `cut-off`): a worker claimed it and nothing works it any more, so its result never comes. `spore continue <runId>` works the run: it runs the step again once the try's lease is out of the way (§Coming back after a kill) |
 | `signal` | It waits at an await-signal node, with no signal for it stored |
-| `child` | It waits as for `signal`, while a run it started has not ended: that run, or one below it, sends the signal, as a build's ticket run signals the build when it is done (§Runs that start runs). Nobody decides it; the runs below it say what they need |
+| `child` | It waits as for `signal`, while a run it started has not ended: that run, or one below it, sends the signal, as a build's ticket run signals the build when it is done (§Runs that start runs). **0.2:** or it is at a step whose action is a workflow action, held until the step's child run ends (host.md §2, Child runs). Nobody decides it; the runs below it say what they need |
 | `stuck` | It needs intervention: a stuck step, or an unsafe step whose outcome is unknown |
 | `external-ready` | It is at an external step nobody holds (§Steps outside the worker) |
 | `held` | It is at an async step that is held: an external step an actor holds, or an async command whose started work has not reported |
@@ -434,7 +453,7 @@ needs, or says exactly what a person must do. Without `<runId>`:
 | Unfinished runs | What it does | Exit |
 | --- | --- | --- |
 | none | Prints `nothing to continue` and the workflows of the project folder (`.spore/workflows/`, found by walking up), so a person sees what can be started. JSON: `{"runs": [], "workflows": [{"name", "folder"}]}` | 0 |
-| several | Changes nothing. Exits with `run.several`: the runs as `list --unfinished` lists them, and how to name one. JSON details: `{"db", "runs"}`, the rows of `list --unfinished` | 2 |
+| several | Changes nothing. Exits with `run.several`: the runs as `list --unfinished` lists them, and how to name one. JSON details: `{"db", "runs"}`, the rows of `list --unfinished`. **0.2:** a run whose parent is unfinished too is not counted, since continuing the parent works it | 2 |
 | one | Continues that run, as below | as below |
 
 With `<runId>`, or the one unfinished run, it:
@@ -473,7 +492,7 @@ With `<runId>`, or the one unfinished run, it:
    | failed | the error | 1 |
    | cancelled | the reason, when one was given | 7 |
    | waiting for a signal | the node and the signal, `spore step show <runId>`, and one `spore signal` per outcome the node routes, as `status` gives them | 3 |
-   | waiting on a run it started (`child`) | the node, the signal and the unfinished runs it started; then, for each unfinished run below it that is not itself waiting on a child, in `list`'s order, what that run needs as this table gives it, its commands among `commands`. It offers no `spore signal` to the run itself, as `temporal workflow describe` lists pending children instead of asking for their result | 3 |
+   | waiting on a run it started (`child`) | the node, the signal and the unfinished runs it started, or at a workflow step `run <runId> at <node> waits for its child run <childRunId>`; then, for each unfinished run below it that is not itself waiting on a child, in `list`'s order, what that run needs as this table gives it, its commands among `commands`. It offers no `spore signal` to the run itself, as `temporal workflow describe` lists pending children instead of asking for their result | 3 |
    | stuck, or an unknown outcome | the step and its kept error, and the three `spore resolve` forms, as `status` gives them | 4 |
    | quarantined while it worked | as in 1 | 5 |
    | at a ready external step | the step and its actor label, and `spore step claim <runId>`, with `--actor <label>` when it has one | 6 |
@@ -1276,8 +1295,10 @@ record cleared; an attempt whose worker died keeps its record.
 **0.2:** `step` describes the async step the run is at (§Steps outside the
 worker), or a step this `spore` cannot act on (§Capabilities), or is null anywhere
 else: `{"kind", "actor", "state", "attempt", "holder", "deadlineMs", "leaseUntilMs",
-"missing", "candidate", "waits"}`. `kind` is the action's kind: `external`, or `command` for an async
-command. `actor` is the action's label or null. `state` is `ready` while nobody holds
+"missing", "candidate", "waits"}`, and (0.2) `"childRun"` for a workflow step. `kind` is the action's kind: `external`, `command` for an async
+command, or `workflow` for a step whose action is a workflow action, held until its
+child run ends; `childRun` is that child's run ID, and text mode shows it as
+`child      run <childRunId>`. `actor` is the action's label or null. `state` is `ready` while nobody holds
 an external step and `held` while a claimed attempt runs, or an async command's
 attempt is held; `holder` is the handle given with `--holder` or printed by the start
 command (or null), and the two times are those of the held attempt, null while ready.

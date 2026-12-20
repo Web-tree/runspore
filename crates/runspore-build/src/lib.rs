@@ -324,12 +324,19 @@ pub struct Checked {
 /// own, in the root's context, and its report is a child of the root's. The package
 /// carries every child under `workflows`, and the artifact seals each child's files
 /// under `workflows/<name>/` (spec/dot.md §1 and §5, spec/artifact.md §2).
+///
+/// A child folder checked by itself (`<root>/workflows/<name>`, inside a root folder)
+/// is checked in its root's closure, so it may run the other children, and its package
+/// carries the children it reaches, as the child run's package does.
 pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
+    if let Some((root, name)) = closure::root_of(folder) {
+        return check_child(&root, &name, machine);
+    }
     let closure = closure::Closure::read(folder, &folder_name(folder));
     let mut root = check_folder(folder, machine, &closure, None)?;
     let mut packages = Map::new();
     let mut drafts = Map::new();
-    let mut files: BTreeMap<String, File> = BTreeMap::new();
+    let mut files: BTreeMap<(String, Option<Owner>), File> = BTreeMap::new();
     let mut every_child_built = true;
     for name in closure.children.keys() {
         let child_folder = closure::child_folder(folder, name);
@@ -346,16 +353,13 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
         match child.built {
             Some(built) => {
                 packages.insert(name.clone(), built.package);
-                // The child's files are the closure's sources; which of its steps and
-                // actions owns each is for the host that runs children.
+                // The child's files, under its folder, each with the child's own owner:
+                // a child run takes the files of its own steps and actions from there.
                 for file in built.files {
                     let path = format!("{within}/{}", file.path);
-                    files.entry(path.clone()).or_insert(File {
-                        path,
-                        kind: EntryKind::Source,
-                        owner: None,
-                        ..file
-                    });
+                    files
+                        .entry((path.clone(), file.owner.clone()))
+                        .or_insert(File { path, ..file });
                 }
             }
             None => every_child_built = false,
@@ -387,6 +391,67 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
         }
     }
     Ok(root)
+}
+
+/// Checks the child `name` of `root` alone: its own report, and its package with the
+/// children it reaches under `workflows`; no package when one of those does not build.
+fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, BuildError> {
+    let closure = closure::Closure::read(root, &folder_name(root));
+    let mut checked = check_folder(
+        &closure::child_folder(root, name),
+        machine,
+        &closure,
+        Some(name),
+    )?;
+    let Some(built) = &checked.built else {
+        return Ok(checked);
+    };
+    let mut packages = Map::new();
+    let mut files = Vec::new();
+    let mut every_one_built = true;
+    let mut frontier = closure::calls(&built.package);
+    while let Some(next) = frontier.pop() {
+        if packages.contains_key(&next) || next == name || !closure.children.contains_key(&next) {
+            continue;
+        }
+        let folder = closure::child_folder(root, &next);
+        let sibling = check_folder(&folder, machine, &closure, Some(&next))?;
+        // Its problems are the child's too: the child does not build without it. It
+        // is shown beside the child's own folder, at `../<name>`.
+        checked
+            .report
+            .add_child(&format!("../{next}"), sibling.report);
+        match sibling.built {
+            Some(sibling) => {
+                frontier.extend(closure::calls(&sibling.package));
+                // Its files under its folder with its own owners, as the root's build
+                // seals them, so a child run of it gets its step files.
+                let within = format!("{}/{next}", closure::WORKFLOWS_DIR);
+                files.extend(sibling.files.into_iter().map(|file| File {
+                    path: format!("{within}/{}", file.path),
+                    ..file
+                }));
+                packages.insert(next, sibling.package);
+            }
+            None => {
+                every_one_built = false;
+                packages.insert(next, Value::Null);
+            }
+        }
+    }
+    if !every_one_built {
+        checked.built = None;
+        return Ok(checked);
+    }
+    if let (Some(built), false) = (&mut checked.built, packages.is_empty()) {
+        built.package["workflows"] = Value::Object(packages);
+        built.files.extend(files);
+        // By path, then owner (spec/artifact.md §2).
+        built
+            .files
+            .sort_by(|a, b| (&a.path, &a.owner).cmp(&(&b.path, &b.owner)));
+    }
+    Ok(checked)
 }
 
 /// Checks one folder of the closure: the root (`here` is `None`), or the child `here`.
@@ -607,8 +672,8 @@ impl Drop for Scratch {
     }
 }
 
-/// A file of a fixed folder (`catalogue/fixed/<code>/`) listing the paths, one per
-/// line, that the fix removes from the example.
+/// A file of a fixed folder (`catalogue/fixed/<code>/`) listing the paths, folders or
+/// files, one per line, that the fix removes from the example.
 pub const REMOVED: &str = ".removed";
 
 /// A code's example, checked: the example's name, its report, the block of the code

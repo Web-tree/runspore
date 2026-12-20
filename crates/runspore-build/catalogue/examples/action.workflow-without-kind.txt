@@ -1,0 +1,11 @@
+── Child workflow on an action of another kind ── action.workflow-without-kind/settings.json:5  action.workflow-without-kind
+Action "build" names a child workflow with "workflow", but its kind is "command", so it would not run it.
+
+  4 │     "build": { "kind": "command", "argv": ["make"], "effect": "idempotent",
+  5 │       "workflow": "build-steps" }
+    │       ^^^^^^^^^^
+
+To fix: remove it, or make the kind "workflow" to run the child workflow.
+Why: only an action of kind "workflow" runs a child workflow; on any other kind "workflow" would be ignored.
+
+1 problem in release. Nothing was run.

@@ -157,7 +157,7 @@ fn capabilities_lists_the_version_the_contracts_and_the_set_without_a_database()
     );
     assert_eq!(
         out["actionKinds"],
-        json!(["command", "component", "external", "native"])
+        json!(["command", "component", "external", "native", "workflow"])
     );
     assert_eq!(
         out["asyncKinds"],

@@ -1,0 +1,10 @@
+── onIntervention runs a workflow action ── on-intervention.workflow-action/settings.json:12  on-intervention.workflow-action
+"onIntervention" runs action "review", which runs a child workflow.
+
+ 12 │   "onIntervention": { "action": "review" }
+    │                                 ^^^^^^^^
+
+To fix: name an action the worker runs itself, such as a command.
+Why: a child workflow runs as the step of its caller, and spore runs "onIntervention" beside the run, not as one of its steps.
+
+1 problem in release. Nothing was run.

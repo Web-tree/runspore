@@ -1,0 +1,10 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {
+    "build": { "kind": "command", "argv": ["make"], "effect": "idempotent",
+      "workflow": "build-steps" }
+  },
+  "nodes": {
+    "build": { "action": "build" }
+  }
+}

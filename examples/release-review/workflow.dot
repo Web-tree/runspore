@@ -1,0 +1,16 @@
+// A release that runs the workflow `review` as one step and routes on how it ended.
+digraph "release-review" {
+  dialect = "runspore/0.2";
+  start   = "build";
+
+  build;
+  review  [label="Review (child workflow)"];
+  publish;
+  done    [kind="complete"];
+  stopped [kind="fail"];
+
+  build   -> review;
+  review  -> publish [on="approved"];
+  review  -> stopped [on="rejected"];
+  publish -> done;
+}

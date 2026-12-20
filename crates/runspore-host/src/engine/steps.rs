@@ -8,14 +8,15 @@ use std::path::PathBuf;
 use runspore_types::canonical;
 use runspore_types::capabilities::STORE_CHANNEL;
 use runspore_types::model::{
-    ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, InvocationState, OUTCOME_EXHAUSTED,
+    workflow_action, ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, InvocationState,
+    OUTCOME_EXHAUSTED,
 };
 use runspore_types::store::*;
 use serde_json::{json, Value};
 
 use super::held::{now_ms, outcomes};
 use super::{
-    cut_off, evidence, mutation, retry, CutOff, Engine, Package, TickReport, Undeliverable,
+    cut_off, evidence, mutation, retry, CutOff, Engine, Inner, Package, TickReport, Undeliverable,
     ARTIFACT_UNREADABLE, FILES_DIR_MISSING, FILES_UNWRITABLE,
 };
 use crate::arrival::Arrow;
@@ -74,6 +75,8 @@ pub struct AsyncStep {
     pub waits: Option<String>,
     /// While held: the candidate answer the attempt holds.
     pub candidate: Option<Candidate>,
+    /// Kind `workflow`: the child run the step waits for (§2, Child runs).
+    pub child_run: Option<String>,
 }
 
 /// A held attempt's candidate answer as `status` shows it: its outcome and when it was
@@ -322,7 +325,8 @@ impl Engine {
             .inner
             .missing(&scheduled.action_id, action, channel.map(String::as_str));
         let is_external = external::is_external(action);
-        if !matches!(external::async_of(action), Ok(Some(_))) && missing.is_none() {
+        let is_workflow = workflow_action(action).is_some();
+        if !matches!(external::async_of(action), Ok(Some(_))) && missing.is_none() && !is_workflow {
             return Ok(None);
         }
         let actor = match is_external {
@@ -355,6 +359,7 @@ impl Engine {
             missing: None,
             waits: None,
             candidate: None,
+            child_run: None,
         };
         // An async command is held only once its start has handed over: a pending one
         // waits for a worker, and a running one without a deadline is still starting
@@ -376,7 +381,13 @@ impl Engine {
                     None => StepState::Held,
                 };
                 step.missing = missing;
-                step.waits = self.holder_waits(&view.key);
+                step.child_run = is_workflow
+                    .then(|| super::child::child_of(invocation.holder.as_deref()))
+                    .flatten();
+                step.waits = match is_workflow {
+                    true => None,
+                    false => self.holder_waits(&view.key),
+                };
                 step.holder = invocation
                     .holder
                     .as_deref()
@@ -419,7 +430,12 @@ impl Engine {
             "activity" => {
                 let action_id = node["action"].as_str().unwrap_or_default().to_string();
                 let action = package.actions.get(&action_id).unwrap_or(&Value::Null);
-                (Some(action_id), None, outcomes(action))
+                // A workflow action's outcomes are its child's endings (kernel.md W17).
+                let outcomes = match workflow_action(action).flatten() {
+                    Some(child) => package.child_outcomes(child),
+                    None => outcomes(action),
+                };
+                (Some(action_id), None, outcomes)
             }
             "await-signal" => {
                 let routed = node["outcomes"].as_object().into_iter().flatten();
@@ -978,12 +994,18 @@ impl Engine {
             reason,
         };
         match retry(true, || self.inner.store.expire_attempt(request.clone())).await {
-            Ok(receipt) => Ok(StepReport {
-                key: key.clone(),
-                invocation_id: step.invocation_id,
-                attempt: step.attempt,
-                disposition: receipt.disposition,
-            }),
+            Ok(receipt) => {
+                // An abandoned workflow step's child is cancelled, as its parent's cancel.
+                if let Some(child) = &step.child_run {
+                    Inner::cancel_child_of(&self.inner, key, &step.invocation_id, child).await?;
+                }
+                Ok(StepReport {
+                    key: key.clone(),
+                    invocation_id: step.invocation_id,
+                    attempt: step.attempt,
+                    disposition: receipt.disposition,
+                })
+            }
             // It ended meanwhile: reported, expired, or abandoned by another call.
             Err(f) if f.kind == StoreFailureKind::Stale => Err(not_held()),
             Err(f) => Err(f.into()),

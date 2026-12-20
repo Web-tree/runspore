@@ -11,8 +11,8 @@ use runspore_kernel::mapping;
 use runspore_types::canonical;
 use runspore_types::digest::ids;
 use runspore_types::model::{
-    event_kind, ActivityResult, InvocationPhase, OnInterventionFailed, RunResult, RunState,
-    RunStatus,
+    event_kind, workflow_action, ActivityResult, InvocationPhase, OnInterventionFailed, RunResult,
+    RunState, RunStatus,
 };
 use runspore_types::store::*;
 use serde_json::{json, Map, Value};
@@ -53,6 +53,12 @@ pub(super) fn check(workflow: &Value) -> Result<(), HostError> {
         return Err(invalid(format!(
             "onIntervention names action `{id}`, an async command: its result would \
              come back to no attempt"
+        )));
+    }
+    if workflow_action(action).is_some() {
+        return Err(invalid(format!(
+            "onIntervention names action `{id}`, a workflow action: a child run waits \
+             for a step of its parent run, and onIntervention is no step"
         )));
     }
     if let Some(params) = hook.get("params") {

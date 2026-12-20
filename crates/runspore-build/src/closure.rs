@@ -70,6 +70,31 @@ pub(crate) fn children(root: &Path) -> Vec<String> {
     names
 }
 
+/// The root folder and the child's name, when `folder` is a child folder of a root,
+/// `<root>/workflows/<name>`, whose root holds a workflow.
+pub(crate) fn root_of(folder: &Path) -> Option<(PathBuf, String)> {
+    let folder = std::path::absolute(folder).ok()?;
+    let name = folder.file_name()?.to_str()?.to_string();
+    let parent = folder.parent()?;
+    if parent.file_name()? != WORKFLOWS_DIR {
+        return None;
+    }
+    let root = parent.parent()?;
+    let holds = |dir: &Path| dir.join(DOT_FILE).is_file() && dir.join(SETTINGS_FILE).is_file();
+    (holds(root) && holds(&folder)).then(|| (root.to_path_buf(), name))
+}
+
+/// The children a built package's workflow actions name.
+pub(crate) fn calls(package: &Value) -> Vec<String> {
+    let actions = package.get("actions").and_then(Value::as_object);
+    actions
+        .into_iter()
+        .flatten()
+        .filter(|(_, a)| a.get("kind").and_then(Value::as_str) == Some(KIND_WORKFLOW))
+        .filter_map(|(_, a)| a.get("workflow").and_then(Value::as_str).map(String::from))
+        .collect()
+}
+
 /// The folder of the child `name` of `root`.
 pub(crate) fn child_folder(root: &Path, name: &str) -> PathBuf {
     root.join(WORKFLOWS_DIR).join(name)

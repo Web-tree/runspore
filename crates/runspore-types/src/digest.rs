@@ -119,6 +119,30 @@ pub mod ids {
         format!("cmd_{}", &hex[..32])
     }
 
+    /// The run ID of the child run attempt `attempt` of an invocation of a workflow
+    /// action starts, `child_<32 lowercase hex>`: the same parent run, invocation and
+    /// attempt always name the same child, so starting it again finds it (spec/host.md
+    /// §2, Child runs). Attempt 1 is named by the run and invocation alone; a later
+    /// attempt, which only a person's retry makes, names a new child.
+    pub fn child_run(
+        tenant: &str,
+        parent_run_id: &str,
+        invocation_id: &str,
+        attempt: u32,
+    ) -> String {
+        let attempt = attempt.to_string();
+        let mut parts = vec![
+            tenant.as_bytes(),
+            parent_run_id.as_bytes(),
+            invocation_id.as_bytes(),
+        ];
+        if attempt != "1" {
+            parts.push(attempt.as_bytes());
+        }
+        let hex = hash_hex("child-run", &parts);
+        format!("child_{}", &hex[..32])
+    }
+
     /// The idempotency key handed to activity implementations.
     pub fn effect_key(invocation_id: &str) -> String {
         invocation_id.to_string()

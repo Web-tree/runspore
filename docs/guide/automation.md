@@ -195,8 +195,10 @@ join automatically. `spore list` displays parent/child relationships as a tree, 
 `spore status "$RUN_ID"` includes the run's children. `continue` works the selected
 run and the runs below it; `spore worker` serves all runs in the selected database.
 
-These are CLI-created child runs. Do not substitute an independent SWL subflow or
-parallel-profile example into a Runspore workflow without a supported adapter.
+These are CLI-created child runs. When the parent should wait for one child and route
+on how it ended, use a workflow step instead: the child lives in the parent's
+`workflows/` folder, and `spore` starts it, waits for it and cancels it with the parent
+([Use a workflow as a step](authoring-workflows.md#use-a-workflow-as-a-step)).
 
 ## Connect an agent or another tool
 

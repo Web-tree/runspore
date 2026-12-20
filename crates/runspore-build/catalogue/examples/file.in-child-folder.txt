@@ -1,0 +1,10 @@
+── File of the root inside a child workflow's folder ── file.in-child-folder/settings.json:5  file.in-child-folder
+"workflows/review/check.sh" is inside the folder of child workflow "review", which belongs to that child.
+
+  5 │       "assets": ["workflows/review/check.sh"] },
+    │                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To fix: move the file out of workflows/ and name it there.
+Why: a child's folder holds the child's own files, and a run of the child takes its step files from there; a file of the root in it would be taken for the child's.
+
+1 problem in release. Nothing was run.

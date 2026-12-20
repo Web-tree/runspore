@@ -157,7 +157,14 @@ impl Engine {
         };
         let receipt = retry(true, || inner.store.cancel_run(request.clone())).await?;
         let stops = match receipt.disposition {
-            Disposition::Applied => inner.stop_expired(key, &receipt.value.expired).await,
+            Disposition::Applied => {
+                let stops = inner.stop_expired(key, &receipt.value.expired).await;
+                // Down the tree: each workflow step's child is cancelled as its parent's
+                // cancel; up the tree: a child's parent gets `child-cancelled`.
+                Inner::cancel_children(inner, key, &receipt.value.expired).await;
+                let _ = Inner::settle_parent(inner, key).await;
+                stops
+            }
             Disposition::Duplicate => Vec::new(),
         };
         Ok(Cancelled {

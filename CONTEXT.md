@@ -155,11 +155,15 @@ The workflow-wide limits, `maxVisitsPerNode` and `maxActivations`. Reaching one 
 _Avoid_: loop limit
 
 **Parent run**:
-The run whose step started another run, from inside that step: a build and the ticket runs it starts. The started run is its **child run**, and records the parent's run and node. `spore list` shows children under their parent.
+The run whose step started another run: a build and the ticket runs it starts with `spore start` from inside a step, or a step whose action is a workflow action, which starts its child itself. The started run is its **child run**, and records the parent's run and node. `spore list` shows children under their parent.
 _Avoid_: sub-workflow, nested run, caller
 
+**Workflow step**:
+A step whose action is a workflow action. Each time the run enters it, spore starts a child run of the child workflow, under a run ID made from the parent run and the step's invocation, and holds the step until that child ends. The child's ending is the step's outcome and its output the step's output; cancelling the parent cancels the child. A signal for the child goes to the child's own run ID.
+_Avoid_: subflow, call, sub-process
+
 **Unfinished run**:
-A run that has not completed, failed or been cancelled. A repository may have several at once. What it needs is one of: working, a driver to run its cut-off try again, a signal, a run it started (that run sends the signal it waits for), a person for a stuck step, an actor to claim its external step, the actor holding that step or the work its async command started, or a release from quarantine; `spore list` shows these as `needs`: `working`, `driver`, `signal`, `child`, `stuck`, `external-ready`, `held`, `quarantined`. `spore continue` does the next thing it needs, or says what a person must type.
+A run that has not completed, failed or been cancelled. A repository may have several at once. What it needs is one of: working, a driver to run its cut-off try again, a signal, a run it started (that run sends the signal it waits for, or it is a workflow step's child), a person for a stuck step, an actor to claim its external step, the actor holding that step or the work its async command started, or a release from quarantine; `spore list` shows these as `needs`: `working`, `driver`, `signal`, `child`, `stuck`, `external-ready`, `held`, `quarantined`. `spore continue` does the next thing it needs, or says what a person must type.
 _Avoid_: open run, active run, pending run
 
 **Step description**:

@@ -1,7 +1,7 @@
 //! Argument parsing and the commands of spec/cli.md.
 
 use std::collections::hash_map::RandomState;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use runspore_host::needs::{Need, Needs};
 use runspore_host::{
     validate_artifact, ActivityRegistry, Engine, EngineConfig, HeldSlot, HostError, NativeRunner,
     Observer, StartOutcome, StepClaim, StepReport, ARTIFACT_UNREADABLE, FILES_DIR_MISSING,
-    FILES_UNWRITABLE, WORKFLOW_ACTION_UNSUPPORTED,
+    FILES_UNWRITABLE,
 };
 use runspore_kernel::NativeReducer;
 use runspore_store_sqlite::{Migration, SqliteStore, COMMIT_DATE, VERSION, VERSION_TEXT};
@@ -1634,13 +1634,29 @@ fn nothing_to_continue(cwd: &Path) -> Output {
 }
 
 /// The one unfinished run; `None` when there is none. Several are `run.several`, exit
-/// 2, listed as `list --unfinished` lists them, so that `command` is given one.
+/// 2, listed as `list --unfinished` lists them, so that `command` is given one. For
+/// `continue`, a run whose parent is unfinished is not counted: continuing the parent
+/// works it.
 async fn only_unfinished(
     engine: &Engine,
     db: &Path,
     command: &str,
 ) -> Result<Option<RunView>, Fail> {
-    let tree = unfinished(engine).await?;
+    let mut tree = unfinished(engine).await?;
+    // `continue` works a run with the runs below it, so a run whose parent is
+    // unfinished too is continued through its parent and not counted.
+    if command == "continue" {
+        let open: HashSet<String> = tree
+            .rows
+            .iter()
+            .map(|row| tree.runs[row.index].key.run.clone())
+            .collect();
+        let runs = &tree.runs;
+        tree.rows.retain(|row| {
+            let parent = runs[row.index].parent.as_ref();
+            !parent.is_some_and(|p| open.contains(&p.run_id))
+        });
+    }
     match tree.rows.len() {
         0 => Ok(None),
         1 => Ok(Some(tree.runs[tree.rows[0].index].clone())),
@@ -2213,13 +2229,11 @@ impl Source {
     /// A rejection of a package names the folder or artifact file it came from. A
     /// rejection of the run's input (`input.invalid`) is about the input, not the
     /// workflow, and names neither. The kernel refusing a folder the build accepted is
-    /// a check the build missed; a workflow action, which the build accepts and no run
-    /// takes yet, is not.
+    /// a check the build missed.
     fn fail(&self, e: HostError) -> Fail {
         let about_input = matches!(e, HostError::InputInvalid(_));
         let about_workflow = matches!(&e, HostError::Invalid { .. } | HostError::Kernel(_))
-            && (e.code().starts_with("workflow.") || e.code().starts_with("action."))
-            && e.code() != WORKFLOW_ACTION_UNSUPPORTED;
+            && (e.code().starts_with("workflow.") || e.code().starts_with("action."));
         if let (Some(report), true) = (&self.report, about_workflow) {
             let mut report = report.clone();
             report.add(missed_check());

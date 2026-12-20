@@ -1,0 +1,13 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {
+    "build": { "kind": "command", "argv": ["./workflows/review/check.sh"], "effect": "idempotent",
+      "assets": ["workflows/review/check.sh"] },
+    "review": { "kind": "workflow", "workflow": "review", "effect": "idempotent" }
+  },
+  "nodes": {
+    "build": { "action": "build" },
+    "review": { "action": "review" },
+    "abandon": { "error": { "code": "release.withdrawn", "message": "The review was withdrawn." } }
+  }
+}

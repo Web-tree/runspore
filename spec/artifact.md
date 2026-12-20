@@ -76,12 +76,19 @@ The kinds:
 - `source`: `workflow.dot`, `settings.json`, and each schema file the settings name.
   They make a run's pinned sources complete, so `spore inspect --run` can show what a
   run was started from.
-- **0.2.** `source`, too: every file of each child workflow of the closure
-  ([dot.md](dot.md) §1), under `workflows/<name>/`: its `workflow.dot`, its
-  `settings.json`, and the files its settings name, its instructions and assets
-  included, with no owner. The children themselves are in the package, in its
+- **0.2.** Every file of each child workflow of the closure ([dot.md](dot.md) §1),
+  under `workflows/<name>/`: its `workflow.dot`, its `settings.json` and the schema
+  files its settings name as `source`, and its instructions and assets with the kind
+  and owner the child's own build gives them: an owner is a node or action of that
+  child. A child run takes its step files from there ([host.md](host.md) §3, Step
+  files and work folders). The children themselves are in the package, in its
   `workflows` ([kernel.md](kernel.md) §2), so the package digest, and with it the run's
   identity, covers every child; the entries keep their sources beside the root's.
+  Artifacts built before child runs carry a child's instructions and assets as
+  `source` with no owner; a child run of one gets no step files. A file the root itself names
+  is never under a child's folder: the build refuses one there
+  (`file.in-child-folder`, [dot.md](dot.md) §4), so every entry under
+  `workflows/<name>/` is the child's.
 - `instructions`: the file a node's `instructions` names. Its owner is that node.
 - `asset`: a file an action's `assets` lists, a probe, watch or stop program the
   action names as `./<path>` (dot.md §4), and (0.2) a `component` action's `module`

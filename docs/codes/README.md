@@ -24,6 +24,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`action.unknown-workflow`](action.unknown-workflow.md) | problem | Workflow action naming no child workflow |
 | [`action.unsupported-effect`](action.unsupported-effect.md) | problem | Effect this spore cannot run |
 | [`action.workflow-member`](action.workflow-member.md) | problem | Key a workflow action takes from its child |
+| [`action.workflow-without-kind`](action.workflow-without-kind.md) | problem | Child workflow on an action of another kind |
 | [`command.argv-spaces`](command.argv-spaces.md) | warning | Program name with spaces |
 | [`command.bad-exit-code`](command.bad-exit-code.md) | problem | Not an exit code |
 | [`command.cwd-not-pointer`](command.cwd-not-pointer.md) | problem | Working folder from input not a JSON Pointer |
@@ -97,6 +98,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`file.absolute`](file.absolute.md) | problem | Absolute path |
 | [`file.backslash`](file.backslash.md) | problem | Backslash in a path |
 | [`file.fixed-name`](file.fixed-name.md) | problem | Reference to workflow.dot or settings.json |
+| [`file.in-child-folder`](file.in-child-folder.md) | problem | File of the root inside a child workflow's folder |
 | [`file.missing`](file.missing.md) | problem | File not found |
 | [`file.not-a-file`](file.not-a-file.md) | problem | Not a file |
 | [`file.outside`](file.outside.md) | problem | File outside the folder |
@@ -130,6 +132,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`node.unknown-action`](node.unknown-action.md) | problem | Unknown action |
 | [`on-intervention.external-action`](on-intervention.external-action.md) | problem | onIntervention runs an external action |
 | [`on-intervention.unknown-action`](on-intervention.unknown-action.md) | problem | Unknown onIntervention action |
+| [`on-intervention.workflow-action`](on-intervention.workflow-action.md) | problem | onIntervention runs a workflow action |
 | [`schema.file-not-json`](schema.file-not-json.md) | problem | Schema file that is not JSON |
 | [`schema.input-file-not-json`](schema.input-file-not-json.md) | problem | Input schema file that is not JSON |
 | [`schema.input-not-object`](schema.input-not-object.md) | problem | Input schema that is not an object |
