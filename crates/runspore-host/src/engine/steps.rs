@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use runspore_types::canonical;
 use runspore_types::capabilities::STORE_CHANNEL;
-use runspore_types::digest::ids;
 use runspore_types::model::{
     workflow_action, ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, InvocationState,
     OUTCOME_EXHAUSTED,
