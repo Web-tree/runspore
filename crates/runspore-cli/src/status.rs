@@ -341,6 +341,9 @@ struct StepJson<'a> {
     missing: Option<&'a str>,
     candidate: Option<CandidateJson<'a>>,
     waits: Option<&'a str>,
+    /// Kind `workflow`: the child run the step waits for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    child_run: Option<&'a str>,
 }
 
 /// A held attempt's candidate answer: its outcome, when it was stored and how long ago.
@@ -391,6 +394,7 @@ impl<'a> StepJson<'a> {
                 .as_ref()
                 .map(|c| CandidateJson::of(c, now_ms)),
             waits: step.waits.as_deref(),
+            child_run: step.child_run.as_deref(),
         }
     }
 }
@@ -1175,6 +1179,9 @@ impl Status<'_> {
             text += &format!(", deadline {deadline} ms");
         }
         text += "\n";
+        if let Some(child) = s.child_run {
+            text += &format!("child      run {child}\n");
+        }
         if let Some(missing) = s.missing {
             text += &format!("missing    {missing}\n");
         }
@@ -1250,6 +1257,16 @@ impl Shown {
                 (
                     format!("run {run} waits at {node} for signal {signal}"),
                     commands,
+                )
+            }
+            Some(Need::Child) if self.step().is_some_and(|s| s.child_run.is_some()) => {
+                let child = self.step().and_then(|s| s.child_run.as_deref());
+                (
+                    format!(
+                        "run {run} at {node} waits for its child run {}",
+                        child.unwrap_or("-")
+                    ),
+                    Vec::new(),
                 )
             }
             Some(Need::Child) => {

@@ -57,10 +57,44 @@ impl Want {
     }
 }
 
-/// The files of `node`, whose action is `action`: its instructions entry and its
-/// action's assets, by path. Also returns the instructions path and the asset paths.
+/// Which workflow of an artifact a run is of: the root, which carries the named
+/// children, or one of those children. A child's files are sealed under
+/// `workflows/<name>/` (spec/artifact.md §2).
+pub(crate) enum Scope<'a> {
+    Root(&'a [String]),
+    Child(&'a str),
+}
+
+impl Scope<'_> {
+    /// The part of an entry path that is the run's own, or `None` for an entry of
+    /// another workflow of the artifact.
+    fn own<'p>(&self, path: &'p str) -> Option<&'p str> {
+        let under = |name: &str| path.strip_prefix(&format!("workflows/{name}/")[..]);
+        match self {
+            Scope::Root(children) => match children.iter().any(|c| under(c).is_some()) {
+                true => None,
+                false => Some(path),
+            },
+            Scope::Child(name) => under(name),
+        }
+    }
+
+    /// The folder under the artifact's step folder of `node`: the root's by the node's
+    /// ID, a child's under `workflows.<name>/`, which no node ID can be.
+    pub fn node_dir(&self, node: &str) -> String {
+        match self {
+            Scope::Root(_) => node.to_string(),
+            Scope::Child(name) => format!("workflows.{name}/{node}"),
+        }
+    }
+}
+
+/// The files of `node`, whose action is `action`, in the workflow `scope` of the
+/// artifact: its instructions entry and its action's assets, by path within that
+/// workflow's folder. Also returns the instructions path and the asset paths.
 pub(crate) fn wanted(
     manifest: &Manifest,
+    scope: &Scope,
     node: &str,
     action: Option<&str>,
 ) -> (BTreeMap<String, Want>, Option<String>, BTreeSet<String>) {
@@ -68,20 +102,23 @@ pub(crate) fn wanted(
     let mut instructions = None;
     let mut assets = BTreeSet::new();
     for entry in &manifest.entries {
+        let Some(path) = scope.own(&entry.path) else {
+            continue;
+        };
         let owned = match (&entry.kind, &entry.owner) {
             (EntryKind::Instructions, Some(Owner::Node(n))) if n == node => {
-                instructions = Some(entry.path.clone());
+                instructions = Some(path.to_string());
                 true
             }
             (EntryKind::Asset, Some(Owner::Action(a))) if Some(a.as_str()) == action => {
-                assets.insert(entry.path.clone());
+                assets.insert(path.to_string());
                 true
             }
             _ => false,
         };
         if owned {
             files.insert(
-                entry.path.clone(),
+                path.to_string(),
                 Want {
                     digest: entry.digest.clone(),
                     executable: entry.executable,

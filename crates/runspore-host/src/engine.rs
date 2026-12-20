@@ -14,8 +14,8 @@ use runspore_types::capabilities::{self, HostCapabilities, Shortfall};
 use runspore_types::digest::{self, ids};
 use runspore_types::failpoint;
 use runspore_types::model::{
-    event_kind, ActivityResult, AttemptStatus, InvocationResolved, Resolution, RunStarted,
-    RunState, RunStatus, SignalReceived, Workflow, WorkflowLimits, KIND_WORKFLOW,
+    event_kind, workflow_action, ActivityResult, AttemptStatus, InvocationResolved, Resolution,
+    RunStarted, RunState, RunStatus, SignalReceived, Workflow, WorkflowLimits, KIND_WORKFLOW,
     OUTCOME_EXHAUSTED, OUTCOME_RECEIVED, WORKFLOW_FORMAT, WORKFLOW_FORMAT_0_3,
 };
 use runspore_types::reducer::{Envelope, Identity, Limits, Reducer, TransitionRequest};
@@ -38,6 +38,7 @@ use crate::process::{self, Leftover};
 use crate::progress::{self, Change, Happened, Progress};
 
 mod cancel;
+mod child;
 mod held;
 mod intervention;
 mod pressure;
@@ -46,6 +47,9 @@ mod slots;
 mod steps;
 
 pub use cancel::{Cancelled, Stopped};
+pub use child::{
+    child_package, CANCELLED_BY_CALLER, CHILD_CANCELLED, CHILD_HOLD_MS, CHILD_UNREACHABLE,
+};
 pub use pressure::DISK_FULL;
 pub use slots::{cut_off, CutOff, CutOffReason, HeldSlot};
 pub use steps::{
@@ -282,6 +286,10 @@ struct Package {
     bytes: Vec<u8>,
     /// The workflow's `format`.
     format: String,
+    /// The workflow's `name`.
+    name: String,
+    /// The names of the child workflows it carries in `workflows`.
+    children: Vec<String>,
     actions: Map<String, Value>,
     nodes: Map<String, Value>,
     /// `limits.maxVisitsPerNode`: no activation has a higher visit.
@@ -669,7 +677,7 @@ fn check_workflow(
             HostError::invalid("action.kind-missing", format!("action `{action_id}`"))
         })?;
         // The kernel derives a workflow action's contract from its child (kernel.md
-        // W17); no runner of this host takes it, and `start` refuses it.
+        // W17); the engine runs it as a child run, with no runner (§2, Child runs).
         if kind == KIND_WORKFLOW {
             continue;
         }
@@ -726,23 +734,6 @@ fn check_workflow(
         workflow,
         result_channels,
     })
-}
-
-/// The code of a start refused because the package has a workflow action, which no
-/// host runs yet.
-pub const WORKFLOW_ACTION_UNSUPPORTED: &str = "action.workflow-unsupported";
-
-/// The root's workflow actions, with the child each names.
-fn workflow_actions(workflow: &Value) -> impl Iterator<Item = (&String, &str)> {
-    let actions = workflow.get("actions").and_then(Value::as_object);
-    actions
-        .into_iter()
-        .flatten()
-        .filter(|(_, action)| action.get("kind").and_then(Value::as_str) == Some(KIND_WORKFLOW))
-        .map(|(id, action)| {
-            let child = action.get("workflow").and_then(Value::as_str);
-            (id, child.unwrap_or_default())
-        })
 }
 
 /// The refusal of an action the host falls short of: its code, the action, and what to
@@ -935,17 +926,6 @@ impl Engine {
             workflow_json,
             &started,
         )?;
-        // A run reaching a workflow action would need a child run, which this host does
-        // not start yet: refused before anything is created (spec/host.md §2).
-        if let Some((id, child)) = workflow_actions(&workflow).next() {
-            return Err(HostError::invalid(
-                WORKFLOW_ACTION_UNSUPPORTED,
-                format!(
-                    "action `{id}` runs workflow `{child}`: this spore checks and builds \
-                     workflow actions, but does not run them yet"
-                ),
-            ));
-        }
         // The input against the workflow's inputSchema, before anything is created
         // (spec/host.md §2, spec/schema.md §4).
         if let Some(schema) = workflow.get("inputSchema") {
@@ -1645,9 +1625,17 @@ impl Inner {
             .unwrap_or_default()
             .to_string();
         let reserves_exhausted = format != WORKFLOW_FORMAT;
+        let name = workflow
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let children = section("workflows").keys().cloned().collect();
         let package = Arc::new(Package {
             bytes,
             format,
+            name,
+            children,
             actions,
             nodes,
             max_visits,
@@ -1802,8 +1790,10 @@ impl Inner {
                 commands: decision.commands,
                 diagnostics: decision.diagnostics,
             };
+            let mut applied = false;
             match retry(true, || self.store.commit_turn(request.clone())).await {
                 Ok(receipt) if receipt.disposition == Disposition::Applied => {
+                    applied = true;
                     report.turns += 1;
                     // The turn's cancel commands expired held attempts: run their stops
                     // (spec/host.md §2, `cancel`), as a cancel of the whole run does.
@@ -1827,6 +1817,11 @@ impl Inner {
                 Err(f) => return Err(f.into()),
             }
             failpoint::hit("host.turn.after-commit");
+            // Child runs: a cancelled workflow step cancels its child, and a child that
+            // has ended gives its caller's step its result (§2, Child runs).
+            if applied {
+                Inner::after_turn(self, key, &request.status, &request.commands).await;
+            }
         }
         Ok(())
     }
@@ -1909,6 +1904,10 @@ impl Inner {
         // falls short of waits, untouched, for a host that has the capability.
         if this.left_alone(&key, &invocation_id).await {
             return Ok(Dispatched::Not);
+        }
+        // A workflow action runs as a child run, held from its claim (§2, Child runs).
+        if this.is_workflow(&key, &invocation_id).await {
+            return Inner::start_child(this, key, invocation_id).await;
         }
         // On a full disk no new step is taken (spec/host.md §2, Disk pressure).
         if let Some(full) = this.disk_full() {
@@ -2034,6 +2033,18 @@ impl Inner {
         true
     }
 
+    /// Whether a due invocation belongs to a workflow action; a run that cannot be read
+    /// counts as not.
+    async fn is_workflow(&self, key: &RunKey, invocation_id: &str) -> bool {
+        match self.invocation_package(key, invocation_id).await {
+            Ok(Some((invocation, package, _))) => package
+                .actions
+                .get(&invocation.action_id)
+                .is_some_and(|action| workflow_action(action).is_some()),
+            _ => false,
+        }
+    }
+
     /// Whether a due invocation belongs to an `external` action. Remembered, since an
     /// invocation's action never changes; a run that cannot be read counts as not
     /// external and is left to the usual dispatch.
@@ -2145,8 +2156,18 @@ impl Inner {
             return Ok(None);
         };
         let manifest = self.manifest(artifact).await?;
-        let (wanted, instructions, assets) = files::wanted(&manifest, node, action);
-        let step_dir = dir.step_dir(artifact, node)?;
+        let package = self
+            .package(&view.package_digest)
+            .await
+            .map_err(|e| Unmade::Unreadable(e.to_string()))?;
+        // A child run of the artifact's workflow takes its child's files, in a folder of
+        // their own (§3, Step files and work folders).
+        let scope = match view.package_digest == manifest.main {
+            true => files::Scope::Root(&package.children),
+            false => files::Scope::Child(&package.name),
+        };
+        let (wanted, instructions, assets) = files::wanted(&manifest, &scope, node, action);
+        let step_dir = dir.step_dir(artifact, &scope.node_dir(node))?;
         let lock = loop {
             // A sweep holds the lock exclusive only while it reads the runs.
             match dir.try_lock_shared(artifact)? {

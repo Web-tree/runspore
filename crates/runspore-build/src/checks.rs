@@ -672,6 +672,20 @@ impl<'a> Checks<'a> {
             self.workflow_action(id, &raw);
             return;
         }
+        let workflow_at = pointer(&here, "workflow");
+        let kind_at = pointer(&here, "kind");
+        if raw.get("workflow").is_some()
+            && raw.get("kind").and_then(Value::as_str).is_some()
+            && !self.broken.touches(&workflow_at)
+            && !self.broken.touches(&kind_at)
+        {
+            self.broken.add(&workflow_at);
+            self.push(
+                Diagnostic::new("action.workflow-without-kind", At::key(&workflow_at))
+                    .arg("kind", Arg::Input(kind_at.clone()))
+                    .fix(Fix::review(vec![Edit::Remove { at: workflow_at }])),
+            );
+        }
         let outcomes_at = pointer(&here, "outcomes");
         if let (false, Some(Value::Array(list))) =
             (self.broken.touches(&outcomes_at), raw.get("outcomes"))
@@ -1175,6 +1189,12 @@ impl<'a> Checks<'a> {
                 Some(def) if def.get("kind").and_then(Value::as_str) == Some("external") => {
                     self.push(
                         Diagnostic::new("on-intervention.external-action", At::value(&action_at))
+                            .arg("name", Arg::Input(action_at.clone())),
+                    );
+                }
+                Some(def) if is_workflow_action(def) => {
+                    self.push(
+                        Diagnostic::new("on-intervention.workflow-action", At::value(&action_at))
                             .arg("name", Arg::Input(action_at.clone())),
                     );
                 }

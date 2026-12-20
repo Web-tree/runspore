@@ -119,6 +119,21 @@ pub mod ids {
         format!("cmd_{}", &hex[..32])
     }
 
+    /// The run ID of the child run an invocation of a workflow action starts,
+    /// `child_<32 lowercase hex>`: the same parent run and invocation always name the
+    /// same child, so starting it again finds it (spec/host.md §2, Child runs).
+    pub fn child_run(tenant: &str, parent_run_id: &str, invocation_id: &str) -> String {
+        let hex = hash_hex(
+            "child-run",
+            &[
+                tenant.as_bytes(),
+                parent_run_id.as_bytes(),
+                invocation_id.as_bytes(),
+            ],
+        );
+        format!("child_{}", &hex[..32])
+    }
+
     /// The idempotency key handed to activity implementations.
     pub fn effect_key(invocation_id: &str) -> String {
         invocation_id.to_string()

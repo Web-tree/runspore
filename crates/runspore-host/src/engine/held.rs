@@ -513,6 +513,9 @@ impl Inner {
                 if view.ended() || view.quarantine.is_some() {
                     continue;
                 }
+                // A workflow step's child: started if a crash left it unstarted, and its
+                // ending given to its caller if a crash came between (§2, Child runs).
+                Inner::settle_children(this, view).await?;
                 let invocations = retry(false, || this.store.list_invocations(&view.key)).await?;
                 for invocation in &invocations {
                     let Some(held) = this.held_attempt(view, invocation).await else {
@@ -534,12 +537,18 @@ impl Inner {
 
 impl Engine {
     /// Probes the run's held async step, when its action declares a probe (spec/host.md
-    /// §2, Client operations); a `dead` or `stopped` answer ends the attempt, with its
+    /// §2, Client operations), and settles a held workflow step with its child run's
+    /// state (§2, Child runs); a `dead` or `stopped` answer ends the attempt, with its
     /// candidate answer when it holds one. `None` when nothing was probed.
     pub async fn probe_step(&self, key: &RunKey) -> Result<Option<Answer>, HostError> {
         let Some(view) = self.get_run(key).await? else {
             return Ok(None);
         };
+        // A held workflow step is looked after by reading its child run's state; no
+        // program runs.
+        if !view.ended() && view.quarantine.is_none() {
+            Inner::settle_children(&self.inner, &view).await?;
+        }
         for invocation in self.list_invocations(key).await? {
             if let Some(held) = self.inner.held_attempt(&view, &invocation).await {
                 return self.inner.probe(&held).await;

@@ -1203,6 +1203,16 @@ why = '''spore runs "onIntervention" itself when a run stops for a person, and n
 args = { name = "input" }
 example = "on-intervention.external-action"
 
+[[code]]
+code = "on-intervention.workflow-action"
+severity = "problem"
+title = '''onIntervention runs a workflow action'''
+message = '''"onIntervention" runs action {name}, which runs a child workflow.'''
+fix = '''name an action the worker runs itself, such as a command.'''
+why = '''a child workflow runs as the step of its caller, and spore runs "onIntervention" beside the run, not as one of its steps.'''
+args = { name = "input" }
+example = "on-intervention.workflow-action"
+
 # ---------------------------------------------------------------------------
 # Splits and gathers (dialect runspore/0.3): groups of steps beside an arrow, the
 # step where their branches meet, and the attributes need, losers and optional
@@ -1571,6 +1581,16 @@ fix = '''remove it.'''
 why = '''a workflow action ends as its child workflow ends, with the child's outcomes and output, and is tried once.'''
 args = { key = "key" }
 example = "action.workflow-member"
+
+[[code]]
+code = "action.workflow-without-kind"
+severity = "problem"
+title = '''Child workflow on an action of another kind'''
+message = '''Action {action} names a child workflow with "workflow", but its kind is {kind}, so it would not run it.'''
+fix = '''remove it, or make the kind "workflow" to run the child workflow.'''
+why = '''only an action of kind "workflow" runs a child workflow; on any other kind "workflow" would be ignored.'''
+args = { kind = "input" }
+example = "action.workflow-without-kind"
 
 [[code]]
 code = "action.effect-weaker-than-child"

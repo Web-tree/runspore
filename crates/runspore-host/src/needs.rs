@@ -20,7 +20,8 @@ pub enum Need {
     Driver,
     /// It waits at an await-signal node.
     Signal,
-    /// It waits for a signal while a run it started has not ended.
+    /// It waits for a signal while a run it started has not ended, or at a workflow
+    /// step for its child run.
     Child,
     /// It needs intervention.
     Stuck,
@@ -98,6 +99,9 @@ pub fn need(view: &RunView, facts: &Facts) -> Option<Need> {
         Some(RunStatus::Waiting) => Need::Signal,
         Some(RunStatus::NeedsIntervention) => Need::Stuck,
         _ => match facts.step.map(|s| s.state) {
+            Some(StepState::Held) if facts.step.is_some_and(|s| s.child_run.is_some()) => {
+                Need::Child
+            }
             Some(StepState::Ready) => Need::ExternalReady,
             Some(StepState::Held) => Need::Held,
             Some(StepState::CapabilityMissing) => Need::CapabilityMissing,

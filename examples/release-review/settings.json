@@ -1,0 +1,32 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {
+    "build": {
+      "kind": "command", "effect": "idempotent", "output": "json",
+      "argv": ["/bin/sh", "-c", "printf '{\"version\": \"1.2.0\"}'"]
+    },
+    "review": { "kind": "workflow", "workflow": "review", "effect": "idempotent" },
+    "publish": {
+      "kind": "command", "effect": "idempotent", "output": "json",
+      "argv": ["/bin/sh", "-c", "cat"]
+    }
+  },
+  "nodes": {
+    "build": { "action": "build" },
+    "review": {
+      "action": "review",
+      "input": { "version": { "$get": ["nodes", "build", "output", "version"] } }
+    },
+    "publish": {
+      "action": "publish",
+      "input": {
+        "version": { "$get": ["nodes", "build", "output", "version"] },
+        "approvedBy": { "$get": ["nodes", "review", "output", "by"] }
+      }
+    },
+    "done": { "output": { "$get": ["nodes", "publish", "output"] } },
+    "stopped": {
+      "error": { "code": "release.rejected", "message": "The review rejected the release." }
+    }
+  }
+}
