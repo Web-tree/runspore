@@ -14,7 +14,7 @@ use common::*;
 use runspore_host::needs::Need;
 use runspore_host::{
     ActivityOutput, ActivityRegistry, Engine, EngineConfig, NativeRunner, RunIds,
-    CANCELLED_BY_CALLER, CHILD_CANCELLED, CHILD_HOLD_MS, CHILD_UNREACHABLE,
+    CANCELLED_BY_PARENT, CHILD_CANCELLED, CHILD_HOLD_MS, CHILD_UNREACHABLE,
 };
 use runspore_kernel::NativeReducer;
 use runspore_store_sqlite::SqliteStore;
@@ -123,7 +123,7 @@ async fn a_child_that_completes_gives_its_ending_and_output() {
     let parked = engine.run_until_parked(&key).await.unwrap();
     assert_eq!(parked.status, "running");
 
-    // The caller waits on its child, which waits for its signal.
+    // The parent waits on its child, which waits for its signal.
     let child = child_of(&engine, &key).await;
     assert_eq!(child.status, "waiting");
     assert_eq!(
@@ -148,11 +148,11 @@ async fn a_child_that_completes_gives_its_ending_and_output() {
     assert_eq!(step.child_run.as_deref(), Some(child.key.run.as_str()));
     assert_eq!(step.holder, Some(json!({"childRun": child.key.run})));
 
-    // A signal goes to the child by its own ID; the caller's own signals do not.
+    // A signal goes to the child by its own ID; the parent's own signals do not.
     engine
         .signal(
             &key,
-            "to-caller",
+            "to-parent",
             "review",
             Some("withdrawn".into()),
             json!(null),
@@ -237,8 +237,8 @@ async fn a_child_someone_else_cancels_is_child_cancelled() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cancelling_the_caller_cancels_its_child() {
-    let path = temp_db("caller-cancelled");
+async fn cancelling_the_parent_cancels_its_child() {
+    let path = temp_db("parent-cancelled");
     let engine = engine_on(&path);
     let key = engine
         .start(&release("idempotent"), json!({}), "r1")
@@ -255,17 +255,17 @@ async fn cancelling_the_caller_cancels_its_child() {
         .invocation_id
         .clone();
     let record = engine.cancel_record(&child).await.unwrap().unwrap();
-    assert_eq!(record.request_id, format!("cancel/caller:{invocation}"));
+    assert_eq!(record.request_id, format!("cancel/parent:{invocation}"));
 }
 
 /// A child run the host cannot read as this step's child (another run holds its ID)
 /// is an unknown result: an `unsafe` step waits for a person, who resolves it in the
-/// caller; the other run is untouched.
+/// parent; the other run is untouched.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_that_cannot_be_read_is_unknown() {
     let path = temp_db("child-unreachable");
-    let invocation = ids::invocation("default", "run_caller", "review/1");
-    let squatter = ids::child_run("default", "run_caller", &invocation);
+    let invocation = ids::invocation("default", "run_parent", "review/1");
+    let squatter = ids::child_run("default", "run_parent", &invocation);
     let other = engine_with(
         &path,
         NativeRunner::new(),
@@ -281,7 +281,7 @@ async fn a_child_that_cannot_be_read_is_unknown() {
         &path,
         NativeRunner::new(),
         EngineConfig {
-            run_ids: RunIds::fixed(["run_caller"]),
+            run_ids: RunIds::fixed(["run_parent"]),
             ..config(&path)
         },
     );
@@ -382,11 +382,11 @@ async fn a_restart_attaches_to_the_same_child() {
     assert_eq!(invocations[0].attempt_number, 1, "one attempt");
 }
 
-/// 0.3: an `unsafe` step of the child is not interrupted. Cancelling the caller
-/// cancels its child, which stops until that step reports; the caller, whose workflow
+/// 0.3: an `unsafe` step of the child is not interrupted. Cancelling the parent
+/// cancels its child, which stops until that step reports; the parent, whose workflow
 /// step is `unsafe` too, stops until the child's result arrives.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_unsafe_child_keeps_its_caller_stopping() {
+async fn an_unsafe_child_keeps_its_parent_stopping() {
     let path = temp_db("child-stopping");
     let started = Arc::new(AtomicBool::new(false));
     let release_it = Arc::new(Notify::new());
@@ -436,7 +436,7 @@ async fn an_unsafe_child_keeps_its_caller_stopping() {
     release_it.notify_one();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !view(&engine, &key).await.ended() {
-        assert!(Instant::now() < deadline, "the caller never ended");
+        assert!(Instant::now() < deadline, "the parent never ended");
         engine.tick().await.unwrap();
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
@@ -445,13 +445,13 @@ async fn an_unsafe_child_keeps_its_caller_stopping() {
     let results = results(&engine, &key).await;
     assert_eq!(
         results[0]["error"]["code"],
-        json!(CANCELLED_BY_CALLER),
+        json!(CANCELLED_BY_PARENT),
         "{results:?}"
     );
 }
 
 /// 0.3: a branch that loses the race at its gather is cancelled; its child is
-/// cancelled as its caller's cancel.
+/// cancelled as its parent's cancel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_losing_branch_cancels_its_child() {
     let path = temp_db("child-loses");
@@ -511,6 +511,6 @@ async fn a_losing_branch_cancels_its_child() {
     let record = engine.cancel_record(&child).await.unwrap().unwrap();
     assert_eq!(
         record.request_id,
-        format!("cancel/caller:{}", slow.invocation_id)
+        format!("cancel/parent:{}", slow.invocation_id)
     );
 }

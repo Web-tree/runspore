@@ -30,7 +30,7 @@ pub use engine::{
     child_package, cut_off, validate_artifact, validate_workflow, AsyncStep, Cancelled, Candidate,
     CutOff, CutOffReason, Engine, EngineConfig, HeldSlot, Observer, RunIds, StartOutcome,
     StepClaim, StepDescription, StepProposed, StepRenewed, StepReport, StepState, StepWithdrawn,
-    Stopped, TickReport, ARTIFACT_UNREADABLE, CANCELLED_BY_CALLER, CAPABILITY_MISSING,
+    Stopped, TickReport, ARTIFACT_UNREADABLE, CANCELLED_BY_PARENT, CAPABILITY_MISSING,
     CHILD_CANCELLED, CHILD_HOLD_MS, CHILD_UNREACHABLE, DISK_FULL, FILES_DIR_MISSING,
     FILES_UNWRITABLE,
 };

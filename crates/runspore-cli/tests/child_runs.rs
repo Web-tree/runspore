@@ -99,7 +99,7 @@ fn the_example_routes_on_two_endings_of_its_child() {
     let out = spore(&dir, None, &["validate", "release-review"]);
     assert_eq!(out.code(), Some(0), "{}", out.stderr);
 
-    // Approved: the child's output reaches the caller's next step.
+    // Approved: the child's output reaches the parent's next step.
     let out = spore(&dir, None, &["run", "release-review", "--key", "r1"]);
     assert_eq!(out.code(), Some(6), "held at its child: {}", out.stderr);
     let run = out.json()["runId"].as_str().unwrap().to_string();
@@ -130,7 +130,7 @@ fn the_example_routes_on_two_endings_of_its_child() {
     let child_status = spore(&dir, None, &["status", &child]).json();
     assert_eq!(child_status["status"], "completed");
 
-    // Rejected: the caller takes its other arrow.
+    // Rejected: the parent takes its other arrow.
     let out = spore(&dir, None, &["run", "release-review", "--key", "r2"]);
     assert_eq!(out.code(), Some(6), "{}", out.stderr);
     let second = out.json()["runId"].as_str().unwrap().to_string();
@@ -157,9 +157,9 @@ fn the_example_routes_on_two_endings_of_its_child() {
     assert_eq!(status["result"]["error"]["code"], "release.rejected");
 }
 
-/// `continue` with no run continues the caller, not its child too.
+/// `continue` with no run continues the parent, not its child too.
 #[test]
-fn continue_without_a_run_takes_the_caller() {
+fn continue_without_a_run_takes_the_parent() {
     let dir = project("child-runs-continue");
     let out = spore(&dir, None, &["run", "release-review", "--key", "r1"]);
     assert_eq!(out.code(), Some(6), "{}", out.stderr);
@@ -222,10 +222,10 @@ fn a_crash_around_the_childs_start_attaches_to_one_child() {
     }
 }
 
-/// The binary dies after the child's last turn commits and before the caller's step
+/// The binary dies after the child's last turn commits and before the parent's step
 /// gets its result: the next `continue` finds the ended child and finishes the step.
 #[test]
-fn a_crash_between_the_childs_end_and_the_callers_result_recovers() {
+fn a_crash_between_the_childs_end_and_the_parents_result_recovers() {
     let dir = project("child-runs-after-end");
     let out = spore(&dir, None, &["run", "release-review", "--key", "r1"]);
     assert_eq!(out.code(), Some(6), "{}", out.stderr);
@@ -251,9 +251,9 @@ fn a_crash_between_the_childs_end_and_the_callers_result_recovers() {
     assert_eq!(status["result"]["error"]["code"], "release.rejected");
 }
 
-/// Cancelling the caller cancels its child, as the caller's cancel.
+/// Cancelling the parent cancels its child, as the parent's cancel.
 #[test]
-fn cancelling_the_caller_cancels_the_child() {
+fn cancelling_the_parent_cancels_the_child() {
     let dir = project("child-runs-cancel");
     let out = spore(&dir, None, &["run", "release-review", "--key", "r1"]);
     assert_eq!(out.code(), Some(6), "{}", out.stderr);

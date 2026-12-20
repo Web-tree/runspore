@@ -48,7 +48,7 @@ mod steps;
 
 pub use cancel::{Cancelled, Stopped};
 pub use child::{
-    child_package, CANCELLED_BY_CALLER, CHILD_CANCELLED, CHILD_HOLD_MS, CHILD_UNREACHABLE,
+    child_package, CANCELLED_BY_PARENT, CHILD_CANCELLED, CHILD_HOLD_MS, CHILD_UNREACHABLE,
 };
 pub use pressure::DISK_FULL;
 pub use slots::{cut_off, CutOff, CutOffReason, HeldSlot};
@@ -1432,7 +1432,7 @@ impl Engine {
     /// person), with no pending event and nothing of them in flight; or until the run
     /// itself has ended, nothing of them is in flight and none has an event left to
     /// apply. It works only these runs, so
-    /// returning leaves no other run's attempt claimed and cut off when the caller exits.
+    /// returning leaves no other run's attempt claimed and cut off when the parent exits.
     pub async fn run_until_parked(&self, key: &RunKey) -> Result<RunView, HostError> {
         self.until(key, false).await
     }
@@ -1818,7 +1818,7 @@ impl Inner {
             }
             failpoint::hit("host.turn.after-commit");
             // Child runs: a cancelled workflow step cancels its child, and a child that
-            // has ended gives its caller's step its result (§2, Child runs).
+            // has ended gives its parent's step its result (§2, Child runs).
             if applied {
                 Inner::after_turn(self, key, &request.status, &request.commands).await;
             }
@@ -2130,7 +2130,7 @@ impl Inner {
         view: &RunView,
         invocation: &InvocationView,
     ) -> Result<Delivery, Unmade> {
-        let dir = self.files.as_ref().expect("checked by the caller");
+        let dir = self.files.as_ref().expect("checked by the parent");
         let work_dir = Some(dir.work_dir(&view.key.run, &invocation.invocation_id)?);
         let made = self
             .step_files(view, &invocation.node_id, Some(&invocation.action_id))

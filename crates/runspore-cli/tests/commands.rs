@@ -346,7 +346,7 @@ fn a_database_from_another_version_is_refused() {
 fn every_example_folder_validates() {
     let dir = Dir::new("examples");
     let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    for name in ["hello", "review-loop", "unsafe-deploy"] {
+    for name in ["hello", "review-loop", "unsafe-deploy", "release-review"] {
         let folder = examples.join(name);
         let out = dir.run(&["--native-kernel", "validate", folder.to_str().unwrap()]);
         assert_eq!(out.code(), Some(0), "{name}: {}", out.stderr);

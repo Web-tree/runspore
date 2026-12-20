@@ -1,7 +1,7 @@
 //! Child runs (spec/host.md §2, Child runs): an invocation of a workflow action runs as
-//! a run of the child workflow it names. The caller's attempt is held, with a holder
+//! a run of the child workflow it names. The parent's attempt is held, with a holder
 //! handle that names the child, until the child ends; the child's ending is then the
-//! attempt's result. Cancelling the caller's step cancels the child.
+//! attempt's result. Cancelling the parent's step cancels the child.
 
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -26,29 +26,29 @@ use super::{
 use crate::activity::ActivityOutput;
 use crate::error::HostError;
 
-/// The code of a caller's step whose child run someone other than the caller cancelled.
+/// The code of a parent's step whose child run someone other than the parent cancelled.
 pub const CHILD_CANCELLED: &str = "subworkflows.child-cancelled";
-/// The code of a caller's step whose child run the caller itself cancelled: its own
+/// The code of a parent's step whose child run the parent itself cancelled: its own
 /// cancel, a lost race in a parallel run, or a person abandoning the step.
-pub const CANCELLED_BY_CALLER: &str = "subworkflows.cancelled-by-caller";
+pub const CANCELLED_BY_PARENT: &str = "subworkflows.cancelled-by-parent";
 /// The code of an unknown result: the host cannot read the child run's state.
 pub const CHILD_UNREACHABLE: &str = "subworkflows.child-unreachable";
-/// How long a caller's attempt is held: no deadline in practice (about 100 years). The
+/// How long a parent's attempt is held: no deadline in practice (about 100 years). The
 /// child's own limits bound it, and a cancel ends it.
 pub const CHILD_HOLD_MS: u64 = 100 * 365 * 24 * 60 * 60 * 1000;
 
 /// A boxed future, for the calls that go down and up the run tree.
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The holder handle of a caller's attempt: the child run it waits for.
+/// The holder handle of a parent's attempt: the child run it waits for.
 pub(super) fn holder(child_run: &str) -> Value {
     json!({"childRun": child_run})
 }
 
-/// The cancel request a caller makes of its child, so the child's cancel record says
+/// The cancel request a parent run makes of its child, so the child's cancel record says
 /// who cancelled it.
-fn caller_request(invocation_id: &str) -> String {
-    format!("caller:{invocation_id}")
+fn parent_request(invocation_id: &str) -> String {
+    format!("parent:{invocation_id}")
 }
 
 /// The package of the child `name` of `package`: its entry of `workflows`, made a root
@@ -90,7 +90,7 @@ pub fn child_package(package: &[u8], name: &str) -> Result<Vec<u8>, String> {
     canonical::to_vec(&child).map_err(|e| e.to_string())
 }
 
-/// What a child run says for its caller's attempt.
+/// What a child run says for its parent's attempt.
 enum Attached {
     /// The child has not ended: the attempt stays held.
     Running,
@@ -223,7 +223,7 @@ impl Inner {
     }
 
     /// The child run of `invocation`, started now if it does not exist, and what it
-    /// says for the caller's attempt.
+    /// says for the parent's attempt.
     async fn attach(
         this: &Arc<Self>,
         view: &RunView,
@@ -266,8 +266,8 @@ impl Inner {
         ))
     }
 
-    /// Starts the child run: the caller's pinned entry as a root, with the invocation's
-    /// evaluated input, the caller's base folder and artifact, and the caller's step as
+    /// Starts the child run: the parent's pinned entry as a root, with the invocation's
+    /// evaluated input, the parent's base folder and artifact, and the parent's step as
     /// its parent. A child the host refuses to start is the attempt's failure; a run
     /// that already holds its key with something else, its unknown result.
     async fn create_child(
@@ -369,7 +369,7 @@ impl Inner {
         Ok(child.ok_or_else(|| unknown(format!("run {child_run} is gone"), child_run)))
     }
 
-    /// The caller's result of an ended child run (spec/host.md §2, Child runs).
+    /// The parent's result of an ended child run (spec/host.md §2, Child runs).
     async fn result_of(
         this: &Arc<Self>,
         child: &RunView,
@@ -381,11 +381,11 @@ impl Inner {
                 inner: this.clone(),
             };
             let cancel = engine.cancel_record(child).await?;
-            let by_caller = format!("cancel/{}", caller_request(invocation_id));
+            let by_parent = format!("cancel/{}", parent_request(invocation_id));
             let details = json!({"childRun": child_run});
-            return Ok(match cancel.is_some_and(|c| c.request_id == by_caller) {
+            return Ok(match cancel.is_some_and(|c| c.request_id == by_parent) {
                 true => failure(
-                    CANCELLED_BY_CALLER,
+                    CANCELLED_BY_PARENT,
                     format!("this step cancelled its child run {child_run}"),
                     details,
                 ),
@@ -423,7 +423,7 @@ impl Inner {
 
     /// After a turn of `key` committed: its `activity.cancel` commands cancel the
     /// child run of each workflow action they name, and once the run has ended, its
-    /// caller's attempt gets its result. Failures wait for the next sweep.
+    /// parent's attempt gets its result. Failures wait for the next sweep.
     pub(super) fn after_turn<'a>(
         this: &'a Arc<Self>,
         key: &'a RunKey,
@@ -446,13 +446,13 @@ impl Inner {
                 RunStatus::Cancelled,
             ];
             if ended.iter().any(|s| s.as_str() == status) {
-                let _ = Inner::settle_caller(this, key).await;
+                let _ = Inner::settle_parent(this, key).await;
             }
         })
     }
 
-    /// When `key` is a child run that has ended, finishes its caller's attempt.
-    pub(super) async fn settle_caller(this: &Arc<Self>, key: &RunKey) -> Result<(), HostError> {
+    /// When `key` is a child run that has ended, finishes its parent's attempt.
+    pub(super) async fn settle_parent(this: &Arc<Self>, key: &RunKey) -> Result<(), HostError> {
         let Some(child) = retry(false, || this.store.get_run(key)).await? else {
             return Ok(());
         };
@@ -475,7 +475,7 @@ impl Inner {
     }
 
     /// Cancels the child run of the invocation `invocation_id` of `key`, if it has one
-    /// that has not ended, as its caller's cancel.
+    /// that has not ended, as its parent's cancel.
     pub(super) fn cancel_child_of<'a>(
         this: &'a Arc<Self>,
         key: &'a RunKey,
@@ -493,9 +493,9 @@ impl Inner {
             if !ours || child.ended() {
                 return Ok(());
             }
-            let request = caller_request(invocation_id);
+            let request = parent_request(invocation_id);
             let reason = format!(
-                "its caller, run {}, cancelled step {}",
+                "its parent run {} cancelled step {}",
                 key.run,
                 child.parent.as_ref().map_or("", |p| p.node_id.as_str())
             );
@@ -538,7 +538,7 @@ impl Inner {
     }
 
     /// A store cancel of a run of a 0.1 or 0.2 document, or of a quarantined run: the
-    /// stops of its held attempts run, its children are cancelled, and its caller's
+    /// stops of its held attempts run, its children are cancelled, and its parent's
     /// attempt gets its result.
     pub(super) fn cancel_stored<'a>(
         this: &'a Arc<Self>,
@@ -560,7 +560,7 @@ impl Inner {
             if receipt.disposition == Disposition::Applied {
                 this.stop_expired(key, &receipt.value.expired).await;
                 Inner::cancel_children(this, key, &receipt.value.expired).await;
-                let _ = Inner::settle_caller(this, key).await;
+                let _ = Inner::settle_parent(this, key).await;
             }
             Ok(())
         })
@@ -583,7 +583,7 @@ impl Inner {
 
     /// Settles every held workflow action's attempt of the tenant (the sweep, spec/host.md
     /// §2 `tick`): a child started by an engine that died before it was created is
-    /// created now, and a child that ended gives its caller its result.
+    /// created now, and a child that ended gives its parent its result.
     pub(super) async fn settle_children(this: &Arc<Self>, view: &RunView) -> Result<(), HostError> {
         let invocations = retry(false, || this.store.list_invocations(&view.key)).await?;
         let package = this.package(&view.package_digest).await?;

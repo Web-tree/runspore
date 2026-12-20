@@ -990,7 +990,7 @@ impl Engine {
         };
         match retry(true, || self.inner.store.expire_attempt(request.clone())).await {
             Ok(receipt) => {
-                // An abandoned workflow step's child is cancelled, as its caller's cancel.
+                // An abandoned workflow step's child is cancelled, as its parent's cancel.
                 if step.child_run.is_some() {
                     Inner::cancel_child_of(&self.inner, key, &step.invocation_id).await?;
                 }

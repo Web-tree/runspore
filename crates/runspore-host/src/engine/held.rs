@@ -514,7 +514,7 @@ impl Inner {
                     continue;
                 }
                 // A workflow step's child: started if a crash left it unstarted, and its
-                // ending given to its caller if a crash came between (§2, Child runs).
+                // ending given to its parent if a crash came between (§2, Child runs).
                 Inner::settle_children(this, view).await?;
                 let invocations = retry(false, || this.store.list_invocations(&view.key)).await?;
                 for invocation in &invocations {

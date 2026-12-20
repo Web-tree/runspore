@@ -326,9 +326,18 @@ of them):
 | SWL W5: `params` on a step whose action is a workflow action | `node.params-for-workflow` |
 | SWL W6: a child whose graph is not named as its folder; a child with a `workflows/` folder of its own; a child no workflow action of the closure runs | `workflow.child-name-mismatch`, `workflow.nested-workflows`, `workflow.unused-child` |
 
-No host runs a workflow action yet: `start` refuses a package that has one
-(host.md §2) until child runs land. `spore validate` and `spore build` check and seal
-the closure in full.
+`spore validate` and `spore build` check and seal the closure in full, and a run runs
+each invocation of a workflow action as a child run (host.md §2, Child runs). A child
+folder checked by itself, `spore validate release/workflows/review`, is checked in its
+root's closure: it may run the root's other children, and its package carries those
+it reaches.
+
+Two more rules cover a workflow action's neighbours:
+
+| Rule | Code |
+| --- | --- |
+| `workflow` on an action whose `kind` is not `workflow` | `action.workflow-without-kind` |
+| `onIntervention` naming a workflow action | `on-intervention.workflow-action` |
 
 `inputSchema` is written the same way: one schema inline, or a file reference to a
 JSON file holding one, either in the authoring form. The build puts it into the

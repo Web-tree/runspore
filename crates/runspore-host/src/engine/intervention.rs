@@ -58,7 +58,7 @@ pub(super) fn check(workflow: &Value) -> Result<(), HostError> {
     if workflow_action(action).is_some() {
         return Err(invalid(format!(
             "onIntervention names action `{id}`, a workflow action: a child run waits \
-             for a step of its caller, and onIntervention is no step"
+             for a step of its parent run, and onIntervention is no step"
         )));
     }
     if let Some(params) = hook.get("params") {

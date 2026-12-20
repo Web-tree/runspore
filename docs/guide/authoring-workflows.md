@@ -129,8 +129,8 @@ not its routing. Declare one arrow per outcome: `on="approved"` and
 
 The build checks that every node can be reached from the start and that an end can
 be reached from every node. There is no fork/join execution in the current runtime.
-A step can name a child workflow as its action ([Use a workflow as a step](#use-a-workflow-as-a-step)),
-which `spore` checks and builds but does not run yet. A command can start child runs
+A step can name a child workflow as its action ([Use a workflow as a step](#use-a-workflow-as-a-step)):
+it runs as a child run, and the step waits for it. A command can also start child runs
 with `spore start`;
 [Watch a run](watch-a-run.md) demonstrates that pattern and its explicit signals.
 
@@ -286,10 +286,33 @@ child may run children of its own: they all live side by side in the top folder'
 `workflows/`, each named as its folder, and no workflow may run itself.
 
 `spore validate` and `spore build` check the parent and every child together, and
-report a child's problem at the child's own file. The artifact seals every child.
-Running a child lands with
-[Web-tree/runspore#388](https://github.com/Web-tree/runspore/issues/388): until then
-`spore start` refuses a workflow that has a workflow action.
+report a child's problem at the child's own file. `spore validate release/workflows/review`
+checks one child by itself, in the closure of its parent. The artifact seals every
+child, with its instructions and assets.
+
+Each time a run enters the step, `spore` starts a **child run** of the child workflow
+and holds the step until the child ends. The child's ending is the step's outcome,
+and its output the step's output. `spore list` shows the child under its parent:
+
+```text
+run_3868208b74cfe495acd614d696028664      running             review            0s  r1
+  child_ece07e99e3f26940e05a1f716acd576a  waiting             decide            0s  r1/review/1  from review
+```
+
+The child is a run of its own, with its own ID:
+
+- a signal for it goes to the child's run ID. `spore continue <parent> --wait` follows
+  the parent into the child and prints the commands that move the child on;
+- a stuck child is resolved in the child;
+- cancelling the parent cancels the child. A child that someone else cancels ends the
+  step as a failure, `subworkflows.child-cancelled`, which the step's `failed` arrow
+  can take;
+- a child that fails ends the step as a failure with the child's error, tried once.
+
+The parent and every child always come from the same artifact, the one the run
+started from: changing the child's folder later changes nothing a started run sees.
+[examples/release-review](../../examples/release-review) is a complete parent and
+child.
 
 ## Validate before starting
 

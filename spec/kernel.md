@@ -239,9 +239,20 @@ A workflow action's contract is derived, not parsed (W07 does not read it):
 
 Every rule that reads an action's contract reads this one: W08 requires the node to
 route each ending of the child, W13 keys its `outputSchemas` by them, and a result
-reports one of them. A transition never looks inside `workflows`. No host runs a
-workflow action yet; how one runs a child run for it is its own rule
-([host.md](host.md) §2).
+reports one of them. A transition never looks inside `workflows`.
+
+To a transition, a workflow action is an action whose result comes later, like an
+external step's. A host runs each invocation as a child run and reports the child's
+ending as the invocation's result ([host.md](host.md) §2, Child runs): `completed` is a
+`success` with the child's ending outcome and output, `failed` and `cancelled` are a
+`failure` that is not retryable, and a child whose state the host cannot read is
+`unknown`. Every rule of §7 then applies unchanged. With its one attempt, an
+`unknown` result of a repeatable workflow action uses up its attempts
+(`activity.attempts-exhausted`: its `failed` route, else stuck in 0.2), and an `unsafe`
+one waits for a person; either way a person's `invocation.resolved` is recorded in the
+parent run alone. A 0.3 *stop* cancels a workflow action's invocation as any other:
+the host cancels the child, and an awaited cancel keeps the parent `stopping` until
+the child's result arrives.
 
 ```json
 "actions": {"review": {"kind": "workflow", "workflow": "review", "effect": "idempotent"}},
