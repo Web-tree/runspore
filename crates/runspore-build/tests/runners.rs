@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use runspore_build::runner::{self, Problem};
-use wit_component::{ComponentEncoder, StringEncoding};
+use wit_component::{ComponentEncoder, IndexType, StringEncoding};
 use wit_parser::{ManglingAndAbi, Resolve};
 
 const WIT: &str = include_str!("../../../contracts/wit/runner/runner.wit");
@@ -36,7 +36,8 @@ fn dummy(world: &str) -> Vec<u8> {
         "runner" => resolve.select_world(&[runner], Some("runner")).unwrap(),
         other => resolve.select_world(&[examples], Some(other)).unwrap(),
     };
-    let mut module = wit_component::dummy_module(&resolve, world, ManglingAndAbi::Standard32);
+    let mut module =
+        wit_component::dummy_module(&resolve, world, ManglingAndAbi::Standard32, IndexType::I32);
     wit_component::embed_component_metadata(
         &mut module,
         &resolve,
@@ -108,7 +109,8 @@ fn a_runner_that_mixes_the_tracks_is_invalid() {
     resolve.push_str("runner-0.1.wit", WIT_0_1).unwrap();
     let mixed = resolve.push_str("mixed.wit", MIXED).unwrap();
     let world = resolve.select_world(&[mixed], Some("mixed")).unwrap();
-    let mut module = wit_component::dummy_module(&resolve, world, ManglingAndAbi::Standard32);
+    let mut module =
+        wit_component::dummy_module(&resolve, world, ManglingAndAbi::Standard32, IndexType::I32);
     wit_component::embed_component_metadata(
         &mut module,
         &resolve,
