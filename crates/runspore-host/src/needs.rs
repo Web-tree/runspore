@@ -20,7 +20,8 @@ pub enum Need {
     Driver,
     /// It waits at an await-signal node.
     Signal,
-    /// It waits for a signal while a run it started has not ended.
+    /// It waits for a signal while a run it started has not ended, or at a workflow
+    /// step for its child run.
     Child,
     /// It needs intervention.
     Stuck,
@@ -69,6 +70,26 @@ pub struct Facts<'a> {
     pub child_unfinished: bool,
 }
 
+/// With several positions (0.3), the async step that decides what the run needs, of
+/// `steps`, the run's open async steps in position order: none while a worker runs
+/// another branch's step (`worker_step`), since the engine is working; else a held step
+/// whose holder reported no wait, which the engine follows, an async step before a
+/// workflow step, whose child says what it needs; else the first. A run
+/// waits on the outside only when no branch moves without it.
+pub fn deciding(steps: &[AsyncStep], worker_step: bool) -> Option<&AsyncStep> {
+    if worker_step {
+        return None;
+    }
+    let moving = |s: &&AsyncStep| s.state == StepState::Held && s.waits.is_none();
+    // A held async step whose holder still works first: a held workflow step waits on
+    // its child, which says on its own what it needs.
+    steps
+        .iter()
+        .find(|s| moving(s) && s.child_run.is_none())
+        .or_else(|| steps.iter().find(moving))
+        .or(steps.first())
+}
+
 /// What the run needs; `None` once it has completed, failed or been cancelled.
 pub fn need(view: &RunView, facts: &Facts) -> Option<Need> {
     if view.quarantine.is_some() {
@@ -83,6 +104,9 @@ pub fn need(view: &RunView, facts: &Facts) -> Option<Need> {
         Some(RunStatus::Waiting) => Need::Signal,
         Some(RunStatus::NeedsIntervention) => Need::Stuck,
         _ => match facts.step.map(|s| s.state) {
+            Some(StepState::Held) if facts.step.is_some_and(|s| s.child_run.is_some()) => {
+                Need::Child
+            }
             Some(StepState::Ready) => Need::ExternalReady,
             Some(StepState::Held) => Need::Held,
             Some(StepState::CapabilityMissing) => Need::CapabilityMissing,

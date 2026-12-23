@@ -1,0 +1,9 @@
+── Outcome on a step that is not a complete step ── dot.outcome-not-complete/workflow.dot:5  dot.outcome-not-complete
+Step "wait" has outcome="approved", but its kind is "await-signal"; only a complete step ends the run with an outcome.
+
+  5 │   wait      [kind="await-signal", outcome="approved"];
+    │                                           ^^^^^^^^^^
+
+To fix: remove the attribute; the arrows out of a step, with on=, give its outcomes.
+
+1 problem in review. Nothing was run.

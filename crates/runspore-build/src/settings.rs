@@ -61,6 +61,16 @@ pub struct Settings {
     #[serde(default, rename = "onIntervention")]
     #[schemars(with = "OnIntervention")]
     pub on_intervention: Option<OnIntervention>,
+    /// How a run can end: the outcomes its complete steps end with, each named by a
+    /// step's `outcome` in `workflow.dot`. Default `["ok"]`.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>")]
+    pub outcomes: Option<Vec<String>>,
+    /// By outcome, the schema the run's output fits when it ends with it, inline or
+    /// as the path of a JSON file.
+    #[serde(default, rename = "outputSchemas")]
+    #[schemars(with = "BTreeMap<String, SchemaOrFile>", extend("minProperties" = 1))]
+    pub output_schemas: Option<BTreeMap<String, Value>>,
 }
 
 /// The action spore runs each time a run needs intervention or ends failed, to tell
@@ -76,10 +86,13 @@ pub struct OnIntervention {
     pub params: Option<Value>,
 }
 
+/// The package formats, one per dialect of `workflow.dot` (spec/dot.md §3).
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 pub enum Format {
     #[serde(rename = "runspore.workflow/0.2")]
     V0_2,
+    #[serde(rename = "runspore.workflow/0.3")]
+    V0_3,
 }
 
 /// Bounds on every loop.
@@ -181,6 +194,12 @@ pub struct Action {
     #[serde(default)]
     #[schemars(with = "bool")]
     pub pass_token: Option<bool>,
+    /// `workflow`: the child workflow the step runs, the name of a folder in
+    /// `workflows/` of the root workflow's folder. A workflow action has only `kind`,
+    /// `workflow` and `effect`: its outcomes are the child's, and it is tried once.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    pub workflow: Option<String>,
 }
 
 /// What a step runner may do, by kind. Each list is optional, default empty.
@@ -332,7 +351,7 @@ fn positive(schema: &mut schemars::Schema) {
 }
 
 /// A `command` action needs `argv`; a `native` one needs `function`; a `component`
-/// one needs `module`.
+/// one needs `module`; a `workflow` one needs `workflow`.
 fn kind_needs(schema: &mut schemars::Schema) {
     let needs = |kind: &str, field: &str| {
         json!({"if": {"properties": {"kind": {"const": kind}}, "required": ["kind"]},
@@ -343,7 +362,8 @@ fn kind_needs(schema: &mut schemars::Schema) {
         json!([
             needs("command", "argv"),
             needs("native", "function"),
-            needs("component", "module")
+            needs("component", "module"),
+            needs("workflow", "workflow")
         ]),
     );
 }
@@ -355,6 +375,7 @@ pub enum Kind {
     Native,
     External,
     Component,
+    Workflow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -673,8 +694,9 @@ impl Broken {
 
 /// Checks `value` against the schema. Each error becomes a diagnostic, except one
 /// that follows from another: a value the build already found broken, or a required
-/// key missing because it is there under a misspelt name.
-pub fn shape(value: &Value, found: &mut Found, broken: &mut Broken) {
+/// key missing because it is there under a misspelt name. `format` is the format the
+/// settings should name: the one of `workflow.dot`'s dialect.
+pub fn shape(value: &Value, found: &mut Found, broken: &mut Broken, format: &str) {
     use jsonschema::error::ValidationErrorKind as K;
     let mut seen = BTreeSet::new();
     let mut errors: Vec<_> = validator().iter_errors(value).collect();
@@ -705,7 +727,7 @@ pub fn shape(value: &Value, found: &mut Found, broken: &mut Broken) {
             continue;
         }
         let schema_path = e.schema_path().as_str().to_string();
-        for d in diagnose(value, &at, &schema_path, e.kind(), broken) {
+        for d in diagnose(value, &at, &schema_path, e.kind(), broken, format) {
             if seen.insert((d.code, d.pointer().unwrap_or_default().to_string())) {
                 found.push(d);
             }
@@ -719,6 +741,7 @@ fn diagnose(
     schema_path: &str,
     kind: &jsonschema::error::ValidationErrorKind,
     broken: &mut Broken,
+    format: &str,
 ) -> Vec<Diagnostic> {
     use jsonschema::error::ValidationErrorKind as K;
     let here = value.pointer(at).cloned().unwrap_or(Value::Null);
@@ -738,7 +761,7 @@ fn diagnose(
         K::Required { property } => {
             let field = property.as_str().unwrap_or_default();
             broken.add(&pointer(at, field));
-            vec![missing(value, at, field)]
+            vec![missing(value, at, field, format)]
         }
         K::Enum { options }
         | K::Constant {
@@ -753,7 +776,7 @@ fn diagnose(
                 Value::String(s) => vec![s.clone()],
                 _ => Vec::new(),
             };
-            vec![not_allowed(at, &path, &here, &choices)]
+            vec![not_allowed(at, &path, &here, &choices, format)]
         }
         K::Type { .. } => {
             broken.add(at);
@@ -845,17 +868,17 @@ fn schema_type(schema_path: &str) -> String {
 }
 
 /// A field the schema requires is missing from the object at `at`.
-fn missing(value: &Value, at: &str, field: &str) -> Diagnostic {
+fn missing(value: &Value, at: &str, field: &str, format: &str) -> Diagnostic {
     let path = steps(at);
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
     let target = pointer(at, field);
     match (&path[..], field) {
-        ([], "format") => {
-            Diagnostic::new("settings.no-format", At::value("")).fix(Fix::safe(vec![Edit::Set {
+        ([], "format") => Diagnostic::new("settings.no-format", At::value(""))
+            .arg("expected", Arg::computed(format))
+            .fix(Fix::safe(vec![Edit::Set {
                 at: target,
-                value: json!(crate::FORMAT),
-            }]))
-        }
+                value: json!(format),
+            }])),
         (["actions", _], "effect") => {
             let suggested = suggested_effect(value, at);
             let mut order = vec![suggested];
@@ -911,7 +934,13 @@ fn suggested_effect(value: &Value, at: &str) -> &'static str {
         .map_or("unsafe", |(e, _)| e)
 }
 
-fn not_allowed(at: &str, path: &[&str], here: &Value, choices: &[String]) -> Diagnostic {
+fn not_allowed(
+    at: &str,
+    path: &[&str],
+    here: &Value,
+    choices: &[String],
+    format: &str,
+) -> Diagnostic {
     let given = here.as_str().unwrap_or_default();
     let near = closest(given, choices.iter().map(String::as_str));
     let mut order: Vec<&str> = near.into_iter().collect();
@@ -950,9 +979,10 @@ fn not_allowed(at: &str, path: &[&str], here: &Value, choices: &[String]) -> Dia
     match path {
         ["format"] => Diagnostic::new("settings.wrong-format", At::value(at))
             .arg("format", input)
+            .arg("expected", Arg::computed(format))
             .fix(Fix::review(vec![Edit::Set {
                 at: at.to_string(),
-                value: json!(crate::FORMAT),
+                value: json!(format),
             }])),
         ["actions", _, "effect"] if given == "reconcilable" => {
             let effects: Vec<String> = EFFECTS.iter().map(|e| e.to_string()).collect();
@@ -997,9 +1027,11 @@ fn unexpected_key(value: &Value, at: &str, key: &str, schema_path: &str) -> Diag
         ([], "name" | "start") => Diagnostic::new("settings.from-dot", At::key(&child))
             .arg("key", Arg::Key(child.clone()))
             .fix(remove()),
-        (["nodes", _], "kind" | "outcomes") => Diagnostic::new("node.from-dot", At::key(&child))
-            .arg("key", Arg::Key(child.clone()))
-            .fix(remove()),
+        (["nodes", _], "kind" | "outcomes" | "outcome" | "need" | "losers" | "optional") => {
+            Diagnostic::new("node.from-dot", At::key(&child))
+                .arg("key", Arg::Key(child.clone()))
+                .fix(remove())
+        }
         (["actions", action], _) if step_fields.contains(&k) => {
             Diagnostic::new("action.step-field", At::key(&child))
                 .arg("key", Arg::Key(child.clone()))
@@ -1101,7 +1133,7 @@ mod tests {
         });
         let mut found = Found::default();
         let mut broken = Broken::default();
-        shape(&value, &mut found, &mut broken);
+        shape(&value, &mut found, &mut broken, "runspore.workflow/0.2");
         let codes: BTreeSet<&str> = found.list.iter().map(|d| d.code).collect();
         let expected: BTreeSet<&str> = [
             "settings.wrong-format",

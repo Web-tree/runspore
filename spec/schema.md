@@ -7,6 +7,12 @@ The host checks every result against the schema of its outcome the moment the re
 arrives ([host.md](host.md) §2, §3). An outcome with no schema, and a node with none,
 is not checked.
 
+A workflow may also declare an output schema for each way a **run** can end: the
+package's top-level `outputSchemas`, from an outcome of its `outcomes` to the shape
+the run's output must have when it ends with it ([kernel.md](kernel.md) §2, W16). The
+kernel computes a run's output, so the kernel checks it, when the run reaches a
+`complete` node ([kernel.md](kernel.md) §7.4, *Complete*).
+
 A workflow may also declare an **input schema**: the shape of the input a run of it
 accepts. The package carries it at top level in `inputSchema` ([kernel.md](kernel.md)
 §2), so it is part of the run's identity. The host checks a run's input against it
@@ -48,7 +54,8 @@ and arrays, [kernel.md](kernel.md) §1) counts from the package root, not from t
 schema. The root object of a schema in `outputSchemas` is the fifth level (the
 package, `nodes`, the node, `outputSchemas`, the schema), which leaves the schema 28
 levels; the root of `inputSchema` is the second (the package, the schema), which
-leaves it 31. Each nested property uses two (`properties`, then the property's
+leaves it 31, and the root of a schema in the top-level `outputSchemas` is the third
+(the package, `outputSchemas`, the schema), which leaves it 30. Each nested property uses two (`properties`, then the property's
 schema); a `required`, `enum` or `anyOf` list uses one. A schema that does not fit is
 refused.
 
@@ -137,6 +144,6 @@ start can be sent again with corrected input.
 
 | Code | Where | Cause |
 | --- | --- | --- |
-| `workflow.invalid-schema` | `spore build`, `validate`, `start`; the host's `validate_workflow` | A schema outside the subset, too deep, too large (§1), or with a bad reference (§2); an `inputSchema` whose root is not `"type": "object"` (§4). The error names the node and the outcome, or `inputSchema`, and the JSON Pointer of the offending keyword within the schema |
-| `output.invalid` | A step's result, a signal, a resolution | Data that does not fit its outcome's schema (§3) |
+| `workflow.invalid-schema` | `spore build`, `validate`, `start`; the host's `validate_workflow` | A schema outside the subset, too deep, too large (§1), or with a bad reference (§2); an `inputSchema` whose root is not `"type": "object"` (§4). The error names the node and the outcome, `outputSchemas` and the outcome for the workflow's, or `inputSchema`, and the JSON Pointer of the offending keyword within the schema |
+| `output.invalid` | A step's result, a signal, a resolution; a run's output, as the error the run fails with | Data that does not fit its outcome's schema (§3) |
 | `input.invalid` | `spore start`, `run`; the host's `start` | A run's input that does not fit the workflow's `inputSchema` (§4) |

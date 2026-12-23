@@ -1,0 +1,9 @@
+── Child workflow that nothing runs ── workflow.unused-child/workflows/notify/workflow.dot:1  workflow.unused-child
+Child workflow "notify" is in workflows/ of workflow "release", but no workflow action of "release" or of its children runs it.
+
+  1 │ digraph "notify" {
+
+To fix: remove its folder "notify" from workflows/, or run it from a step with an action of kind "workflow".
+Why: the artifact seals every child, so one that never runs would only change its digest.
+
+1 problem in release. Nothing was run.

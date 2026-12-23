@@ -68,7 +68,7 @@ pub fn transition(request: &TransitionRequest) -> Result<Decision, Failure> {
 
     let graph = Graph::load(&request.graph)?;
     let envelope = &request.input_event;
-    let event = Event::decode(envelope)?;
+    let event = Event::decode(envelope, graph.is_0_3())?;
 
     let state = match (request.snapshot.as_deref(), &event) {
         (None, Event::Started(started)) => {
@@ -81,7 +81,7 @@ pub fn transition(request: &TransitionRequest) -> Result<Decision, Failure> {
                     "tenant and runId must match [A-Za-z0-9_.-]{1,128}",
                 ));
             }
-            snapshot::initial(started, &identity.semantics_version)
+            snapshot::initial(started, &identity.semantics_version, &graph)
         }
         (None, _) => {
             return Err(failure::invalid(

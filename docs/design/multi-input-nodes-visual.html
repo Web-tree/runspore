@@ -1,0 +1,684 @@
+<!--
+Topic: Multi-input nodes: SWL standard and Runspore. Proposed, not built.
+Kind: diagram, redraw (v5).
+Questions reflected, all answered:
+  Q1: plain arrows plus one setting on the step (option C). After review: the gather is found from the shape of
+    the graph, and need defaults to all, so need is written only for any or a number.
+  Q2: all and a number, where any is 1.
+  Q3: optional waits for the branch, then starts without it if it took another route.
+  Q4: each gather chooses to stop its losers (default) or wait until they finish (option B).
+    Under wait, the results of the branches it waited for are passed to the step as arrivals (Q4 thread).
+  Q5: a result that does not count has an arrow to a new end-of-branch step kind, skip [kind="drop"] (option A).
+  Q6: the build rejects stopping a step marked unsafe; its branch must be waited for (option A). Case 13.
+    After review: only when the gather can leave losers (need="any", a number, or a required branch can reach a drop step).
+  Q7: a failure with no failed arrow fails the run at once, and the other branches are stopped (option A).
+  Q8: the same rule for ordinary steps outside branches, in new-version workflows only (option A).
+  Q9: if another branch is in the middle of an unsafe step, only that step finishes, then the run fails (option B).
+Assumed regions: none.
+Proposed, not decided (no question covers this):
+  The same stop-or-wait setting applies to branches still running when the unmet arrow is taken
+    ("A and b answer no" chips, case 7 note).
+Other marks:
+  need, optional, unmet, losers, drop, arrivals and stopping are working names, underlined with dots wherever DOT is shown.
+  Rejected combinations 9-12 are proposals from the Q3 thread.
+Names added for this drawing: fix, other, fail and skip are stand-in steps, and retry and failed are result names.
+  Plain arrows mean on="ok", as in the dialect today. A split is written only as a group, a -> {b c}; two separate
+  arrows with the same result are a duplicate-route error.
+Names added in the failure section: a, b, c, d, first, other and fail are stand-in steps, as elsewhere.
+Changed in v4: case 5 now fails the run instead of waiting for a person; new section "When a step fails" covers
+  ordinary steps, the unsafe step that finishes first (overrides losers), the input format misfit, and the one
+  remaining wait for a person; the stuck colour is relabelled "waits for a person". Nothing else moved.
+Changed in v5 (after the 2026-11-04 review): end is renamed drop and the example step is renamed skip; what a branch
+  delivers is an arrival, read at arrivals.<branch>; need="all" is the default and no longer written; case 12 is
+  "optional on a step that isn't a gather"; case 13 applies only when the gather can leave losers; the failing run
+  shows status stopping while an unsafe step finishes, and needs-intervention if that step's result is unknown;
+  "Still not final" lists the design doc's open threads. Layout and colours unchanged.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A step with several arrivals</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4; --card: #ffffff; --line: #d9d9d4; --ink: #1d1e20; --soft: #5e6066; --faint: #a4a6ab;
+  --code: #f1f1ee; --taken: #17795a; --pend: #8a6a12;
+  --done-f: #e3f3ec; --done-s: #17795a;
+  --start-f: #17795a; --start-t: #ffffff;
+  --run-f: #e5eefb; --run-s: #2a62b8;
+  --wait-f: #faf1d8; --wait-s: #8a6a12;
+  --stuck-f: #fde5d3; --stuck-s: #b4530f;
+  --bad-f: #fbe3e1; --bad-s: #b3261e;
+  --off-f: #efefec; --off-s: #a4a6ab;
+  --open: #7a3fc0; --open-f: #f3ecfb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181a; --card: #202124; --line: #3a3b3f; --ink: #ecedef; --soft: #a7a9ae; --faint: #6c6e74;
+    --code: #2a2b2f; --taken: #4cc79b; --pend: #d8b64e;
+    --done-f: #17372c; --done-s: #4cc79b;
+    --start-f: #4cc79b; --start-t: #0c1f18;
+    --run-f: #1b2c47; --run-s: #7ba8ee;
+    --wait-f: #3a3016; --wait-s: #d8b64e;
+    --stuck-f: #442814; --stuck-s: #ef9a5c;
+    --bad-f: #47201e; --bad-s: #f0837b;
+    --off-f: #2a2b2f; --off-s: #6c6e74;
+    --open: #bb94ec; --open-f: #2e2440;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 21px; line-height: 1.25; margin: 0 0 4px; font-weight: 650; }
+h2 { font-size: 16px; line-height: 1.3; margin: 0 0 4px; font-weight: 650; }
+h3 { font-size: 13px; margin: 0 0 6px; font-weight: 650; }
+p { margin: 0; }
+.lede { color: var(--soft); max-width: 72ch; }
+section { margin-top: 28px; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.tag { display: inline-block; color: var(--open); background: var(--open-f); border: 1px dashed var(--open);
+  border-radius: 4px; padding: 0 6px; font-size: 12px; white-space: nowrap; }
+
+/* picker */
+.picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; margin: 12px 0; }
+.picker button, .chips button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line);
+  border-radius: 6px; padding: 7px 10px; text-align: left; cursor: pointer; }
+.picker button b { display: inline-block; width: 1.4em; font-weight: 650; color: var(--soft); }
+.picker button:hover, .chips button:hover { border-color: var(--soft); }
+button[aria-pressed="true"] { background: var(--ink) !important; color: var(--card) !important; border-color: var(--ink) !important; }
+button[aria-pressed="true"] b { color: var(--card) !important; }
+button:focus-visible { outline: 2px solid var(--run-s); outline-offset: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chips button { font-size: 13px; padding: 4px 9px; }
+.chiplabel { flex-basis: 100%; font-size: 12px; color: var(--soft); margin-top: 4px; }
+
+/* layout of the centrepiece */
+.stage { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+@media (max-width: 960px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.scroll { overflow-x: auto; }
+.scroll svg { display: block; width: 100%; min-width: 620px; height: auto; }
+.pad { padding: 12px 14px; }
+
+/* readout */
+.verdict { font-size: 15px; font-weight: 650; margin-bottom: 8px; }
+.inputs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.inp { border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; font-size: 13px; }
+.inp.here { background: var(--done-f); border-color: var(--done-s); }
+.inp.notyet { background: var(--wait-f); border-color: var(--wait-s); }
+.inp.missing { border-style: dashed; color: var(--soft); }
+.inp.lost { background: var(--bad-f); border-color: var(--bad-s); }
+.why { margin-bottom: 6px; }
+.notes { display: grid; gap: 4px; justify-items: start; }
+.notes span.plain { color: var(--soft); font-size: 13px; }
+
+/* DOT */
+.dot { margin: 0; padding: 10px 0; background: var(--code); border-radius: 6px; overflow-x: auto; line-height: 1.65; }
+.dot div { padding: 0 10px; white-space: pre; color: var(--soft); }
+.dot div.on { color: var(--ink); font-weight: 600; }
+.dot div.added { color: var(--ink); background: var(--done-f); box-shadow: inset 3px 0 0 var(--done-s); font-weight: 600; }
+.dot .ph { text-decoration: underline dotted var(--open) 1.5px; text-underline-offset: 3px; }
+.dot .cm { color: var(--open); font-weight: 400; }
+.dotcap { color: var(--soft); font-size: 12.5px; margin-top: 6px; }
+.fallback { margin-top: 10px; font-size: 13px; }
+.fallback code { display: block; margin-top: 3px; padding: 5px 8px; background: var(--code); border-radius: 4px; white-space: pre-wrap; }
+
+/* legend */
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; margin-top: 12px; font-size: 12.5px; color: var(--soft); align-items: center; }
+.legend span.k { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.sw { display: inline-block; width: 16px; height: 11px; border-radius: 3px; border: 1px solid; }
+.ln { display: inline-block; width: 20px; height: 0; border-top: 2px solid; }
+
+/* mini graphs and lists */
+.scnote { display: grid; gap: 2px; justify-items: start; margin: -2px 0 8px; font-size: 13px; color: var(--soft); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 12px; margin-top: 10px; }
+.pair .scroll svg { min-width: 480px; }
+.rejects { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; margin-top: 10px; }
+.rejects pre { margin: 6px 0; padding: 6px 8px; background: var(--code); border-radius: 4px; white-space: pre-wrap; }
+.rejects p { font-size: 13px; color: var(--soft); }
+.rejects p + p { margin-top: 6px; }
+.lede + .lede { margin-top: 6px; }
+.open { display: grid; gap: 10px; margin-top: 10px; }
+.open > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; }
+@media (max-width: 560px) { .open > div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+
+/* graph */
+.n rect { stroke-width: 1.5; }
+.n .nm { font-size: 14px; font-weight: 650; fill: var(--ink); text-anchor: middle; }
+.n .st { font-size: 11.5px; fill: var(--soft); text-anchor: middle; }
+.n.idle rect { fill: var(--card); stroke: var(--line); }
+.n.idle .nm { fill: var(--soft); font-weight: 500; }
+.n.done rect { fill: var(--done-f); stroke: var(--done-s); }
+.n.run rect { fill: var(--run-f); stroke: var(--run-s); }
+.n.wait rect { fill: var(--wait-f); stroke: var(--wait-s); }
+.n.stuck rect { fill: var(--stuck-f); stroke: var(--stuck-s); }
+.n.bad rect { fill: var(--bad-f); stroke: var(--bad-s); }
+.n.off rect { fill: var(--off-f); stroke: var(--off-s); stroke-dasharray: 2 3; }
+.n.off .nm { fill: var(--soft); }
+.n.start rect { fill: var(--start-f); stroke: var(--start-f); }
+.n.start .nm, .n.start .st { fill: var(--start-t); }
+.n .ring { fill: none; stroke: var(--soft); stroke-width: 1; }
+.n.start .ring { stroke: var(--start-t); }
+.e { fill: none; stroke-width: 1.5; }
+.e.idle { stroke: var(--line); }
+.e.taken { stroke: var(--taken); stroke-width: 2.5; }
+.e.pend { stroke: var(--pend); stroke-width: 2; stroke-dasharray: 5 4; }
+.el { font-size: 12px; text-anchor: middle; fill: var(--faint); paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+.el.taken { fill: var(--taken); font-weight: 600; }
+.el.pend { fill: var(--pend); font-weight: 600; }
+.cap { font-size: 12px; fill: var(--soft); text-anchor: middle; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.region { fill: none; stroke: var(--open); stroke-width: 1.25; stroke-dasharray: 5 4; }
+.rt { font-size: 12px; fill: var(--open); }
+.mk-idle { fill: var(--line); } .mk-taken { fill: var(--taken); } .mk-pend { fill: var(--pend); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="a-idle" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-idle" d="M0 0L10 5L0 10z"/></marker>
+    <marker id="a-taken" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-taken" d="M0 0L10 5L0 10z"/></marker>
+    <marker id="a-pend" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="mk-pend" d="M0 0L10 5L0 10z"/></marker>
+  </defs>
+</svg>
+<main>
+  <h1>A step with several arrivals</h1>
+  <p class="lede">Proposed for Runspore's DOT workflows and the SWL standard, not built. Every outcome here is worked out by hand from the decisions, not run. All nine questions are answered, so this page shows decisions, revised after the review of 2026-11-04. The one thing still marked "proposed" is a detail no question covered. What a branch delivers to the step where branches meet is called an <b>arrival</b>; the step itself is the <b>gather</b>. The words <code>need</code>, <code>optional</code>, <code>unmet</code>, <code>losers</code>, <code>drop</code>, <code>arrivals</code> and <code>stopping</code> are working names.</p>
+
+  <section aria-labelledby="h-opt" style="margin-top:20px">
+    <h2 id="h-opt">Optional arrival: a gather that waits for all, with one arrow marked <code>optional=true</code></h2>
+    <p class="lede">The example: after a build, three checks run side by side, called lint, test and scan. Publish is where the three branches meet, so the build sees that it is the gather; nothing is written on it, and it waits for all three by default. Publish needs lint and test. It can go ahead without scan, but it still waits for scan's branch to finish (Q3).</p>
+    <p class="lede">Scan finishes with either ok or dirty, and dirty means it found a problem. A dirty result does not count as an arrival, so its arrow goes to <code>skip</code>, a step of the new kind <code>drop</code>, which ends its branch and delivers nothing (Q5).</p>
+    <p class="lede">Pick a case to see which paths light up and what publish receives. Lint and test pass unless the case says otherwise.</p>
+    <div class="picker" id="picker"></div>
+    <div class="stage">
+      <div class="stack">
+        <div class="card scroll" id="main-graph"></div>
+      </div>
+      <div class="stack">
+        <div class="card pad" id="readout" aria-live="polite"></div>
+        <div class="card pad">
+          <h3>The workflow</h3>
+          <pre class="dot" id="main-dot"></pre>
+          <p class="dotcap">Bold lines are in play for this case. Green lines are added for this case only. A plain arrow means <code>on="ok"</code>.</p>
+          <div class="fallback">Scan's arrival can be missing, so publish reads it with a fallback. A read with no default is reported by the build.
+            <code>{ "$get": ["arrivals", "scan", "output"], "default": null }</code></div>
+        </div>
+      </div>
+    </div>
+    <div class="card legend" aria-label="Legend">
+      <span class="k"><i class="sw" style="background:var(--start-f);border-color:var(--start-f)"></i>gather starts</span>
+      <span class="k"><i class="sw" style="background:var(--done-f);border-color:var(--done-s)"></i>finished</span>
+      <span class="k"><i class="sw" style="background:var(--run-f);border-color:var(--run-s)"></i>running</span>
+      <span class="k"><i class="sw" style="background:var(--wait-f);border-color:var(--wait-s)"></i>waiting</span>
+      <span class="k"><i class="sw" style="background:var(--stuck-f);border-color:var(--stuck-s)"></i>waits for a person</span>
+      <span class="k"><i class="sw" style="background:var(--bad-f);border-color:var(--bad-s)"></i>failed</span>
+      <span class="k"><i class="sw" style="background:var(--off-f);border-color:var(--off-s);border-style:dotted"></i>stopped or did not run</span>
+      <span class="k"><i class="ln" style="border-color:var(--taken)"></i>path taken</span>
+      <span class="k"><i class="ln" style="border-color:var(--pend);border-top-style:dashed"></i>not arrived yet</span>
+      <span class="k"><i class="ln" style="border-color:var(--line)"></i>not taken</span>
+      <span class="k"><i class="sw" style="background:transparent;border-color:var(--open);border-style:dashed"></i>proposed, no question covers it</span>
+      <span class="k">double border = gather</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-rej">
+    <h2 id="h-rej">Combinations the build would reject</h2>
+    <p class="lede">Cases 9 to 12 are proposed, so say if you disagree with any. Case 13 is decided (Q6) and was narrowed in the review.</p>
+    <div class="rejects">
+      <div class="card pad"><h3>9. Optional with any or a number</h3><pre>publish [need="2"];
+scan -> publish [optional=true];</pre><p>A number already means some may be missing, so the mark would mean nothing.</p></div>
+      <div class="card pad"><h3>10. Every arrow optional</h3><pre>{lint test} -> publish [optional=true];
+// publish waits for all by default</pre><p>Publish might start with nothing at all.</p></div>
+      <div class="card pad"><h3>11. One branch, only one arrow marked</h3><pre>scan -> publish [optional=true];
+fix  -> publish;</pre><p>Scan and fix are the same branch here. Mark both arrows, or neither.</p></div>
+      <div class="card pad"><h3>12. Optional on a step that isn't a gather</h3><pre>build -> {lint test};
+{lint test} -> publish;
+publish -> notify [optional=true];</pre><p>Publish is where lint and test meet, so it is the gather. Only one arrow reaches notify: no branches meet there, so there is nothing to wait for and nothing that could be missing. The same goes for <code>need</code> and <code>losers</code> on such a step.</p></div>
+      <div class="card pad"><h3>13. Stopping a branch whose step is unsafe</h3><p>Step d starts as soon as one branch delivers, and stops the other branch. Step b is marked unsafe.</p><pre>first -> {a b};
+{a b} -> d;
+d [need="any"];  // stop is the default
+// b's action has "effect": "unsafe"</pre><p>Unsafe means that running the step twice could do harm, like charging a card.</p><p>If b were stopped midway, nobody could tell whether it had taken effect, so the build rejects this workflow. The author has to make d wait for that branch instead:</p><pre>d [need="any", losers="wait"];</pre><p>This applies only when the gather can leave losers: <code>need="any"</code>, a number, or a required branch that can reach a <code>drop</code> step. The same graph with the default, all, is accepted, because d waits for both branches and nobody is left to stop.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-num">
+    <h2 id="h-num">When not every branch is needed</h2>
+    <p class="lede">The number is what gets checked. If it can no longer be reached, the step does not run and the run takes its unmet arrow. In these drawings that arrow leads to a step called <code>other</code>, which stands for whatever the workflow does instead.</p>
+    <p class="lede">A <b>loser</b> is a branch still running when the number is reached. Each gather chooses what happens to its losers (Q4).</p>
+    <p class="lede"><code>losers="stop"</code> is the default. It stops them and starts the step right away, with the arrivals that reached the number.</p>
+    <p class="lede"><code>losers="wait"</code> lets them finish and then starts the step. Their results are passed to the step as arrivals too, so it gets the same arrivals on every run, whatever the timing.</p>
+    <div class="pair">
+      <div class="card pad">
+        <h3><code>need="any"</code>: first copy wins</h3>
+        <p class="dotcap" style="margin:0 0 4px">Three steps fetch the same file from three different servers, and the next step only needs one copy.</p>
+        <div class="chips" id="any-chips"></div>
+        <div class="scroll" id="any-graph"></div>
+        <p class="why" id="any-why" aria-live="polite" style="margin:6px 0 8px"></p>
+        <div class="scnote" id="any-note"></div>
+        <pre class="dot" id="any-dot"></pre>
+      </div>
+      <div class="card pad">
+        <h3><code>need="2"</code>: two of three answer yes</h3>
+        <p class="dotcap" style="margin:0 0 4px">Three steps, a, b and c, each answer yes or no about the same thing, and step d starts once two of them answer yes. A no does not count, so its arrow goes to skip, a drop step.</p>
+        <div class="chips" id="two-chips"></div>
+        <div class="scroll" id="two-graph"></div>
+        <p class="why" id="two-why" aria-live="polite" style="margin:6px 0 8px"></p>
+        <div class="scnote" id="two-note"></div>
+        <pre class="dot" id="two-dot"></pre>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-fail">
+    <h2 id="h-fail">When a step fails</h2>
+    <p class="lede">A step that fails with no failed arrow fails the run at once, and the other branches are stopped. It never waits for a person, and an optional mark does not protect it. A step has failed when its tries ran out, when it reported a failure that leaves no tries, or when its input or output did not fit its format (Q7).</p>
+    <p class="lede">This applies to ordinary steps outside branches too, in workflows written for the new version; existing workflows keep today's behaviour (Q8).</p>
+    <p class="lede">If one branch fails or reaches a fail step while another branch is in the middle of an unsafe step, only that unsafe step finishes. Everything else stops at once, and then the run fails. This overrides the <code>losers</code> setting (Q9). While it waits for that step, the run's status is <code>stopping</code>. If that step's result turns out to be unknown, the run shows <code>needs-intervention</code> and ends only after the person resolves it; the same happens when a sibling branch is already parked on an unknown result when another branch fails.</p>
+    <p class="lede">A step's input is checked against its format just before the step starts. An input that does not fit takes the failed arrow, and with no arrow the run fails.</p>
+    <p class="lede"><b>The only thing that still waits for a person is an unsafe step whose result is unknown, for example after a crash.</b> That is not a failure: nobody knows whether the step's work happened, so a person has to say. It holds only its own branch while the run is otherwise healthy; in a failing run it holds the run's end, as above. An author who wants a person asked about a failure can draw a failed arrow to a step that asks.</p>
+    <div class="card pad" style="margin-top:10px">
+      <h3>Three branches, and b is unsafe</h3>
+      <p class="dotcap" style="margin:0 0 4px">Steps a, b and c run side by side and meet at step d, which waits for all three by default. Unsafe means that running the step twice could do harm, like charging a card. Other stands for whatever the workflow does instead.</p>
+      <div class="chips" id="fail-chips"></div>
+      <div class="scroll" id="fail-graph" style="max-width:760px"></div>
+      <p class="why" id="fail-why" aria-live="polite" style="margin:6px 0 8px"></p>
+      <div class="scnote" id="fail-note"></div>
+      <pre class="dot" id="fail-dot"></pre>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-open">
+    <h2 id="h-open">Still not final</h2>
+    <div class="card pad open">
+      <div><span><span class="tag">Proposed</span></span><p><b>Branches still running when the unmet arrow is taken.</b> Proposed: the same stop-or-wait setting applies, as drawn in "A and b answer no". No question has settled it. With <code>need="any"</code> it cannot come up, because the arrow is only taken once every branch has ended.</p></div>
+      <div><span><span class="tag">Names</span></span><p><b>Final names</b> for <code>need</code>, <code>optional</code>, <code>unmet</code>, <code>losers</code>, <code>drop</code>, <code>arrivals</code> and <code>stopping</code>, and the version strings. They are being settled in the SWL proposal. The threads this page used to list as open (how later steps read a gather's arrivals, which kinds can be a gather, where the format check lives) are resolved in the design doc's "Changes after review".</p></div>
+      <div><span><span class="tag">Open</span></span><p><b>The status of a stopped step.</b> Today it would report a generic failure.</p></div>
+      <div><span><span class="tag">Open</span></span><p><b>Whether to clear <code>nodes</code> entries</b> for a split's branches when it starts again, or scope them per activation.</p></div>
+      <div><span><span class="tag">Open</span></span><p><b>Whether <code>parallel</code> needs <code>timers</code></b> for a conformance claim, given that a branch can wait forever.</p></div>
+      <div><span><span class="tag">Open</span></span><p><b>Whether a failed run should become resumable.</b> This would remove most of the cost of failing the run at once (Q7), and it isn't part of this work.</p></div>
+      <div><span><span class="tag">Open</span></span><p><b>A required branch that ends at a <code>drop</code> step</b>, with the default of all and no optional mark, takes <code>unmet</code>, as case 7 shows. The wording in the standard should state it directly.</p></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function dotLine(text) {
+  const cut = text.indexOf('//');
+  const body = cut < 0 ? text : text.slice(0, cut);
+  const note = cut < 0 ? '' : text.slice(cut);
+  return esc(body).replace(/\b(need|optional|unmet|drop|losers|arrivals|stopping)\b/g, '<span class="ph">$1</span>') +
+    (note ? '<span class="cm">' + esc(note) + '</span>' : '');
+}
+function renderDot(host, lines, on, added) {
+  const onSet = new Set(on);
+  const row = (t, cls) => '<div class="' + cls + '">' + dotLine(t) + '</div>';
+  host.innerHTML = lines.map(l => row(l.t, l.add ? 'added' : onSet.has(l.id) ? 'on' : '')).join('') +
+    (added || []).map(t => row(t, 'added')).join('');
+}
+
+/* One renderer for all three graphs. nodes and edges are the fixed layout;
+   a scenario sets each node's state and each edge's state, and may reveal extras. */
+function renderGraph(host, g, sc) {
+  const shown = new Set(g.nodes.filter(n => !n.extra).map(n => n.id).concat(sc.show || []));
+  const edgeOn = id => (sc.edges && sc.edges[id]) || 'idle';
+  const edges = g.edges
+    .filter(e => !e.extra || (sc.show || []).includes(e.id))
+    .map(e => ({ ...e, st: edgeOn(e.id) }))
+    .sort((a, b) => (a.st === 'idle' ? 0 : 1) - (b.st === 'idle' ? 0 : 1));
+  let s = '<svg viewBox="' + g.box + '" role="img" aria-label="' + esc(sc.say).replace(/"/g, '&quot;') + '">';
+  for (const e of edges) s += '<path class="e ' + e.st + '" d="' + e.d + '" marker-end="url(#a-' + e.st + ')"/>';
+  for (const e of edges) if (e.label) s += '<text class="el ' + e.st + '" x="' + e.lx + '" y="' + e.ly + '">' + esc(e.label) + '</text>';
+  for (const n of g.nodes) {
+    if (!shown.has(n.id)) continue;
+    const st = (sc.nodes && sc.nodes[n.id]) || ['idle', ''];
+    const cy = n.y + n.h / 2;
+    s += '<g class="n ' + st[0] + '"><rect x="' + n.x + '" y="' + n.y + '" width="' + n.w + '" height="' + n.h + '" rx="6"/>';
+    if (n.gather) s += '<rect class="ring" x="' + (n.x + 3) + '" y="' + (n.y + 3) + '" width="' + (n.w - 6) + '" height="' + (n.h - 6) + '" rx="4"/>';
+    if (st[1].trim()) s += '<text class="nm" x="' + (n.x + n.w / 2) + '" y="' + (cy - 3) + '">' + n.id + '</text><text class="st" x="' + (n.x + n.w / 2) + '" y="' + (cy + 13) + '">' + esc(st[1]) + '</text>';
+    else s += '<text class="nm" x="' + (n.x + n.w / 2) + '" y="' + (cy + 5) + '">' + n.id + '</text>';
+    s += '</g>';
+    if (n.gather) s += '<text class="cap" x="' + (n.x + n.w / 2) + '" y="' + (n.y - 8) + '">' + (n.gather === 'all' ? 'gather, waits for all (default)' : 'gather, need="' + n.gather + '"') + '</text>';
+    const mark = (sc.marks || []).find(m => m.id === n.id);
+    if (mark) {
+      s += '<rect class="region" x="' + (n.x - 5) + '" y="' + (n.y - 5) + '" width="' + (n.w + 10) + '" height="' + (n.h + 10) + '" rx="8"/>';
+      if (mark.label) s += '<text class="rt" x="' + n.x + '" y="' + (n.y + n.h + 19) + '">' + esc(mark.label) + '</text>';
+    }
+  }
+  host.innerHTML = s + '</svg>';
+}
+
+/* ---------- centrepiece: optional arrival ---------- */
+const box = (id, x, cy, w, h, more) => ({ id, x, y: cy - h / 2, w, h, ...(more || {}) });
+const MAIN = {
+  box: '0 0 800 450',
+  nodes: [
+    box('build', 20, 154, 110, 48),
+    box('lint', 220, 64, 110, 48),
+    box('test', 220, 154, 110, 48),
+    box('scan', 220, 254, 110, 48),
+    box('publish', 480, 154, 130, 60, { gather: 'all' }),
+    box('skip', 480, 318, 110, 48),
+    box('other', 660, 154, 110, 48, { extra: true }),
+    box('fail', 480, 410, 110, 48, { extra: true }),
+    box('fix', 220, 390, 110, 48, { extra: true })
+  ],
+  edges: [
+    { id: 's1', d: 'M130 154C170 154 180 64 218 64' },
+    { id: 's2', d: 'M130 154L218 154', label: 'split', lx: 174, ly: 146 },
+    { id: 's3', d: 'M130 154C170 154 180 254 218 254' },
+    { id: 'lp', d: 'M330 64C400 64 420 140 478 140', label: 'ok, required', lx: 408, ly: 98 },
+    { id: 'tp', d: 'M330 154L478 154', label: 'ok, required', lx: 438, ly: 149 },
+    { id: 'sp', d: 'M330 246C400 246 420 168 478 168', label: 'ok, optional', lx: 362, ly: 226 },
+    { id: 'sd', d: 'M330 262C390 262 420 306 478 306', label: 'dirty', lx: 405, ly: 279 },
+    { id: 'sf', extra: true, d: 'M275 278C275 340 400 336 478 334', label: 'failed', lx: 348, ly: 326 },
+    { id: 'lf', extra: true, d: 'M330 76C372 120 440 240 485 292', label: 'failed', lx: 405, ly: 178 },
+    { id: 'sb', extra: true, d: 'M275 278C275 360 380 410 478 410', label: 'failed', lx: 345, ly: 372 },
+    { id: 'un', extra: true, d: 'M610 154L658 154', label: 'unmet', lx: 635, ly: 146 },
+    { id: 'sx', extra: true, d: 'M255 278L255 364', label: 'retry', lx: 228, ly: 324 },
+    { id: 'xs', extra: true, d: 'M295 366L295 280', label: 'ok', lx: 312, ly: 324 }
+  ]
+};
+const L_SPLIT = { id: 'split', t: 'build -> {lint test scan};' };
+const MAIN_LINES = [
+  L_SPLIT,
+  { id: 'req', t: '{lint test} -> publish;' },
+  { id: 'opt', t: 'scan -> publish [on="ok", optional=true];' },
+  { id: 'dirty', t: 'scan -> skip [on="dirty"];' },
+  { id: 'need', t: '// publish is the gather: lint, test and scan meet there. It waits for all by default.' },
+  { id: 'end', t: 'skip [kind="drop"];' }
+];
+const ok = s => ['done', s || 'ok'];
+const split = { s1: 'taken', s2: 'taken', s3: 'taken' };
+const ALL_DONE = { build: ok(' '), lint: ok(), test: ok() };
+const CASES = [
+  { n: 1, name: 'Scan is ok',
+    verdict: 'Publish starts, after all three.',
+    say: 'Lint, test and scan all arrive, and publish starts with all three arrivals.',
+    inputs: [['lint', 'here'], ['test', 'here'], ['scan', 'here']],
+    nodes: { ...ALL_DONE, scan: ok(), publish: ['start', 'starts'] },
+    edges: { ...split, lp: 'taken', tp: 'taken', sp: 'taken' },
+    on: ['split', 'req', 'opt', 'need'] },
+  { n: 2, name: 'Scan is dirty',
+    verdict: 'Publish starts, after scan ends.',
+    say: 'Scan took the dirty arrow to skip, so publish starts without it once scan has ended.',
+    inputs: [['lint', 'here'], ['test', 'here'], ['scan', 'missing']],
+    nodes: { ...ALL_DONE, scan: ok('dirty'), skip: ['done', 'branch ends'], publish: ['start', 'starts'] },
+    edges: { ...split, lp: 'taken', tp: 'taken', sd: 'taken' },
+    on: ['split', 'req', 'dirty', 'need', 'end'] },
+  { n: 3, name: 'Scan is still running',
+    verdict: 'Publish waits.',
+    say: 'Lint and test have arrived and scan is still running, so publish waits for scan to finish.',
+    inputs: [['lint', 'here'], ['test', 'here'], ['scan', 'notyet']],
+    nodes: { ...ALL_DONE, scan: ['run', 'running'], publish: ['wait', 'waits'] },
+    edges: { ...split, lp: 'taken', tp: 'taken', sp: 'pend' },
+    on: ['split', 'req', 'opt', 'need'] },
+  { n: 4, name: 'Scan fails, failed arrow to skip',
+    verdict: 'Publish starts, same as case 2.',
+    say: 'Scan failed and its failed arrow leads to skip, so publish starts without it.',
+    inputs: [['lint', 'here'], ['test', 'here'], ['scan', 'missing']],
+    nodes: { ...ALL_DONE, scan: ['bad', 'failed'], skip: ['done', 'branch ends'], publish: ['start', 'starts'] },
+    edges: { ...split, lp: 'taken', tp: 'taken', sf: 'taken' },
+    show: ['sf'], added: ['scan -> skip [on="failed"];'],
+    on: ['split', 'req', 'need', 'end'] },
+  { n: 5, name: 'Scan fails, no failed arrow',
+    verdict: 'The run fails at once. Publish does not run.',
+    say: 'Scan failed and has no failed arrow, so the run fails at once and lint and test are stopped wherever they are. Nothing waits for a person. The optional mark does not protect scan, because it only covers a branch that finishes on another arrow. To tolerate a failed scan, draw the failed arrow, as in case 4. If another branch were in the middle of an unsafe step, that step would finish first, as "When a step fails" shows.',
+    inputs: [],
+    none: 'None. Publish does not run.',
+    nodes: { build: ok(' '), lint: ['off', 'stopped'], test: ['off', 'stopped'], scan: ['bad', 'failed, no arrow'], publish: ['off', 'does not run'] },
+    edges: { ...split },
+    on: ['split', 'opt', 'need'] },
+  { n: 6, name: 'Scan goes to a fail step',
+    verdict: 'Publish does not run. The run ends failed.',
+    say: 'A fail step ends the whole run, and lint and test are stopped wherever they are. If one of them were in the middle of an unsafe step, that step would finish first, as "When a step fails" shows.',
+    inputs: [],
+    none: 'None. Publish does not run.',
+    nodes: { build: ok(' '), lint: ['off', 'stopped'], test: ['off', 'stopped'], scan: ['bad', 'failed'], publish: ['off', 'does not run'], fail: ['bad', 'run ends failed'] },
+    edges: { ...split, sb: 'taken' },
+    show: ['fail', 'sb'], added: ['scan -> fail [on="failed"];', 'fail [kind="fail"];'],
+    on: ['split'] },
+  { n: 7, name: 'Lint goes to skip',
+    verdict: 'Publish does not run. The run takes the unmet arrow.',
+    say: 'Lint is required and did not arrive, so all of them can no longer arrive. Publish does not run, even though scan is ok, and the run takes the unmet arrow to other, a stand-in for whatever the workflow does instead.',
+    inputs: [['lint', 'lost'], ['test', 'here'], ['scan', 'here']],
+    none: 'Publish does not run, so it receives nothing. Arrived so far:',
+    nodes: { build: ok(' '), lint: ['bad', 'failed'], test: ok(), scan: ok(), skip: ['done', 'branch ends'], publish: ['off', 'does not run'], other: ['start', 'runs'] },
+    edges: { ...split, lf: 'taken', tp: 'taken', sp: 'taken', un: 'taken' },
+    show: ['lf', 'un', 'other'], added: ['lint -> skip [on="failed"];', 'publish -> other [on="unmet"];'],
+    on: ['split', 'req', 'opt', 'need', 'end'], gap: true },
+  { n: 8, name: 'Scan retries, then is ok',
+    verdict: 'Publish starts, same as case 1.',
+    say: 'Fix stands for any step that repairs something before scan runs again. It is part of scan\'s branch, so the retry is still one arrival, named after the branch\'s first step.',
+    inputs: [['lint', 'here'], ['test', 'here'], ['scan', 'here']],
+    nodes: { ...ALL_DONE, scan: ok('ok, second try'), fix: ok('done'), publish: ['start', 'starts'] },
+    edges: { ...split, lp: 'taken', tp: 'taken', sp: 'taken', sx: 'taken', xs: 'taken' },
+    show: ['fix', 'sx', 'xs'], added: ['scan -> fix [on="retry"];', 'fix -> scan;'],
+    on: ['split', 'req', 'opt', 'need'] }
+];
+const INP_WORD = { here: 'arrived', notyet: 'not yet', missing: 'missing', lost: 'never arrives' };
+function showCase(c) {
+  renderGraph(document.getElementById('main-graph'), MAIN, c);
+  renderDot(document.getElementById('main-dot'), MAIN_LINES, c.on, c.added);
+  const chips = c.inputs.map(i => '<span class="inp ' + i[1] + '">' + i[0] + ': ' + INP_WORD[i[1]] + '</span>').join('');
+  const notes = [];
+  if (c.gap) notes.push('<span class="tag">proposed, not decided</span><span class="plain">Test and scan are drawn as finished. If they were still running, the same setting would apply: <code>losers="stop"</code> stops them and other starts right away, <code>losers="wait"</code> starts other after they finish.</span>');
+  document.getElementById('readout').innerHTML =
+    '<div class="verdict">' + esc(c.verdict) + '</div><h3>Arrivals publish receives</h3>' +
+    (c.none ? '<p class="why">' + esc(c.none) + '</p>' : '') +
+    (chips ? '<div class="inputs">' + chips + '</div>' : '') +
+    '<p class="why">' + esc(c.say) + '</p>' +
+    (notes.length ? '<div class="notes">' + notes.join('') + '</div>' : '');
+  document.querySelectorAll('#picker button').forEach((b, i) => b.setAttribute('aria-pressed', String(CASES[i] === c)));
+}
+document.getElementById('picker').innerHTML = CASES.map(c => '<button type="button"><b>' + c.n + '</b>' + esc(c.name) + '</button>').join('');
+document.querySelectorAll('#picker button').forEach((b, i) => b.addEventListener('click', () => showCase(CASES[i])));
+
+/* ---------- short graphs ---------- */
+function miniGraph(ids, target, gather, okLabel, badLabel) {
+  const [a, b, c] = ids;
+  return {
+    box: '0 0 640 320',
+    nodes: [
+      box('first', 10, 120, 90, 48),
+      box(a, 160, 44, 100, 44), box(b, 160, 120, 100, 44), box(c, 160, 196, 100, 44),
+      box(target, 360, 120, 110, 60, { gather }),
+      box('other', 525, 120, 100, 48),
+      box('skip', 360, 278, 110, 44)
+    ],
+    edges: [
+      { id: 's1', d: 'M100 120C130 120 130 44 158 44' },
+      { id: 's2', d: 'M100 120L158 120', label: 'split', lx: 130, ly: 112 },
+      { id: 's3', d: 'M100 120C130 120 130 196 158 196' },
+      { id: 'a', d: 'M260 44C300 44 320 106 358 106', label: okLabel, lx: 312, ly: 66 },
+      { id: 'b', d: 'M260 120L358 120', label: okLabel, lx: 312, ly: 115 },
+      { id: 'c', d: 'M260 196C300 196 320 134 358 134', label: okLabel, lx: 312, ly: 170 },
+      { id: 'ax', d: 'M260 56C345 84 300 240 358 266' },
+      { id: 'bx', d: 'M260 132C310 152 310 250 358 272' },
+      { id: 'cx', d: 'M260 208C300 226 320 270 358 282', label: badLabel, lx: 292, ly: 262 },
+      { id: 'un', d: 'M470 120L523 120', label: 'unmet', lx: 497, ly: 112 }
+    ]
+  };
+}
+function miniSection(key, g, lines, scenarios) {
+  const chips = document.getElementById(key + '-chips');
+  let group = null;
+  chips.innerHTML = scenarios.map(s => {
+    const head = s.group !== group ? '<span class="chiplabel">' + esc(s.group) + '</span>' : '';
+    group = s.group;
+    return head + '<button type="button">' + esc(s.name) + '</button>';
+  }).join('');
+  const show = s => {
+    renderGraph(document.getElementById(key + '-graph'), g, s);
+    renderDot(document.getElementById(key + '-dot'), lines.map(l => s.need && l.id === 'need' ? { ...l, t: s.need, add: true } : l), s.on, s.added);
+    document.getElementById(key + '-note').innerHTML = (s.notes || []).map(n => (n[0] ? '<span class="tag">' + esc(n[0]) + '</span>' : '') + '<span>' + esc(n[1]) + '</span>').join('');
+    document.getElementById(key + '-why').textContent = s.say;
+    chips.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(scenarios[i] === s)));
+  };
+  chips.querySelectorAll('button').forEach((b, i) => b.addEventListener('click', () => show(scenarios[i])));
+  show(scenarios[0]);
+}
+const ANY_NUM = 'Fetch2 finishes first, the other two still running';
+const ANY_END = 'Nothing left running';
+const UNSAFE_NOTE = ['', 'The build allows stopping here because none of these steps is marked unsafe. Case 13 shows when it refuses.'];
+miniSection('any', miniGraph(['fetch1', 'fetch2', 'fetch3'], 'use', 'any', 'ok', 'failed'), [
+  { id: 'split', t: 'first -> {fetch1 fetch2 fetch3};' },
+  { id: 'okk', t: '{fetch1 fetch2 fetch3} -> use;' },
+  { id: 'fail', t: '{fetch1 fetch2 fetch3} -> skip [on="failed"];' },
+  { id: 'need', t: 'use [need="any"];' },
+  { id: 'un', t: 'use -> other [on="unmet"];' },
+  { id: 'end', t: 'skip [kind="drop"];' }
+], [
+  { group: ANY_NUM, name: 'Stop (default)',
+    say: 'Use starts right away with one arrival, fetch2. The other two are stopped.',
+    nodes: { first: ok(' '), fetch1: ['off', 'stopped'], fetch2: ok(), fetch3: ['off', 'stopped'], use: ['start', 'starts'] },
+    edges: { ...split, b: 'taken' }, on: ['split', 'okk', 'need'],
+    need: 'use [need="any"];  // losers="stop" is the default',
+    notes: [UNSAFE_NOTE] },
+  { group: ANY_NUM, name: 'Wait',
+    say: 'The number is reached, but use holds until the other two finish. Their results will be passed to it too.',
+    nodes: { first: ok(' '), fetch1: ['run', 'running'], fetch2: ok(), fetch3: ['run', 'running'], use: ['wait', 'waits for others'] },
+    edges: { ...split, a: 'pend', b: 'taken', c: 'pend' }, on: ['split', 'okk', 'need'],
+    need: 'use [need="any", losers="wait"];' },
+  { group: ANY_NUM, name: 'Wait, then the others finish',
+    say: 'Use starts now with three arrivals: fetch1, fetch2 and fetch3. Nothing is still running while it works.',
+    nodes: { first: ok(' '), fetch1: ok('ok, later'), fetch2: ok(), fetch3: ok('ok, later'), use: ['start', 'starts'] },
+    edges: { ...split, a: 'taken', b: 'taken', c: 'taken' }, on: ['split', 'okk', 'need'],
+    need: 'use [need="any", losers="wait"];' },
+  { group: ANY_END, name: 'All three fail',
+    say: 'No copy can arrive now, so use does not run and the run takes the unmet arrow. Stop and wait behave the same, as nothing is left to stop or wait for.',
+    nodes: { first: ok(' '), fetch1: ['bad', 'failed'], fetch2: ['bad', 'failed'], fetch3: ['bad', 'failed'], use: ['off', 'does not run'], skip: ['done', 'branches end'], other: ['start', 'runs'] },
+    edges: { ...split, ax: 'taken', bx: 'taken', cx: 'taken', un: 'taken' }, on: ['split', 'fail', 'need', 'un', 'end'] }
+]);
+const TWO_NUM = 'A and b answer yes, c still running';
+const TWO_UN = 'A and b answer no, c still running (proposed, not decided)';
+const TWO_END = 'Nothing left running';
+miniSection('two', miniGraph(['a', 'b', 'c'], 'd', '2', 'yes', 'no'), [
+  { id: 'split', t: 'first -> {a b c};' },
+  { id: 'okk', t: '{a b c} -> d [on="yes"];' },
+  { id: 'fail', t: '{a b c} -> skip [on="no"];' },
+  { id: 'need', t: 'd [need="2"];' },
+  { id: 'un', t: 'd -> other [on="unmet"];' },
+  { id: 'end', t: 'skip [kind="drop"];' }
+], [
+  { group: TWO_NUM, name: 'Stop (default)',
+    say: 'D starts right away with arrivals a and b. C is stopped.',
+    nodes: { first: ok(' '), a: ok('yes'), b: ok('yes'), c: ['off', 'stopped'], d: ['start', 'starts'] },
+    edges: { ...split, a: 'taken', b: 'taken' }, on: ['split', 'okk', 'need'],
+    need: 'd [need="2"];  // losers="stop" is the default',
+    notes: [UNSAFE_NOTE] },
+  { group: TWO_NUM, name: 'Wait',
+    say: 'The number is reached, but d holds until c finishes. C\'s result will be passed to it too, if it answers yes.',
+    nodes: { first: ok(' '), a: ok('yes'), b: ok('yes'), c: ['run', 'running'], d: ['wait', 'waits for c'] },
+    edges: { ...split, a: 'taken', b: 'taken', c: 'pend' }, on: ['split', 'okk', 'need'],
+    need: 'd [need="2", losers="wait"];' },
+  { group: TWO_NUM, name: 'Wait, then c answers yes',
+    say: 'D starts now with three arrivals: a, b and c. Nothing is still running while it works. If c had answered no, its arrow would go to skip and d would start with a and b.',
+    nodes: { first: ok(' '), a: ok('yes'), b: ok('yes'), c: ok('yes, later'), d: ['start', 'starts'] },
+    edges: { ...split, a: 'taken', b: 'taken', c: 'taken' }, on: ['split', 'okk', 'need'],
+    need: 'd [need="2", losers="wait"];' },
+  { group: TWO_UN, name: 'Stop (default)',
+    say: 'Two yes answers can no longer arrive, so d does not run. C is stopped and the run takes the unmet arrow right away.',
+    nodes: { first: ok(' '), a: ok('no'), b: ok('no'), c: ['off', 'stopped'], skip: ['done', 'branches end'], d: ['off', 'does not run'], other: ['start', 'runs'] },
+    edges: { ...split, ax: 'taken', bx: 'taken', un: 'taken' }, on: ['split', 'fail', 'need', 'un', 'end'],
+    marks: [{ id: 'c', label: 'proposed, not decided' }, { id: 'other' }],
+    need: 'd [need="2"];  // losers="stop" is the default',
+    notes: [['proposed, not decided', 'No question settles this. The same setting as above is proposed for it.'], UNSAFE_NOTE] },
+  { group: TWO_UN, name: 'Wait',
+    say: 'Two yes answers can no longer arrive, so d does not run. The run takes the unmet arrow once c finishes, whatever c answers.',
+    nodes: { first: ok(' '), a: ok('no'), b: ok('no'), c: ['run', 'running'], skip: ['done', 'branches end'], d: ['off', 'does not run'], other: ['wait', 'waits for c'] },
+    edges: { ...split, ax: 'taken', bx: 'taken', c: 'pend', un: 'pend' }, on: ['split', 'fail', 'need', 'un', 'end'],
+    marks: [{ id: 'c', label: 'proposed, not decided' }, { id: 'other' }],
+    need: 'd [need="2", losers="wait"];',
+    notes: [['proposed, not decided', 'No question settles this. The same setting as above is proposed for it.']] },
+  { group: TWO_END, name: 'One answers no',
+    say: 'B answers no, so its branch ends at skip, but two yes answers can still arrive. D starts with arrivals a and c once both have answered yes.',
+    nodes: { first: ok(' '), a: ok('yes'), b: ok('no'), c: ok('yes'), skip: ['done', 'branch ends'], d: ['start', 'starts'] },
+    edges: { ...split, a: 'taken', bx: 'taken', c: 'taken' }, on: ['split', 'okk', 'fail', 'need', 'end'] },
+  { group: TWO_END, name: 'Two answer no, c already finished',
+    say: 'Two yes answers can no longer arrive, so d does not run, and the run takes the unmet arrow. Stop and wait behave the same, as nothing is left to stop or wait for.',
+    nodes: { first: ok(' '), a: ok('no'), b: ok('no'), c: ok('yes'), skip: ['done', 'branches end'], d: ['off', 'does not run'], other: ['start', 'runs'] },
+    edges: { ...split, ax: 'taken', bx: 'taken', c: 'taken', un: 'taken' }, on: ['split', 'okk', 'fail', 'need', 'un', 'end'] }
+]);
+
+const FAIL_GRAPH = {
+  box: '0 0 640 320',
+  nodes: [
+    box('first', 10, 120, 90, 48),
+    box('a', 150, 44, 120, 44), box('b', 150, 120, 120, 44), box('c', 150, 196, 120, 44),
+    box('d', 360, 120, 124, 60, { gather: 'all' }),
+    box('other', 525, 120, 100, 48, { extra: true }),
+    box('fail', 360, 278, 110, 44, { extra: true })
+  ],
+  edges: [
+    { id: 's1', d: 'M100 120C125 120 125 44 148 44' },
+    { id: 's2', d: 'M100 120L148 120', label: 'split', lx: 124, ly: 112 },
+    { id: 's3', d: 'M100 120C125 120 125 196 148 196' },
+    { id: 'a', d: 'M270 44C310 44 320 106 358 106', label: 'ok', lx: 318, ly: 66 },
+    { id: 'b', d: 'M270 120L358 120', label: 'ok', lx: 315, ly: 115 },
+    { id: 'c', d: 'M270 196C310 196 320 134 358 134', label: 'ok', lx: 318, ly: 172 },
+    { id: 'af', extra: true, d: 'M270 56C345 84 300 240 358 266', label: 'failed', lx: 322, ly: 226 },
+    { id: 'df', extra: true, d: 'M484 120L523 120', label: 'failed', lx: 503, ly: 112 }
+  ]
+};
+const RUN_OPEN = ['', 'The run: status stopping, until b finishes.'];
+const RUN_FAILED = ['', 'The run: failed.'];
+const RUN_ON = ['', 'The run: still going.'];
+const RUN_NEEDS = ['', 'The run: needs-intervention. It ends failed once the person resolves b.'];
+const F_UNSAFE = 'A fails with no failed arrow, while b is in the middle of its unsafe step';
+const F_FAILSTEP = 'A goes to a fail step, while b is in the middle of its unsafe step';
+const F_SAFE = 'A fails with no failed arrow, and no unsafe step is running';
+const F_INPUT = 'All three arrive, but what d receives does not fit its input format';
+const F_UNKNOWN = 'The only wait for a person: b\'s result is unknown';
+miniSection('fail', FAIL_GRAPH, [
+  { id: 'split', t: 'first -> {a b c};' },
+  { id: 'okk', t: '{a b c} -> d;' },
+  { id: 'need', t: '// d is the gather: a, b and c meet there. It waits for all by default, so it never has losers,' },
+  { id: 'need2', t: '// and the build accepts the unsafe step in b (case 13 does not apply).' },
+  { id: 'unsafe', t: '// b\'s action has "effect": "unsafe"' }
+], [
+  { group: F_UNSAFE, name: 'The moment a fails',
+    say: 'Only b keeps going, so that its result is known. C stops at once, whatever losers would say, because this rule overrides that setting. The run\'s status is stopping while b finishes.',
+    nodes: { first: ok(' '), a: ['bad', 'failed, no arrow'], b: ['run', 'unsafe, finishing'], c: ['off', 'stopped'], d: ['off', 'does not run'] },
+    edges: { ...split }, on: ['split', 'unsafe'], notes: [RUN_OPEN] },
+  { group: F_UNSAFE, name: 'B has finished',
+    say: 'Now the run fails, with b\'s result in its record. D does not run, whatever b\'s result was.',
+    nodes: { first: ok(' '), a: ['bad', 'failed, no arrow'], b: ok('finished, recorded'), c: ['off', 'stopped'], d: ['off', 'does not run'] },
+    edges: { ...split }, on: ['split', 'unsafe'], notes: [RUN_FAILED] },
+  { group: F_UNSAFE, name: 'B\'s result is unknown',
+    say: 'B crashed while the run was stopping, or was already parked on an unknown result when a failed. Nobody knows whether b\'s work took effect, so the run shows needs-intervention and ends only after a person resolves b. C is stopped and d does not run.',
+    nodes: { first: ok(' '), a: ['bad', 'failed, no arrow'], b: ['stuck', 'unknown, waits for a person'], c: ['off', 'stopped'], d: ['off', 'does not run'] },
+    edges: { ...split }, on: ['split', 'unsafe'], notes: [RUN_NEEDS] },
+  { group: F_FAILSTEP, name: 'Same rule',
+    say: 'A fail step ends the run the same way as a failure with no arrow. Only b finishes, c stops at once, and then the run fails.',
+    nodes: { first: ok(' '), a: ['bad', 'failed'], b: ['run', 'unsafe, finishing'], c: ['off', 'stopped'], d: ['off', 'does not run'], fail: ['bad', 'run fails after b'] },
+    edges: { ...split, af: 'taken' }, show: ['fail', 'af'], added: ['a -> fail [on="failed"];', 'fail [kind="fail"];'],
+    on: ['split', 'unsafe'], notes: [RUN_OPEN] },
+  { group: F_SAFE, name: 'B had already finished',
+    say: 'Nothing has to finish, so c stops and the run fails at once. Nobody is asked anything.',
+    nodes: { first: ok(' '), a: ['bad', 'failed, no arrow'], b: ok(), c: ['off', 'stopped'], d: ['off', 'does not run'] },
+    edges: { ...split, b: 'taken' }, on: ['split', 'okk'], notes: [RUN_FAILED] },
+  { group: F_INPUT, name: 'D has a failed arrow',
+    say: 'The check runs just before d would start. The input does not fit, so d does not do its work and takes its failed arrow to other.',
+    nodes: { first: ok(' '), a: ok(), b: ok(), c: ok(), d: ['bad', 'input does not fit'], other: ['start', 'runs'] },
+    edges: { ...split, a: 'taken', b: 'taken', c: 'taken', df: 'taken' }, show: ['other', 'df'], added: ['d -> other [on="failed"];'],
+    on: ['split', 'okk', 'need'], notes: [RUN_ON] },
+  { group: F_INPUT, name: 'D has no failed arrow',
+    say: 'The input does not fit and there is no failed arrow, so the run fails.',
+    nodes: { first: ok(' '), a: ok(), b: ok(), c: ok(), d: ['bad', 'input does not fit'] },
+    edges: { ...split, a: 'taken', b: 'taken', c: 'taken' }, on: ['split', 'okk', 'need'], notes: [RUN_FAILED] },
+  { group: F_UNKNOWN, name: 'After a crash',
+    say: 'B was running when the crash happened, so nobody knows whether its work took effect, and a person has to say. Only b\'s branch waits. A has finished and c carries on. D waits because it needs b. If another branch failed now, the run would show needs-intervention, as under "A fails with no failed arrow".',
+    nodes: { first: ok(' '), a: ok(), b: ['stuck', 'waits for a person'], c: ['run', 'running'], d: ['wait', 'waits for b and c'] },
+    edges: { ...split, a: 'taken', b: 'pend', c: 'pend' }, on: ['split', 'okk', 'need', 'unsafe'], notes: [RUN_ON] }
+]);
+
+showCase(CASES[0]);
+</script>
+</body>
+</html>

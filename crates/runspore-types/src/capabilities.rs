@@ -151,12 +151,13 @@ pub fn channels(action: &Value) -> Vec<String> {
 }
 
 impl HostCapabilities {
-    /// The set of a host whose registry runs `kinds`: those and `external`; `external`
-    /// async, `command` when it runs commands (an async command) and `component` when
+    /// The set of a host whose registry runs `kinds`: those, `external` and
+    /// `workflow`, which the engine runs itself as a child run; `external` async, `command` when it runs commands (an async command) and `component` when
     /// it runs step runners; the `store` channel; the runner world with `component`.
     pub fn of<'a>(kinds: impl IntoIterator<Item = &'a str>) -> Self {
         let mut action_kinds: Vec<String> = kinds.into_iter().map(String::from).collect();
         action_kinds.push(EXTERNAL.to_string());
+        action_kinds.push(crate::model::KIND_WORKFLOW.to_string());
         action_kinds.sort();
         action_kinds.dedup();
         let async_kinds = action_kinds
@@ -250,9 +251,12 @@ mod tests {
     }
 
     #[test]
-    fn the_set_adds_external_and_sorts() {
+    fn the_set_adds_external_and_workflow_and_sorts() {
         let set = spore();
-        assert_eq!(set.action_kinds, ["command", "external", "native"]);
+        assert_eq!(
+            set.action_kinds,
+            ["command", "external", "native", "workflow"]
+        );
         assert_eq!(set.async_kinds, ["command", "external"]);
         assert_eq!(set.result_channels, ["store"]);
         let no_commands = HostCapabilities::of(["native"]);

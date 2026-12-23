@@ -1,0 +1,9 @@
+── Arrow into a meeting step from outside its branches ── dot.arrow-into-gather/workflow.dot:10  dot.arrow-into-gather
+The arrow build -> done [on="warn"]; in workflow.dot goes into step "done", where the branches of the split at step "build" meet, from outside those branches.
+
+ 10 │   build -> done [on="warn"];
+    │   ^^^^^^^^^^^^^
+
+To fix: only the branches lead there; draw this arrow to another step.
+
+1 problem in release. Nothing was run.

@@ -11,7 +11,8 @@ use runspore_kernel::mapping;
 use runspore_types::canonical;
 use runspore_types::digest::ids;
 use runspore_types::model::{
-    event_kind, ActivityResult, InvocationPhase, OnInterventionFailed, RunResult, RunStatus, State,
+    event_kind, workflow_action, ActivityResult, InvocationPhase, OnInterventionFailed, RunResult,
+    RunState, RunStatus,
 };
 use runspore_types::store::*;
 use serde_json::{json, Map, Value};
@@ -54,6 +55,12 @@ pub(super) fn check(workflow: &Value) -> Result<(), HostError> {
              come back to no attempt"
         )));
     }
+    if workflow_action(action).is_some() {
+        return Err(invalid(format!(
+            "onIntervention names action `{id}`, a workflow action: a child run waits \
+             for a step of its parent run, and onIntervention is no step"
+        )));
+    }
     if let Some(params) = hook.get("params") {
         mapping::check(params, &PARAMS_ROOTS)
             .map_err(|e| invalid(format!("onIntervention.params: {e}")))?;
@@ -83,12 +90,13 @@ impl Notice {
         key: &RunKey,
         revision: u64,
         hook: &Value,
-        state: &State,
+        state: &RunState,
         event: &StoredEvent,
     ) -> Option<Self> {
         let (node, reason, error) = match state.status {
             RunStatus::NeedsIntervention => {
-                let inv = state.invocation.as_ref()?;
+                // With several positions (0.3), the one that waits for a person.
+                let inv = state.parked().next()?.invocation.as_ref()?;
                 match inv.state {
                     InvocationPhase::Stuck => {
                         (Some(inv.node_id.clone()), "stuck", inv.error.clone())
@@ -167,7 +175,7 @@ impl Inner {
         if self.closing.load(Ordering::SeqCst) {
             return;
         }
-        let Ok(state) = canonical::decode::<State>(snapshot) else {
+        let Ok(state) = RunState::decode(snapshot) else {
             return;
         };
         if before == Some(state.status.as_str()) {

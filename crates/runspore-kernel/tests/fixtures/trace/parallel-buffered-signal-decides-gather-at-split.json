@@ -1,0 +1,100 @@
+{
+  "fixture": "trace",
+  "title": "A split target that takes a buffered signal can decide a need-any gather at once; the later targets are losers before they are entered, and nothing is invoked for them",
+  "spec": "parallel \u00a74.2, \u00a74.5, \u00a74.6 (with Runspore's buffered signals)",
+  "profiles": [
+    "core",
+    "parallel"
+  ],
+  "definition": {
+    "language": "swl",
+    "name": "earlywin",
+    "start": "a",
+    "requires": [
+      "core",
+      "parallel"
+    ],
+    "actions": {
+      "step": {
+        "effect": "read-only",
+        "outcomes": [
+          "ok"
+        ]
+      }
+    },
+    "nodes": {
+      "a": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": [
+            "w",
+            "x"
+          ]
+        }
+      },
+      "w": {
+        "kind": "await-signal",
+        "signal": "go",
+        "routes": {
+          "yes": "g"
+        }
+      },
+      "x": {
+        "kind": "activity",
+        "action": "step",
+        "routes": {
+          "ok": "g"
+        }
+      },
+      "g": {
+        "kind": "complete",
+        "need": "any"
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "type": "start",
+        "runId": "r2"
+      },
+      "expect": {
+        "status": "running"
+      }
+    },
+    {
+      "event": {
+        "type": "signal",
+        "name": "go",
+        "outcome": "yes"
+      },
+      "expect": {
+        "status": "running"
+      }
+    },
+    {
+      "event": {
+        "type": "result",
+        "invocation": {
+          "node": "a",
+          "visit": 1
+        },
+        "status": "success",
+        "outcome": "ok"
+      },
+      "expect": {
+        "status": "completed",
+        "positions": [],
+        "commands": [],
+        "nodes": {
+          "w": {
+            "visit": 1,
+            "outcome": "yes",
+            "output": null
+          }
+        }
+      }
+    }
+  ]
+}

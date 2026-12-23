@@ -8,14 +8,15 @@ use std::path::PathBuf;
 use runspore_types::canonical;
 use runspore_types::capabilities::STORE_CHANNEL;
 use runspore_types::model::{
-    ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, OUTCOME_EXHAUSTED,
+    workflow_action, ActivityResult, AttemptStatus, ErrorInfo, InvocationPhase, InvocationState,
+    OUTCOME_EXHAUSTED,
 };
 use runspore_types::store::*;
 use serde_json::{json, Value};
 
 use super::held::{now_ms, outcomes};
 use super::{
-    cut_off, evidence, mutation, retry, CutOff, Engine, TickReport, Undeliverable,
+    cut_off, evidence, mutation, retry, CutOff, Engine, Inner, Package, TickReport, Undeliverable,
     ARTIFACT_UNREADABLE, FILES_DIR_MISSING, FILES_UNWRITABLE,
 };
 use crate::arrival::Arrow;
@@ -74,6 +75,8 @@ pub struct AsyncStep {
     pub waits: Option<String>,
     /// While held: the candidate answer the attempt holds.
     pub candidate: Option<Candidate>,
+    /// Kind `workflow`: the child run the step waits for (§2, Child runs).
+    pub child_run: Option<String>,
 }
 
 /// A held attempt's candidate answer as `status` shows it: its outcome and when it was
@@ -279,14 +282,41 @@ impl Engine {
     /// (spec/host.md §2, Waiting on a step, The handshake): an external step, ready or
     /// held, or an async command's held attempt.
     pub async fn async_step(&self, view: &RunView) -> Result<Option<AsyncStep>, HostError> {
-        let state = view.state();
-        let Some(scheduled) = state
-            .and_then(|s| s.invocation)
-            .filter(|i| i.state == InvocationPhase::Scheduled)
-        else {
-            return Ok(None);
-        };
+        // With several positions (0.3), the first scheduled invocation that is an
+        // async step is the step shown and claimed; the next one follows it.
+        Ok(self.open_steps(view).await?.0.into_iter().next())
+    }
+
+    /// Every scheduled invocation of the run that is an async step, in position order,
+    /// and whether another scheduled invocation is a step a worker runs.
+    async fn open_steps(&self, view: &RunView) -> Result<(Vec<AsyncStep>, bool), HostError> {
+        let scheduled: Vec<InvocationState> = view
+            .state()
+            .map(|s| {
+                s.invocations()
+                    .filter(|i| i.state == InvocationPhase::Scheduled)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
         let package = self.inner.package(&view.package_digest).await?;
+        let (mut steps, mut worker_step) = (Vec::new(), false);
+        for scheduled in scheduled {
+            match self.async_step_of(view, &package, &scheduled).await? {
+                Some(step) => steps.push(step),
+                None => worker_step = true,
+            }
+        }
+        Ok((steps, worker_step))
+    }
+
+    /// The async step `scheduled` is, if it is one (see `async_step`).
+    async fn async_step_of(
+        &self,
+        view: &RunView,
+        package: &Package,
+        scheduled: &InvocationState,
+    ) -> Result<Option<AsyncStep>, HostError> {
         let Some(action) = package.actions.get(&scheduled.action_id) else {
             return Ok(None);
         };
@@ -295,7 +325,8 @@ impl Engine {
             .inner
             .missing(&scheduled.action_id, action, channel.map(String::as_str));
         let is_external = external::is_external(action);
-        if !matches!(external::async_of(action), Ok(Some(_))) && missing.is_none() {
+        let is_workflow = workflow_action(action).is_some();
+        if !matches!(external::async_of(action), Ok(Some(_))) && missing.is_none() && !is_workflow {
             return Ok(None);
         }
         let actor = match is_external {
@@ -328,6 +359,7 @@ impl Engine {
             missing: None,
             waits: None,
             candidate: None,
+            child_run: None,
         };
         // An async command is held only once its start has handed over: a pending one
         // waits for a worker, and a running one without a deadline is still starting
@@ -349,7 +381,13 @@ impl Engine {
                     None => StepState::Held,
                 };
                 step.missing = missing;
-                step.waits = self.holder_waits(&view.key);
+                step.child_run = is_workflow
+                    .then(|| super::child::child_of(invocation.holder.as_deref()))
+                    .flatten();
+                step.waits = match is_workflow {
+                    true => None,
+                    false => self.holder_waits(&view.key),
+                };
                 step.holder = invocation
                     .holder
                     .as_deref()
@@ -376,9 +414,10 @@ impl Engine {
             return Ok(None);
         }
         let state = view.state();
+        // With several positions (0.3), the first one is described.
         let Some(position) = state
             .filter(|s| !s.status.is_terminal())
-            .and_then(|s| s.position)
+            .and_then(|s| s.positions.into_iter().next())
         else {
             return Ok(None);
         };
@@ -391,7 +430,12 @@ impl Engine {
             "activity" => {
                 let action_id = node["action"].as_str().unwrap_or_default().to_string();
                 let action = package.actions.get(&action_id).unwrap_or(&Value::Null);
-                (Some(action_id), None, outcomes(action))
+                // A workflow action's outcomes are its child's endings (kernel.md W17).
+                let outcomes = match workflow_action(action).flatten() {
+                    Some(child) => package.child_outcomes(child),
+                    None => outcomes(action),
+                };
+                (Some(action_id), None, outcomes)
             }
             "await-signal" => {
                 let routed = node["outcomes"].as_object().into_iter().flatten();
@@ -418,6 +462,11 @@ impl Engine {
                 .find_map(Candidate::of),
             _ => None,
         };
+        let from = self
+            .arrival(view)
+            .await?
+            .arrow_into(&position.activation_id)
+            .cloned();
         Ok(Some(StepDescription {
             key: view.key.clone(),
             node_id: position.node_id,
@@ -432,7 +481,7 @@ impl Engine {
                 .unwrap_or_else(|| json!({})),
             files: files.as_ref().map(|f| f.dir.clone()),
             instructions: files.and_then(|f| f.instructions),
-            from: self.arrival(view).await?.from,
+            from,
             candidate,
         }))
     }
@@ -440,7 +489,8 @@ impl Engine {
     /// What the run needs (spec/cli.md, What a run needs), with the async step it is at
     /// and its cut-off try. `runs` are where to look for the runs it started.
     pub async fn needs(&self, view: &RunView, runs: &[RunView]) -> Result<Needs, HostError> {
-        let step = self.async_step(view).await?;
+        let (steps, worker_step) = self.open_steps(view).await?;
+        let deciding = crate::needs::deciding(&steps, worker_step).cloned();
         let child_unfinished = runs.iter().any(|run| {
             !run.ended()
                 && run
@@ -449,33 +499,41 @@ impl Engine {
                     .is_some_and(|p| p.run_id == view.key.run)
         });
         // A try held outside the worker is never cut off: its probe and its lease say.
-        let cut_off = match step.is_none() && !view.ended() {
+        let cut_off = match deciding.is_none() && !view.ended() {
             true => self.cut_off_try(view).await?,
             false => None,
         };
         let facts = Facts {
-            step: step.as_ref(),
+            step: deciding.as_ref(),
             cut_off: cut_off.is_some(),
             child_unfinished,
         };
         Ok(Needs {
             need: need(view, &facts),
             cut_off,
-            step,
+            // The step that explains the need, else the first one, to show.
+            step: deciding.or_else(|| steps.into_iter().next()),
         })
     }
 
-    /// The run's claimed try when nothing works it any more.
+    /// The run's claimed try when nothing works it any more. With several positions
+    /// (0.3), the first cut-off try.
     async fn cut_off_try(&self, view: &RunView) -> Result<Option<CutOff>, HostError> {
-        let state = view.state();
-        let Some(invocation) = state.and_then(|s| s.invocation) else {
+        let Some(state) = view.state() else {
             return Ok(None);
         };
+        if state.invocations().next().is_none() {
+            return Ok(None);
+        }
         let invocations = self.list_invocations(&view.key).await?;
-        Ok(invocations
-            .iter()
-            .find(|i| i.invocation_id == invocation.invocation_id)
-            .and_then(|i| cut_off(i, now_ms())))
+        let now = now_ms();
+        let cut = state.invocations().find_map(|invocation| {
+            let stored = invocations
+                .iter()
+                .find(|i| i.invocation_id == invocation.invocation_id)?;
+            cut_off(stored, now)
+        });
+        Ok(cut)
     }
 
     /// Claims a ready external step whose action's label is `actor` (both absent counts
@@ -936,12 +994,18 @@ impl Engine {
             reason,
         };
         match retry(true, || self.inner.store.expire_attempt(request.clone())).await {
-            Ok(receipt) => Ok(StepReport {
-                key: key.clone(),
-                invocation_id: step.invocation_id,
-                attempt: step.attempt,
-                disposition: receipt.disposition,
-            }),
+            Ok(receipt) => {
+                // An abandoned workflow step's child is cancelled, as its parent's cancel.
+                if let Some(child) = &step.child_run {
+                    Inner::cancel_child_of(&self.inner, key, &step.invocation_id, child).await?;
+                }
+                Ok(StepReport {
+                    key: key.clone(),
+                    invocation_id: step.invocation_id,
+                    attempt: step.attempt,
+                    disposition: receipt.disposition,
+                })
+            }
             // It ended meanwhile: reported, expired, or abandoned by another call.
             Err(f) if f.kind == StoreFailureKind::Stale => Err(not_held()),
             Err(f) => Err(f.into()),

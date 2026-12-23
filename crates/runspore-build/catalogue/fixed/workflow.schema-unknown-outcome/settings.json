@@ -1,0 +1,11 @@
+{
+  "format": "runspore.workflow/0.2",
+  "outcomes": ["approved", "withdrawn"],
+  "outputSchemas": {
+    "approved": { "type": "object" },
+    "withdrawn": { "type": "object" }
+  },
+  "nodes": {
+    "wait": { "signal": "review" }
+  }
+}

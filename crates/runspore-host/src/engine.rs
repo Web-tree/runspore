@@ -14,9 +14,9 @@ use runspore_types::capabilities::{self, HostCapabilities, Shortfall};
 use runspore_types::digest::{self, ids};
 use runspore_types::failpoint;
 use runspore_types::model::{
-    event_kind, ActivityResult, AttemptStatus, InvocationResolved, Resolution, RunStarted,
-    RunStatus, SignalReceived, State, Workflow, WorkflowLimits, OUTCOME_EXHAUSTED,
-    OUTCOME_RECEIVED, WORKFLOW_FORMAT_0_2,
+    event_kind, workflow_action, ActivityResult, AttemptStatus, InvocationResolved, Resolution,
+    RunStarted, RunState, RunStatus, SignalReceived, Workflow, WorkflowLimits, KIND_WORKFLOW,
+    OUTCOME_EXHAUSTED, OUTCOME_RECEIVED, WORKFLOW_FORMAT, WORKFLOW_FORMAT_0_3,
 };
 use runspore_types::reducer::{Envelope, Identity, Limits, Reducer, TransitionRequest};
 use runspore_types::store::*;
@@ -38,6 +38,7 @@ use crate::process::{self, Leftover};
 use crate::progress::{self, Change, Happened, Progress};
 
 mod cancel;
+mod child;
 mod held;
 mod intervention;
 mod pressure;
@@ -46,6 +47,9 @@ mod slots;
 mod steps;
 
 pub use cancel::{Cancelled, Stopped};
+pub use child::{
+    child_package, CANCELLED_BY_PARENT, CHILD_CANCELLED, CHILD_HOLD_MS, CHILD_UNREACHABLE,
+};
 pub use pressure::DISK_FULL;
 pub use slots::{cut_off, CutOff, CutOffReason, HeldSlot};
 pub use steps::{
@@ -208,7 +212,7 @@ pub struct StartOutcome {
 }
 
 /// What one `tick` did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickReport {
     pub expired: usize,
     /// Commits whose receipt was `applied`.
@@ -218,6 +222,9 @@ pub struct TickReport {
     /// for the same event.
     pub diverged: usize,
     pub dispatched: usize,
+    /// 0.3: the stops run for the held attempts that committed `activity.cancel`
+    /// commands expired (spec/host.md §2, `tick`).
+    pub stopped: Vec<Stopped>,
 }
 
 impl TickReport {
@@ -277,17 +284,30 @@ enum Unrunnable {
 
 struct Package {
     bytes: Vec<u8>,
+    /// The workflow's `format`.
+    format: String,
+    /// The workflow's `name`.
+    name: String,
+    /// The names of the child workflows it carries in `workflows`.
+    children: Vec<String>,
     actions: Map<String, Value>,
     nodes: Map<String, Value>,
     /// `limits.maxVisitsPerNode`: no activation has a higher visit.
     max_visits: u32,
     /// The workflow's `onIntervention`, if it has one.
     on_intervention: Option<Value>,
-    /// A 0.2 workflow, where no signal takes the `exhausted` route (spec/kernel.md §7.4).
+    /// A 0.2 or later workflow, where no signal takes the `exhausted` route
+    /// (spec/kernel.md §7.4).
     reserves_exhausted: bool,
 }
 
 impl Package {
+    /// Whether a cancel of a run of this workflow is a kernel event, `run.cancelled`
+    /// (0.3), rather than the store's `cancel_run`.
+    fn cancels_by_event(&self) -> bool {
+        self.format == WORKFLOW_FORMAT_0_3
+    }
+
     /// The outcomes an await-signal node `node_id` waiting for `signal` lets a signal
     /// route, as *consume* decides (spec/kernel.md §7.4); `None` when it is no such node.
     fn signal_routes(&self, node_id: &str, signal: &str) -> Option<Vec<String>> {
@@ -300,6 +320,14 @@ impl Package {
             .filter(|outcome| !(self.reserves_exhausted && *outcome == OUTCOME_EXHAUSTED))
             .cloned();
         Some(routed.collect())
+    }
+
+    /// The outcomes the child `name` of `workflows` ends with; `["ok"]` when it
+    /// declares none.
+    fn child_outcomes(&self, name: &str) -> Vec<String> {
+        let workflow: Value = serde_json::from_slice(&self.bytes).unwrap_or(Value::Null);
+        let child = workflow.pointer(&format!("/workflows/{name}"));
+        held::outcomes(child.unwrap_or(&Value::Null))
     }
 
     /// The schema node `node_id` declares for `outcome`, if any.
@@ -437,11 +465,11 @@ where
 /// None when a snapshot or the package does not decode.
 fn turn_changes(package: &Package, turn: &Turn, after: &[u8]) -> Vec<Change> {
     let workflow: Option<Workflow> = canonical::decode(&package.bytes).ok();
-    let before: Option<Option<State>> = match &turn.snapshot {
-        Some(bytes) => canonical::decode(bytes).ok().map(Some),
+    let before: Option<Option<RunState>> = match &turn.snapshot {
+        Some(bytes) => RunState::decode(bytes).ok().map(Some),
         None => Some(None),
     };
-    let after: Option<State> = canonical::decode(after).ok();
+    let after: Option<RunState> = RunState::decode(after).ok();
     let (Some(workflow), Some(before), Some(after)) = (workflow, before, after) else {
         return Vec::new();
     };
@@ -457,15 +485,25 @@ fn snapshot_status(snapshot: &[u8]) -> Option<&'static str> {
 }
 
 /// The node a run waits at for `signal`, with the outcomes a signal may route there:
-/// `None` unless its committed state is `waiting` there and no event is pending, so the
-/// next signal is taken by that node.
+/// `None` unless a position of its committed state waits there, whatever the run's
+/// status (0.3: another branch may be running), and no event is pending, so the next
+/// signal is taken by that node.
 fn waiter(view: &RunView, package: &Package, signal: &str) -> Option<(String, Vec<String>)> {
-    if view.status != RunStatus::Waiting.as_str() || view.pending() {
+    if view.pending() {
         return None;
     }
-    let node_id = view.state()?.position?.node_id;
-    let outcomes = package.signal_routes(&node_id, signal)?;
-    Some((node_id, outcomes))
+    let state = view.state()?;
+    if state.status.is_terminal() {
+        return None;
+    }
+    state
+        .positions
+        .iter()
+        .filter(|position| position.invocation.is_none())
+        .find_map(|position| {
+            let outcomes = package.signal_routes(&position.node_id, signal)?;
+            Some((position.node_id.clone(), outcomes))
+        })
 }
 
 /// The visit `v` of the claimed node, at most `max_visits`, whose activation
@@ -623,11 +661,34 @@ fn check_workflow(
         canonical::to_vec(&workflow).map_err(|e| HostError::invalid(e.code(), e.to_string()))?;
     let offered = activities.capabilities();
     let mut result_channels = BTreeMap::new();
-    let actions = workflow.get("actions").and_then(Value::as_object);
-    for (action_id, action) in actions.into_iter().flatten() {
+    // The root's actions, then each child's: the closure is checked before any effect.
+    let children = workflow.get("workflows").and_then(Value::as_object);
+    let actions = std::iter::once((None, &workflow)).chain(
+        children
+            .into_iter()
+            .flatten()
+            .map(|(name, child)| (Some(name.as_str()), child)),
+    );
+    let actions = actions.flat_map(|(child, w)| {
+        let actions = w.get("actions").and_then(Value::as_object);
+        actions
+            .into_iter()
+            .flatten()
+            .map(move |(id, action)| (child, id, action))
+    });
+    for (child, action_id, action) in actions {
+        let action_id = &match child {
+            Some(child) => format!("{child}/{action_id}"),
+            None => action_id.clone(),
+        };
         let kind = action.get("kind").and_then(Value::as_str).ok_or_else(|| {
             HostError::invalid("action.kind-missing", format!("action `{action_id}`"))
         })?;
+        // The kernel derives a workflow action's contract from its child (kernel.md
+        // W17); the engine runs it as a child run, with no runner (§2, Child runs).
+        if kind == KIND_WORKFLOW {
+            continue;
+        }
         // First what the host offers, so a component program or a channel it lacks is
         // named as such rather than as a malformed field.
         if let Some(shortfall) = offered.shortfalls(action).into_iter().next() {
@@ -645,7 +706,9 @@ fn check_workflow(
                 HostError::invalid("action.invalid", format!("action `{action_id}`: {e}"))
             })?;
         }
-        if let (true, Some(channel)) = (capabilities::is_async(action), offered.pick(action)) {
+        if let (true, Some(channel), None) =
+            (capabilities::is_async(action), offered.pick(action), child)
+        {
             result_channels.insert(action_id.clone(), channel);
         }
         // An external action has no runner: an actor outside the worker does it.
@@ -668,7 +731,11 @@ fn check_workflow(
         },
         frozen_limits: limits,
     })?;
-    check_schemas(&workflow)?;
+    check_schemas(&workflow, 0)?;
+    for (name, child) in children.into_iter().flatten() {
+        check_schemas(child, runspore_schema::ENTRY_DEPTH)
+            .map_err(|e| HostError::invalid(e.code(), format!("workflows.{name}: {e}")))?;
+    }
     intervention::check(&workflow)?;
     Ok(Checked {
         package,
@@ -686,20 +753,31 @@ fn refused(action_id: &str, shortfall: &Shortfall) -> HostError {
     )
 }
 
-/// Every schema in a node's `outputSchemas` against the subset (spec/schema.md §1),
-/// and the package's `inputSchema` against the subset and for its object root (§4).
-/// The kernel has already checked the fields' shapes (W13; an object).
-fn check_schemas(workflow: &Value) -> Result<(), HostError> {
+/// Every schema in a node's `outputSchemas` and in the workflow's against the subset
+/// (spec/schema.md §1), and the package's `inputSchema` against the subset and for
+/// its object root (§4).
+/// The kernel has already checked the fields' shapes (W13; an object). `depth` is how
+/// much deeper `workflow` sits in the package: an entry of its `workflows` is deeper.
+fn check_schemas(workflow: &Value, depth: usize) -> Result<(), HostError> {
     if let Some(schema) = workflow.get("inputSchema") {
-        runspore_schema::check_input(schema).map_err(|e| {
-            HostError::invalid(runspore_schema::INVALID_SCHEMA, format!("inputSchema: {e}"))
+        runspore_schema::check_input_at(schema, runspore_schema::INPUT_LEVEL + depth).map_err(
+            |e| HostError::invalid(runspore_schema::INVALID_SCHEMA, format!("inputSchema: {e}")),
+        )?;
+    }
+    let endings = workflow.get("outputSchemas").and_then(Value::as_object);
+    for (outcome, schema) in endings.into_iter().flatten() {
+        runspore_schema::check(schema, runspore_schema::ENDING_LEVEL + depth).map_err(|e| {
+            HostError::invalid(
+                runspore_schema::INVALID_SCHEMA,
+                format!("outputSchemas.{outcome}: {e}"),
+            )
         })?;
     }
     let nodes = workflow.get("nodes").and_then(Value::as_object);
     for (id, node) in nodes.into_iter().flatten() {
         let schemas = node.get("outputSchemas").and_then(Value::as_object);
         for (outcome, schema) in schemas.into_iter().flatten() {
-            runspore_schema::check(schema, runspore_schema::ROOT_LEVEL).map_err(|e| {
+            runspore_schema::check(schema, runspore_schema::ROOT_LEVEL + depth).map_err(|e| {
                 HostError::invalid(
                     runspore_schema::INVALID_SCHEMA,
                     format!("nodes.{id}.outputSchemas.{outcome}: {e}"),
@@ -1058,18 +1136,26 @@ impl Engine {
             .map(|body| body["input"].clone()))
     }
 
-    /// The latest applied result of the outstanding invocation of a run that needs
-    /// intervention: the error of an attempt whose outcome is unknown. `None` for any
-    /// other run.
-    pub async fn last_result(&self, view: &RunView) -> Result<Option<ActivityResult>, HostError> {
-        let Some(invocation) = view
+    /// The latest applied result of each invocation of the run that waits for a person
+    /// (0.3: one per such position), by invocation ID: the error of an attempt whose
+    /// outcome is unknown. Empty for a run that waits for nobody.
+    pub async fn last_results(
+        &self,
+        view: &RunView,
+    ) -> Result<HashMap<String, ActivityResult>, HostError> {
+        let parked: HashSet<String> = view
             .state()
-            .filter(|s| s.status == RunStatus::NeedsIntervention)
-            .and_then(|s| s.invocation)
-        else {
-            return Ok(None);
-        };
-        let (mut last, mut after) = (None, 0);
+            .map(|s| {
+                s.parked()
+                    .filter_map(|p| p.invocation.as_ref().map(|i| i.invocation_id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut last = HashMap::new();
+        if parked.is_empty() {
+            return Ok(last);
+        }
+        let mut after = 0;
         loop {
             let page = self.list_events(&view.key, after, PAGE).await?;
             let Some(end) = page.items.last() else {
@@ -1082,9 +1168,8 @@ impl Engine {
                     continue;
                 }
                 let result = serde_json::from_slice::<ActivityResult>(&event.body).ok();
-                if let Some(result) = result.filter(|r| r.invocation_id == invocation.invocation_id)
-                {
-                    last = Some(result);
+                if let Some(result) = result.filter(|r| parked.contains(&r.invocation_id)) {
+                    last.insert(result.invocation_id.clone(), result);
                 }
             }
         }
@@ -1142,7 +1227,7 @@ impl Engine {
         let Some(replay) = self.replay_of(view).await? else {
             return Ok(seen);
         };
-        let mut before: Option<State> = None;
+        let mut before: Option<RunState> = None;
         let mut nodes = HashMap::new();
         self.replay(view, &replay, |event, after| {
             let happened = progress::happened(
@@ -1154,7 +1239,7 @@ impl Engine {
                 &nodes,
             );
             seen.insert(event.sequence, happened);
-            if let Some(i) = &after.invocation {
+            for i in after.invocations() {
                 nodes.insert(i.invocation_id.clone(), i.node_id.clone());
             }
             before = Some(after);
@@ -1169,7 +1254,9 @@ impl Engine {
         let Some(current) = view.snapshot.as_deref() else {
             return Ok(None);
         };
-        let state: State = canonical::decode(current).map_err(undecodable)?;
+        let state = RunState::decode(current).map_err(|e| {
+            HostError::invalid("host.snapshot-invalid", format!("the run's snapshot: {e}"))
+        })?;
         let package = self.inner.package(&view.package_digest).await?;
         let workflow: Workflow = canonical::decode(&package.bytes).map_err(undecodable)?;
         let identity = Identity {
@@ -1189,7 +1276,7 @@ impl Engine {
         &self,
         view: &RunView,
         replay: &Replay,
-        mut each: impl FnMut(&Envelope, State),
+        mut each: impl FnMut(&Envelope, RunState),
     ) -> Result<(), HostError> {
         // Every replayed decision was committed once, so no budget can refuse it.
         let limits = Limits {
@@ -1225,10 +1312,10 @@ impl Engine {
                     frozen_limits: limits,
                 };
                 let decision = self.inner.reducer.transition(&request)?;
-                each(
-                    &request.input_event,
-                    canonical::decode(&decision.snapshot).map_err(undecodable)?,
-                );
+                let after = RunState::decode(&decision.snapshot).map_err(|e| {
+                    HostError::invalid("host.snapshot-invalid", format!("a replayed snapshot: {e}"))
+                })?;
+                each(&request.input_event, after);
                 snapshot = Some(decision.snapshot);
             }
         }
@@ -1353,7 +1440,7 @@ impl Engine {
     /// person), with no pending event and nothing of them in flight; or until the run
     /// itself has ended, nothing of them is in flight and none has an event left to
     /// apply. It works only these runs, so
-    /// returning leaves no other run's attempt claimed and cut off when the caller exits.
+    /// returning leaves no other run's attempt claimed and cut off when the parent exits.
     pub async fn run_until_parked(&self, key: &RunKey) -> Result<RunView, HostError> {
         self.until(key, false).await
     }
@@ -1540,10 +1627,23 @@ impl Inner {
             .and_then(|n| u32::try_from(n).ok())
             .unwrap_or(WorkflowLimits::default().max_visits_per_node);
         let on_intervention = workflow.get("onIntervention").cloned();
-        let reserves_exhausted =
-            workflow.get("format").and_then(Value::as_str) == Some(WORKFLOW_FORMAT_0_2);
+        let format = workflow
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let reserves_exhausted = format != WORKFLOW_FORMAT;
+        let name = workflow
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let children = section("workflows").keys().cloned().collect();
         let package = Arc::new(Package {
             bytes,
+            format,
+            name,
+            children,
             actions,
             nodes,
             max_visits,
@@ -1698,9 +1798,17 @@ impl Inner {
                 commands: decision.commands,
                 diagnostics: decision.diagnostics,
             };
+            let mut applied = false;
             match retry(true, || self.store.commit_turn(request.clone())).await {
                 Ok(receipt) if receipt.disposition == Disposition::Applied => {
+                    applied = true;
                     report.turns += 1;
+                    // The turn's cancel commands expired held attempts: run their stops
+                    // (spec/host.md §2, `cancel`), as a cancel of the whole run does.
+                    if !receipt.value.cancelled.is_empty() {
+                        let stops = self.stop_expired(key, &receipt.value.cancelled).await;
+                        report.stopped.extend(stops);
+                    }
                     let before = turn.snapshot.as_deref().and_then(snapshot_status);
                     self.tell(&turn, &package, before, &request.snapshot);
                     if self.observer.get().is_some() {
@@ -1717,6 +1825,11 @@ impl Inner {
                 Err(f) => return Err(f.into()),
             }
             failpoint::hit("host.turn.after-commit");
+            // Child runs: a cancelled workflow step cancels its child, and a child that
+            // has ended gives its parent's step its result (§2, Child runs).
+            if applied {
+                Inner::after_turn(self, key, &request.status, &request.commands).await;
+            }
         }
         Ok(())
     }
@@ -1806,6 +1919,11 @@ impl Inner {
             return Ok(Dispatched::Not);
         }
         this.unpaused(&key);
+        // A workflow action runs as a child run, held from its claim (§2, Child runs):
+        // like any step, not while the disk is full.
+        if this.is_workflow(&key, &invocation_id).await {
+            return Inner::start_child(this, key, invocation_id).await;
+        }
         let delivery = match this.deliver(&key, &invocation_id).await? {
             Ok(delivery) => delivery,
             Err(Undeliverable::Quarantined) => return Ok(Dispatched::Quarantined),
@@ -1924,6 +2042,18 @@ impl Inner {
         true
     }
 
+    /// Whether a due invocation belongs to a workflow action; a run that cannot be read
+    /// counts as not.
+    async fn is_workflow(&self, key: &RunKey, invocation_id: &str) -> bool {
+        match self.invocation_package(key, invocation_id).await {
+            Ok(Some((invocation, package, _))) => package
+                .actions
+                .get(&invocation.action_id)
+                .is_some_and(|action| workflow_action(action).is_some()),
+            _ => false,
+        }
+    }
+
     /// Whether a due invocation belongs to an `external` action. Remembered, since an
     /// invocation's action never changes; a run that cannot be read counts as not
     /// external and is left to the usual dispatch.
@@ -2009,7 +2139,7 @@ impl Inner {
         view: &RunView,
         invocation: &InvocationView,
     ) -> Result<Delivery, Unmade> {
-        let dir = self.files.as_ref().expect("checked by the caller");
+        let dir = self.files.as_ref().expect("checked by the parent");
         let work_dir = Some(dir.work_dir(&view.key.run, &invocation.invocation_id)?);
         let made = self
             .step_files(view, &invocation.node_id, Some(&invocation.action_id))
@@ -2035,8 +2165,18 @@ impl Inner {
             return Ok(None);
         };
         let manifest = self.manifest(artifact).await?;
-        let (wanted, instructions, assets) = files::wanted(&manifest, node, action);
-        let step_dir = dir.step_dir(artifact, node)?;
+        let package = self
+            .package(&view.package_digest)
+            .await
+            .map_err(|e| Unmade::Unreadable(e.to_string()))?;
+        // A child run of the artifact's workflow takes its child's files, in a folder of
+        // their own (§3, Step files and work folders).
+        let scope = match view.package_digest == manifest.main {
+            true => files::Scope::Root(&package.children),
+            false => files::Scope::Child(&package.name),
+        };
+        let (wanted, instructions, assets) = files::wanted(&manifest, &scope, node, action);
+        let step_dir = dir.step_dir(artifact, &scope.node_dir(node))?;
         let lock = loop {
             // A sweep holds the lock exclusive only while it reads the runs.
             match dir.try_lock_shared(artifact)? {

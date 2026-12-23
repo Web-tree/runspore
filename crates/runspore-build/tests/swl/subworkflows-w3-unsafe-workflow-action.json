@@ -1,0 +1,77 @@
+{
+  "fixture": "definition",
+  "title": "A child holds a workflow action declared unsafe, behind a workflow action that isn't",
+  "spec": "subworkflows §5 (W3)",
+  "profiles": ["core", "subworkflows"],
+  "definition": {
+    "language": "swl",
+    "name": "release",
+    "start": "build",
+    "requires": ["core", "subworkflows"],
+    "actions": {
+      "build": {"effect": "idempotent", "outcomes": ["ok"]},
+      "review": {"workflow": "review", "effect": "idempotent"}
+    },
+    "nodes": {
+      "build": {"kind": "activity", "action": "build", "routes": {"ok": "review"}},
+      "review": {
+        "kind": "activity",
+        "action": "review",
+        "input": {"pr": {"$get": ["nodes", "build", "output", "pr"]}},
+        "routes": {"approved": "publish", "withdrawn": "abandon"}
+      },
+      "publish": {"kind": "complete"},
+      "abandon": {"kind": "fail", "error": {"code": "release.withdrawn", "message": "The review was withdrawn."}}
+    },
+    "workflows": {
+      "review": {
+        "language": "swl",
+        "name": "review",
+        "start": "submit",
+        "requires": ["core", "subworkflows"],
+        "inputSchema": {"type": "object", "required": ["pr"], "properties": {"pr": {"type": "integer"}}},
+        "outcomes": ["approved", "withdrawn"],
+        "outputSchemas": {
+          "approved": {"type": "object", "required": ["reviewer"], "properties": {"reviewer": {"type": "string"}}},
+          "withdrawn": {"type": "object", "required": ["reason"], "properties": {"reason": {"type": "string"}}}
+        },
+        "actions": {"post": {"workflow": "notify", "effect": "unsafe"}},
+        "nodes": {
+          "submit": {
+            "kind": "activity",
+            "action": "post",
+            "input": {"pr": {"$get": ["input", "pr"]}},
+            "routes": {"ok": "wait"}
+          },
+          "wait": {
+            "kind": "await-signal",
+            "signal": "review",
+            "routes": {"approved": "approved", "withdrawn": "withdrawn", "changes": "submit"}
+          },
+          "approved": {
+            "kind": "complete",
+            "outcome": "approved",
+            "output": {"reviewer": {"$get": ["from", "output", "reviewer"]}}
+          },
+          "withdrawn": {
+            "kind": "complete",
+            "outcome": "withdrawn",
+            "output": {"reason": {"$get": ["from", "output", "reason"]}}
+          }
+        }
+      },
+      "notify": {
+        "language": "swl",
+        "name": "notify",
+        "start": "send",
+        "requires": ["core"],
+        "actions": {"send": {"effect": "idempotent", "outcomes": ["ok"]}},
+        "nodes": {
+          "send": {"kind": "activity", "action": "send", "routes": {"ok": "done"}},
+          "done": {"kind": "complete"}
+        }
+      }
+    }
+  },
+  "expect": {"errors": ["subworkflows.w3"]}
+}

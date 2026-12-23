@@ -1,0 +1,32 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "validation-P2-no-gather",
+  "description": "A 0.3 document whose split at a has no gather: b and c never meet. Validation refuses it (P2, workflow.invalid) on run.started.",
+  "workflow": {
+    "actions": {"step": {"argv": ["step"], "effect": "read-only", "kind": "command"}},
+    "format": "runspore.workflow/0.3",
+    "limits": {"maxActivations": 256, "maxVisitsPerNode": 16},
+    "name": "validation-P2-no-gather",
+    "nodes": {
+      "a": {"action": "step", "kind": "activity", "outcomes": {"ok": ["b", "c"]}},
+      "b": {"action": "step", "kind": "activity", "outcomes": {"ok": "x"}},
+      "c": {"action": "step", "kind": "activity", "outcomes": {"ok": "y"}},
+      "x": {"kind": "complete"},
+      "y": {"kind": "complete"}
+    },
+    "start": "a"
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": null, "runId": "run_p2", "tenant": "default"}
+      },
+      "identity": {"semanticsVersion": "0.2"},
+      "expect": {"failure": {"kind": "invalid-input", "code": "workflow.invalid"}}
+    }
+  ]
+}

@@ -4,6 +4,6 @@
  11 │     "build": { "action": "build", "kind": "activity" }
     │                                   ^^^^^^
 
-To fix: remove it; workflow.dot gives a step its kind, and its arrows give it its outcomes.
+To fix: remove it; workflow.dot gives a step its kind, need and losers, and its arrows give it its outcomes and optional.
 
 1 problem in release. Nothing was run.

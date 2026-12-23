@@ -31,7 +31,9 @@ const FORBIDDEN: &[&str] = &[
 /// Matched as whole identifiers, so `operand` is not mistaken for the crate.
 const FORBIDDEN_WORDS: &[&str] = &["rand"];
 
-const ALLOWED_DEPENDENCIES: &[&str] = &["runspore-types", "serde", "serde_json"];
+/// `runspore-schema` checks a `complete` node's output against its ending's schema
+/// (spec/kernel.md §7.4); its sources are held to the same rules as the kernel's.
+const ALLOWED_DEPENDENCIES: &[&str] = &["runspore-schema", "runspore-types", "serde", "serde_json"];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("src is readable") {
@@ -60,11 +62,17 @@ fn contains_word(line: &str, word: &str) -> bool {
 
 #[test]
 fn sources_use_no_forbidden_construct() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    sources(&root, &mut files);
+    for root in [
+        crate_dir.join("src"),
+        crate_dir.join("../runspore-schema/src"),
+    ] {
+        let before = files.len();
+        sources(&root, &mut files);
+        assert!(files.len() > before, "no sources under {}", root.display());
+    }
     files.sort();
-    assert!(!files.is_empty(), "no sources under {}", root.display());
 
     let mut violations = Vec::new();
     for file in &files {

@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.15.1](https://github.com/Web-tree/runspore/compare/v0.15.0...v0.15.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate jsonschema to 0.67.0 ([#406](https://github.com/Web-tree/runspore/issues/406)) ([7bdcf75](https://github.com/Web-tree/runspore/commit/7bdcf750a370f274f1b5ba73c272b5889f0518ad))
+
+## [0.15.0](https://github.com/Web-tree/runspore/compare/v0.14.0...v0.15.0) (2026-12-20)
+
+
+### Features
+
+* parallel branches for runspore/0.3: splits, gathers, cancellation ([#397](https://github.com/Web-tree/runspore/issues/397)) ([6953067](https://github.com/Web-tree/runspore/commit/6953067cc5d9e1e9b58adcc96df5f4da7c595a87)), refs [#186](https://github.com/Web-tree/runspore/issues/186)
+* run a workflow action as a child run ([#405](https://github.com/Web-tree/runspore/issues/405)) ([fd2eff3](https://github.com/Web-tree/runspore/commit/fd2eff3e41464a45d0369a7b21d12975b1493d90))
+
+## [0.14.0](https://github.com/Web-tree/runspore/compare/v0.13.0...v0.14.0) (2026-12-19)
+
+
+### Features
+
+* workflow actions in the build, a step whose action is a child workflow ([#399](https://github.com/Web-tree/runspore/issues/399)) ([1daa6e3](https://github.com/Web-tree/runspore/commit/1daa6e3d870bf4ac9614ef148e36324c4e9ebb80))
+* workflow endings, named outcomes and an output schema per outcome ([#392](https://github.com/Web-tree/runspore/issues/392)) ([3e87e39](https://github.com/Web-tree/runspore/commit/3e87e39facb17e9f2cd096a4fea730b91b5bf355)), refs [#386](https://github.com/Web-tree/runspore/issues/386)
+
 ## [0.13.0](https://github.com/Web-tree/runspore/compare/v0.12.1...v0.13.0) (2026-12-18)
 
 

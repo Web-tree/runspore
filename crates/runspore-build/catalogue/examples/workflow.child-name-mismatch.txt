@@ -1,0 +1,9 @@
+── Child workflow named other than its folder ── workflow.child-name-mismatch/workflows/review/workflow.dot:1  workflow.child-name-mismatch
+The child workflow in folder "review" of workflows/ is named "check" in workflow.dot; a child workflow has its folder's name.
+
+  1 │ digraph "check" {
+    │         ^^^^^^^
+
+To fix: name the graph "review", the name a workflow action runs it by.
+
+1 problem in release. Nothing was run.

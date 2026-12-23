@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use runspore_host::needs::{need, Facts, Need};
+use runspore_host::needs::{deciding, need, Facts, Need};
 use runspore_host::{AsyncStep, StepState};
 use runspore_types::store::{Quarantine, RunKey, RunView};
 
@@ -53,6 +53,7 @@ fn step(state: StepState) -> AsyncStep {
         missing: None,
         candidate: None,
         waits: None,
+        child_run: None,
     }
 }
 
@@ -157,6 +158,40 @@ fn a_run_at_a_held_async_step_is_held_whatever_its_holder_reports() {
     assert_eq!(need(&run("running"), &facts), Some(Need::Held));
 }
 
+/// 0.3: a held async command whose holder still works decides before a held workflow
+/// step listed ahead of it, so following the run goes on while that command works.
+#[test]
+fn a_working_async_step_decides_before_a_workflow_step() {
+    let mut workflow = step(StepState::Held);
+    workflow.kind = "workflow".into();
+    workflow.child_run = Some("child_1".into());
+    let command = AsyncStep {
+        kind: "command".into(),
+        node_id: "build".into(),
+        ..step(StepState::Held)
+    };
+    let both = [workflow, command.clone()];
+    assert_eq!(deciding(&both, false), Some(&command));
+    let facts = Facts {
+        step: deciding(&both, false),
+        ..alone()
+    };
+    assert_eq!(need(&run("running"), &facts), Some(Need::Held));
+}
+
+/// A held workflow step waits on its child run: the run needs `child`.
+#[test]
+fn a_run_at_a_held_workflow_step_waits_on_its_child() {
+    let mut held = step(StepState::Held);
+    held.kind = "workflow".into();
+    held.child_run = Some("child_1".into());
+    let facts = Facts {
+        step: Some(&held),
+        ..alone()
+    };
+    assert_eq!(need(&run("running"), &facts), Some(Need::Child));
+}
+
 #[test]
 fn a_run_at_a_step_this_spore_cannot_act_on_is_capability_missing() {
     let missing = step(StepState::CapabilityMissing);
@@ -212,4 +247,37 @@ fn each_need_reads_as_the_spec_names_it() {
         serde_json::to_value(Need::ExternalReady).unwrap(),
         "external-ready"
     );
+}
+
+/// 0.3: with several branches open, the run waits on the outside only when no branch
+/// moves without it. A step a worker runs keeps it working; a held step the engine
+/// follows wins over an external step nobody holds; else the first step decides.
+#[test]
+fn the_step_that_decides_is_the_one_the_engine_still_moves() {
+    let ready = step(StepState::Ready);
+    let held = AsyncStep {
+        kind: "command".into(),
+        node_id: "build".into(),
+        ..step(StepState::Held)
+    };
+    let waiting = AsyncStep {
+        waits: Some("approve the change".into()),
+        ..held.clone()
+    };
+    let both = [ready.clone(), held.clone()];
+    assert_eq!(
+        deciding(&both, true),
+        None,
+        "a worker step keeps the run working"
+    );
+    assert_eq!(deciding(&both, false), Some(&held));
+    let facts = Facts {
+        step: deciding(&both, false),
+        ..alone()
+    };
+    assert_eq!(need(&run("running"), &facts), Some(Need::Held));
+    // A held step whose holder waits on a person moves no more than the external one.
+    let stalled = [ready.clone(), waiting];
+    assert_eq!(deciding(&stalled, false), Some(&ready));
+    assert_eq!(deciding(&[], false), None);
 }

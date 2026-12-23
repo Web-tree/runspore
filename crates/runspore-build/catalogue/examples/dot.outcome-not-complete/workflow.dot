@@ -1,0 +1,11 @@
+digraph "review" {
+  dialect = "runspore/0.2";
+  start   = "wait";
+
+  wait      [kind="await-signal", outcome="approved"];
+  approved  [kind="complete", outcome="approved"];
+  withdrawn [kind="complete", outcome="withdrawn"];
+
+  wait -> approved  [on="approved"];
+  wait -> withdrawn [on="withdrawn"];
+}

@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use runspore_types::artifact::{Artifact, EntryKind, Owner};
+use runspore_types::artifact::{Artifact, EntryKind, Manifest, Owner};
 use runspore_types::canonical;
 use runspore_types::capabilities::{RUNNER_WORLD, RUNNER_WORLD_0_1};
 use runspore_types::digest;
@@ -293,6 +293,17 @@ pub(crate) fn load(bytes: &[u8]) -> Result<Loaded, String> {
 /// (`component.module-missing`) that loads as a component of world `runner`
 /// (`component.invalid`).
 pub(crate) fn check_runners(workflow: &[u8], artifact: Option<&Artifact>) -> Result<(), HostError> {
+    check_runners_in(workflow, artifact.map(|a| (&a.manifest, &a.bytes[..])), "")
+}
+
+/// [`check_runners`] of a workflow whose files the artifact (its manifest and bytes)
+/// seals under `prefix`: `""` for the artifact's own workflow, `workflows/<name>/` for a
+/// child it carries (spec/host.md §2, Child runs).
+pub(crate) fn check_runners_in(
+    workflow: &[u8],
+    artifact: Option<(&Manifest, &[u8])>,
+    prefix: &str,
+) -> Result<(), HostError> {
     let Ok(workflow) = canonical::parse(workflow) else {
         // Not this check's to refuse: the workflow's own checks name it.
         return Ok(());
@@ -315,9 +326,11 @@ pub(crate) fn check_runners(workflow: &[u8], artifact: Option<&Artifact>) -> Res
                 ),
             ));
         };
-        let entry = artifact.manifest.entries.iter().find(|e| {
+        let (manifest, bytes) = artifact;
+        let path = format!("{prefix}{}", spec.module);
+        let entry = manifest.entries.iter().find(|e| {
             e.kind == EntryKind::Asset
-                && e.path == spec.module
+                && e.path == path
                 && e.owner == Some(Owner::Action(action_id.clone()))
         });
         let Some(entry) = entry else {
@@ -332,8 +345,7 @@ pub(crate) fn check_runners(workflow: &[u8], artifact: Option<&Artifact>) -> Res
         let reader = match &mut reader {
             Some(reader) => reader,
             None => reader.insert(
-                ArtifactReader::open(&artifact.bytes)
-                    .map_err(|e| HostError::invalid(e.code, e.message))?,
+                ArtifactReader::open(bytes).map_err(|e| HostError::invalid(e.code, e.message))?,
             ),
         };
         let bytes = reader

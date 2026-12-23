@@ -24,7 +24,7 @@ fn repo() -> PathBuf {
 /// Checks `folder` as `spore validate <name>` would, on the examples' machine.
 fn checked(folder: &Path, name: &str) -> Checked {
     let mut checked = check(folder, &Machine::examples()).expect("the folder reads");
-    checked.report.folder = name.to_string();
+    checked.report.set_folder(name);
     checked
 }
 
@@ -57,6 +57,8 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 /// A copy of the example folder with `overlay` written over it, in a scratch folder.
+/// An overlay file `.removed` lists paths, folders or files, one per line, the fix
+/// removes instead.
 struct Copy(PathBuf);
 
 impl Copy {
@@ -72,9 +74,24 @@ impl Copy {
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&dir).unwrap();
         for (path, bytes) in files(example).into_iter().chain(overlay.iter().cloned()) {
+            if path == runspore_build::REMOVED {
+                continue;
+            }
             let target = dir.join(&path);
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             std::fs::write(target, bytes).unwrap();
+        }
+        if let Some((_, removed)) = overlay.iter().find(|(p, _)| p == runspore_build::REMOVED) {
+            for path in String::from_utf8_lossy(removed)
+                .lines()
+                .filter(|l| !l.is_empty())
+            {
+                let path = dir.join(path);
+                match path.is_dir() {
+                    true => std::fs::remove_dir_all(path).unwrap(),
+                    false => std::fs::remove_file(path).unwrap(),
+                }
+            }
         }
         // Symbolic links of the example come along as links.
         for (path, target) in links(example) {
@@ -227,8 +244,9 @@ fn examples(bless: bool) -> Vec<String> {
                     .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
                     .unwrap_or_default()
             };
+            // By path, as `files` lists the fixed folder.
             let changed: Vec<(String, String)> =
-                [("workflow.dot", dot), ("settings.json", settings)]
+                [("settings.json", settings), ("workflow.dot", dot)]
                     .into_iter()
                     .filter(|(p, text)| *text != original(p))
                     .map(|(p, t)| (p.to_string(), t))

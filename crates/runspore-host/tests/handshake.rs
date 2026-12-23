@@ -53,7 +53,7 @@ fn the_capability_set_lists_the_runners_external_and_the_store() {
     let set = spore().capabilities();
     assert_eq!(
         set.action_kinds,
-        ["command", "component", "external", "native"]
+        ["command", "component", "external", "native", "workflow"]
     );
     assert_eq!(set.async_kinds, ["command", "component", "external"]);
     assert_eq!(set.result_channels, ["store"]);

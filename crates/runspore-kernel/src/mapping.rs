@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use runspore_types::canonical::{self, CanonError};
 use runspore_types::digest::ids;
-use runspore_types::model::{code, NodeResult};
+use runspore_types::model::{code, Arrivals, NodeRecord};
 use serde_json::{Map, Value};
 
 use crate::failure::object;
@@ -32,17 +32,21 @@ const ROOT_INPUT: &str = "input";
 const ROOT_NODES: &str = "nodes";
 const ROOT_RUN: &str = "run";
 const ROOT_FROM: &str = "from";
+const ROOT_ARRIVALS: &str = "arrivals";
 
 const ROOTS_0_1: &[&str] = &[ROOT_INPUT, ROOT_NODES, ROOT_RUN];
 const ROOTS_0_2: &[&str] = &[ROOT_INPUT, ROOT_NODES, ROOT_RUN, ROOT_FROM];
+const ROOTS_0_3: &[&str] = &[ROOT_INPUT, ROOT_NODES, ROOT_RUN, ROOT_FROM, ROOT_ARRIVALS];
 
 /// What a mapping may use. `from` as a path's first step, `default` beside `$get`,
 /// and the operators `$if`, `$uuid`, `$json` and `$join` exist in
-/// `runspore.workflow/0.2` documents only.
+/// `runspore.workflow/0.2` documents and later; `arrivals` as a first step in
+/// `runspore.workflow/0.3` documents only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dialect {
     V0_1,
     V0_2,
+    V0_3,
 }
 
 /// The rules one mapping is checked by: whether the 0.2 additions are allowed, and
@@ -63,6 +67,10 @@ impl Dialect {
             Dialect::V0_2 => Rules {
                 v0_2: true,
                 roots: ROOTS_0_2,
+            },
+            Dialect::V0_3 => Rules {
+                v0_2: true,
+                roots: ROOTS_0_3,
             },
         }
     }
@@ -257,21 +265,24 @@ fn alternatives(names: &[&str]) -> String {
     }
 }
 
-/// What a `$get` path projects from in the kernel: the run input, the latest result
-/// of each node, the run's identity, and the arrow the run took into the node being
-/// entered.
+/// What a `$get` path projects from in the kernel: the run input, the latest record
+/// of each node, the run's identity, the arrow the run took into the node being
+/// entered, and at a gather (0.3) what its branches delivered.
 pub(crate) struct Context<'a> {
     pub(crate) input: &'a Value,
-    pub(crate) nodes: &'a BTreeMap<String, NodeResult>,
+    pub(crate) nodes: &'a BTreeMap<String, NodeRecord>,
     pub(crate) run_id: &'a str,
     pub(crate) tenant: &'a str,
-    /// The node whose recorded result routed the run here; `None` at the start node.
-    pub(crate) from: Option<(&'a str, &'a NodeResult)>,
+    /// The node whose recorded result routed the run here; `None` at the start node
+    /// and at a gather.
+    pub(crate) from: Option<(&'a str, &'a NodeRecord)>,
+    /// The arrivals of the gather being entered; `None` at every other node.
+    pub(crate) arrivals: Option<&'a Arrivals>,
 }
 
 /// The context is the object `{"input": ..., "nodes": {id: {visit, outcome, output}},
-/// "run": {id, tenant}, "from": {node, outcome, output} | null}`; only the part a path
-/// reaches is materialized.
+/// "run": {id, tenant}, "from": {node, outcome, output} | null, "arrivals": {...}}`;
+/// only the part a path reaches is materialized.
 impl Scope for Context<'_> {
     fn resolve(&self, steps: &[Value]) -> Option<Value> {
         let (root, rest) = steps.split_first()?;
@@ -280,6 +291,10 @@ impl Scope for Context<'_> {
             ROOT_NODES => resolve_nodes(rest, self.nodes),
             ROOT_RUN => resolve_run(rest, self),
             ROOT_FROM => resolve_from(rest, self.from),
+            ROOT_ARRIVALS => {
+                let arrivals = arrivals_value(self.arrivals?);
+                walk(&arrivals, rest).cloned()
+            }
             _ => None,
         }
     }
@@ -456,50 +471,77 @@ fn size(value: &Value) -> usize {
     }
 }
 
-fn resolve_nodes(steps: &[Value], nodes: &BTreeMap<String, NodeResult>) -> Option<Value> {
+fn resolve_nodes(steps: &[Value], nodes: &BTreeMap<String, NodeRecord>) -> Option<Value> {
     let Some((node, rest)) = steps.split_first() else {
         let all = nodes
             .iter()
-            .map(|(id, result)| (id.clone(), node_value(result)))
+            .map(|(id, record)| (id.clone(), node_value(record)))
             .collect();
         return Some(Value::Object(all));
     };
-    let result = nodes.get(node.as_str()?)?;
+    let record = nodes.get(node.as_str()?)?;
     let Some((field, rest)) = rest.split_first() else {
-        return Some(node_value(result));
+        return Some(node_value(record));
     };
     match field.as_str()? {
-        "output" => walk(&result.output, rest).cloned(),
-        "visit" if rest.is_empty() => Some(Value::from(result.visit)),
-        "outcome" if rest.is_empty() => Some(Value::String(result.outcome.clone())),
+        "output" => walk(record.output.as_ref()?, rest).cloned(),
+        "visit" if rest.is_empty() => Some(Value::from(record.visit)),
+        "outcome" if rest.is_empty() => Some(Value::String(record.outcome.clone()?)),
+        "arrivals" => walk(&arrivals_value(record.arrivals.as_ref()?), rest).cloned(),
         _ => None,
     }
 }
 
-fn node_value(result: &NodeResult) -> Value {
-    object([
-        ("visit", Value::from(result.visit)),
-        ("outcome", Value::String(result.outcome.clone())),
-        ("output", result.output.clone()),
-    ])
+/// `{visit, outcome, output}`, plus `arrivals` on a gather; an entered gather has
+/// `{visit, arrivals}` until it routes.
+fn node_value(record: &NodeRecord) -> Value {
+    let mut map = Map::new();
+    map.insert("visit".to_string(), Value::from(record.visit));
+    if let Some(outcome) = &record.outcome {
+        map.insert("outcome".to_string(), Value::String(outcome.clone()));
+    }
+    if let Some(output) = &record.output {
+        map.insert("output".to_string(), output.clone());
+    }
+    if let Some(arrivals) = &record.arrivals {
+        map.insert("arrivals".to_string(), arrivals_value(arrivals));
+    }
+    Value::Object(map)
 }
 
-/// `from` is `null` at the start node, so only the bare path resolves there.
-fn resolve_from(steps: &[Value], from: Option<(&str, &NodeResult)>) -> Option<Value> {
-    let Some((node, result)) = from else {
+/// `{<branch>: {outcome, output} | null}`.
+fn arrivals_value(arrivals: &Arrivals) -> Value {
+    let members = arrivals.iter().map(|(branch, arrival)| {
+        let value = match arrival {
+            Some(arrival) => object([
+                ("outcome", Value::String(arrival.outcome.clone())),
+                ("output", arrival.output.clone()),
+            ]),
+            None => Value::Null,
+        };
+        (branch.clone(), value)
+    });
+    Value::Object(members.collect())
+}
+
+/// `from` is `null` at the start node and at a gather, so only the bare path resolves
+/// there. The node that routed here has a routed record, with an outcome and output.
+fn resolve_from(steps: &[Value], from: Option<(&str, &NodeRecord)>) -> Option<Value> {
+    let Some((node, record)) = from else {
         return steps.is_empty().then_some(Value::Null);
     };
+    let (outcome, output) = (record.outcome.as_ref()?, record.output.as_ref()?);
     let Some((field, rest)) = steps.split_first() else {
         return Some(object([
             ("node", Value::String(node.to_string())),
-            ("outcome", Value::String(result.outcome.clone())),
-            ("output", result.output.clone()),
+            ("outcome", Value::String(outcome.clone())),
+            ("output", output.clone()),
         ]));
     };
     match field.as_str()? {
-        "output" => walk(&result.output, rest).cloned(),
+        "output" => walk(output, rest).cloned(),
         "node" if rest.is_empty() => Some(Value::String(node.to_string())),
-        "outcome" if rest.is_empty() => Some(Value::String(result.outcome.clone())),
+        "outcome" if rest.is_empty() => Some(Value::String(outcome.clone())),
         _ => None,
     }
 }

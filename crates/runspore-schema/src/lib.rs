@@ -17,6 +17,12 @@ use serde_json::{Map, Value};
 pub const ROOT_LEVEL: usize = 5;
 /// The level of the input schema's root object in a package: the package, the schema.
 pub const INPUT_LEVEL: usize = 2;
+/// The level of the root object of a workflow's output schema, one per ending, in a
+/// package: the package, `outputSchemas`, the schema.
+pub const ENDING_LEVEL: usize = 3;
+/// How much deeper a level is in an entry of a package's `workflows` than in the
+/// package itself: `workflows`, the entry.
+pub const ENTRY_DEPTH: usize = 2;
 /// The largest result a step may report, in bytes; a schema must admit a smaller value.
 pub const MAX_RESULT_BYTES: u64 = 65_536;
 /// The most errors one check reports.
@@ -321,7 +327,13 @@ pub fn check(schema: &Value, level: usize) -> Result<(), SchemaError> {
 /// Checks an input schema (spec/schema.md §4): the subset at [`INPUT_LEVEL`], and a
 /// root of `"type": "object"`, so a run's input always has named fields.
 pub fn check_input(schema: &Value) -> Result<(), SchemaError> {
-    check(schema, INPUT_LEVEL)?;
+    check_input_at(schema, INPUT_LEVEL)
+}
+
+/// [`check_input`] for an input schema whose root sits at `level` of the package: an
+/// entry of its `workflows` has its own one deeper.
+pub fn check_input_at(schema: &Value, level: usize) -> Result<(), SchemaError> {
+    check(schema, level)?;
     match schema.get("type") {
         Some(Value::String(t)) if t == "object" => Ok(()),
         _ => Err(error(

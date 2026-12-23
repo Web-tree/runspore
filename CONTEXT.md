@@ -134,16 +134,36 @@ _Avoid_: give-up edge, escape edge
 The kernel's count for one node of which limited outcome it took last and how many times in a row. It is kept in the run state and starts again on any other outcome and after the exhausted arrow.
 _Avoid_: counter, loop variable
 
+**Ending outcome**:
+How a completed run ended: the `outcome` of the complete step it ended at, `ok` when that step names none. A workflow lists the ones it can end with in `outcomes`, as an action lists its outcomes, so a caller can route on them; `outputSchemas` gives each its output's shape.
+_Avoid_: exit code, result status (a run's status is `completed` whatever its ending)
+
+**Workflow action**:
+An action of kind `workflow` that names a child workflow as its implementation: `{"kind": "workflow", "workflow": "<name>", "effect": …}` and nothing else. Its outcomes are the child's ending outcomes and it is tried once, so the step routes each way the child can end.
+_Avoid_: subworkflow node, call node, nested workflow (DOT has no node kind for it)
+
+**Child workflow**:
+A workflow a workflow action runs, written as a folder `workflows/<name>/` in the root workflow's folder and carried in the root's package under `workflows`. Every child of the closure sits in the root's `workflows/`, a child's children too.
+_Avoid_: subflow, sub-workflow folder, embedded workflow
+
+**Closure**:
+A root workflow with every child workflow its workflow actions reach, transitively. A build checks and seals it as one: the package digest covers every child, and no workflow of it may run itself.
+_Avoid_: bundle, workflow tree
+
 **Safety net**:
 The workflow-wide limits, `maxVisitsPerNode` and `maxActivations`. Reaching one fails the run; no arrow can route it.
 _Avoid_: loop limit
 
 **Parent run**:
-The run whose step started another run, from inside that step: a build and the ticket runs it starts. The started run is its **child run**, and records the parent's run and node. `spore list` shows children under their parent.
+The run whose step started another run: a build and the ticket runs it starts with `spore start` from inside a step, or a step whose action is a workflow action, which starts its child itself. The started run is its **child run**, and records the parent's run and node. `spore list` shows children under their parent.
 _Avoid_: sub-workflow, nested run, caller
 
+**Workflow step**:
+A step whose action is a workflow action. Each time the run enters it, spore starts a child run of the child workflow, under a run ID made from the parent run and the step's invocation, and holds the step until that child ends. The child's ending is the step's outcome and its output the step's output; cancelling the parent cancels the child. A signal for the child goes to the child's own run ID.
+_Avoid_: subflow, call, sub-process
+
 **Unfinished run**:
-A run that has not completed, failed or been cancelled. A repository may have several at once. What it needs is one of: working, a driver to run its cut-off try again, a signal, a run it started (that run sends the signal it waits for), a person for a stuck step, an actor to claim its external step, the actor holding that step or the work its async command started, or a release from quarantine; `spore list` shows these as `needs`: `working`, `driver`, `signal`, `child`, `stuck`, `external-ready`, `held`, `quarantined`. `spore continue` does the next thing it needs, or says what a person must type.
+A run that has not completed, failed or been cancelled. A repository may have several at once. What it needs is one of: working, a driver to run its cut-off try again, a signal, a run it started (that run sends the signal it waits for, or it is a workflow step's child), a person for a stuck step, an actor to claim its external step, the actor holding that step or the work its async command started, or a release from quarantine; `spore list` shows these as `needs`: `working`, `driver`, `signal`, `child`, `stuck`, `external-ready`, `held`, `quarantined`. `spore continue` does the next thing it needs, or says what a person must type.
 _Avoid_: open run, active run, pending run
 
 **Step description**:

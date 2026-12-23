@@ -110,7 +110,8 @@ spore signal <run> approval --outcome rejected --id approve/1 --data '{"reason":
 spore run coding-loop --key add-sum --input "$task"
 ```
 
-The `--id` is the step's activation ID from `position`. A signal ID is applied once, so
+The `--id` is the step's activation ID from `position` (in a run with branches, from
+that branch's entry in `positions`). A signal ID is applied once, so
 sending the same command twice (after a lost connection, say) does nothing the second
 time, instead of rejecting the next round too. A rejection without a reason is refused
 with exit 2 (`output.invalid`), because the node's `outputSchemas` requires one.

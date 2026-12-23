@@ -1,0 +1,9 @@
+── Every branch optional ── dot.all-optional/workflow.dot:6  dot.all-optional
+Every branch into step "done" is optional, so it could start with no arrival at all.
+
+  6 │   done  [kind="complete"];
+    │   ^^^^
+
+To fix: leave at least one branch without optional=true.
+
+1 problem in release. Nothing was run.

@@ -33,14 +33,14 @@ marked **0.2** below are new since 0.1.
 | `start <workflow> [--input <json> \| --input-file <path>] [--key <startKey>] [--base-dir <dir>]` | Creates a run and returns its run ID. A missing key is generated; the same key always names the same run in this database. `--base-dir` (0.2) overrides the run's base folder. The input is checked against the workflow's `inputSchema` (0.2) |
 | `run <workflow> [--input …] [--key …] [--base-dir …]` | `start`, then works until the run is terminal or parked |
 | `worker [--run <runId>] [--until-parked]` | Works on all runs until interrupted. With `--run --until-parked`, on one run until it is terminal or parked |
-| `status <runId> [--no-probe]` | Status, position and the arrow into it, result and the end node, quarantine reason, outstanding invocation. **0.2:** what a waiting, stuck or running run waits for, since when, and the commands that move it on; the run's parent and the runs below it (§Runs that start runs). It first probes a held async step; `--no-probe` reads the store only (§Steps outside the worker) |
+| `status <runId> [--no-probe]` | Status, position and the arrow into it, result and the end node, quarantine reason, outstanding invocation. **0.2:** what a waiting, stuck or running run waits for, since when, and the commands that move it on; the run's parent and the runs below it (§Runs that start runs). It first probes a held async step; `--no-probe` reads the store only (§Steps outside the worker). **0.3:** every position of a run that stands at several, each with what it waits for (§JSON output) |
 | `list [--unfinished]` | All runs with status. **0.2:** as a tree, parents first, each unfinished run with its node and how long it has been there (§Runs that start runs); each with its workflow and what it needs. `--unfinished`: only the unfinished runs, newest first (§What a run needs) |
 | `continue [<runId>] [--wait [--exit-status]]` | **0.2.** Does the next thing a run needs, then prints exactly what to type next. With `--wait`, follows the run past held async steps until it needs something from outside the worker or has ended; with `--json` it then exits 0, or with the run's code under `--exit-status` (§What a run needs) |
 | `events <runId>` | The run's events in order, with the revision that consumed each and its diagnostics. **0.2:** in text, each with its time, its node, its outcome, the arrow the run took and the first line of its error or output (§JSON output) |
 | `signal <runId> <name> [--outcome <o>] [--data <json>] [--id <messageId>]` | Delivers a signal. A missing ID is generated; repeating an ID is a no-op |
-| `resolve <runId> [<invocationId>] (--complete <outcome> [--output <json>] \| --retry \| --fail <message>) [--id <requestId>]` | Answers a stuck step, or an invocation whose outcome is unknown. Without an invocation ID it answers the run's outstanding invocation; a run with none exits 2 (`run.no-invocation`) |
+| `resolve <runId> [<invocationId>] (--complete <outcome> [--output <json>] \| --retry \| --fail <message>) [--id <requestId>]` | Answers a stuck step, or an invocation whose outcome is unknown. Without an invocation ID it answers the run's outstanding invocation; a run with none exits 2 (`run.no-invocation`). **0.3:** a run with several steps waiting for a person exits 2 (`run.several-invocations`, details `{"runId", "invocations"}`) until one is named |
 | `release <runId>` | Lifts a quarantine |
-| `cancel <runId> [--reason <text>] [--id <requestId>]` | **0.2.** Ends an unfinished run as `cancelled`, stops its running command and runs its held step's stop (§Cancelling a run) |
+| `cancel <runId> [--reason <text>] [--id <requestId>]` | **0.2.** Ends an unfinished run as `cancelled`, stops its running command and runs its held step's stop (§Cancelling a run). **0.3:** a kernel event, which lets a step that must not be interrupted finish first; a quarantined run, which takes no turn, is cancelled in the store as before |
 | `step claim [<runId>] [--actor <label>] [--holder <json>]` | **0.2.** Claims a ready external step and prints what the actor needs (§Steps outside the worker) |
 | `step renew <token>` | **0.2.** Extends the claimed attempt's lease, never past its deadline |
 | `step complete <token> --outcome <o> [--output <json>]` | **0.2.** Reports the step done with an outcome |
@@ -293,7 +293,7 @@ before it starts anything. It reads no database and needs no project folder:
 {"format": "runspore.cli/0.3", "version": "0.2.0",
  "contracts": {"artifact": "0.1", "cli": "0.2", "dot": "0.2", "host": "0.2",
                "kernel": "0.2", "schema": "0.2", "store": "0.2"},
- "actionKinds": ["command", "component", "external", "native"],
+ "actionKinds": ["command", "component", "external", "native", "workflow"],
  "asyncKinds": ["command", "component", "external"], "resultChannels": ["store"],
  "componentWorlds": ["runspore:runner/runner@0.1.1", "runspore:runner/runner@0.2.0"]}
 ```
@@ -325,7 +325,9 @@ and a step runner that does not fit the world or a grant this `spore` does not o
 (`component.invalid`, `component.import-unsupported`, `component.grant-unsupported`).
 `start` of an artifact also refuses an action of a kind this `spore` does not run or
 does not run async (`action.kind-unregistered`, `action.async-unsupported`; host.md
-§2). `start` records the result channel it picked for each async action with the run,
+§2). `validate`, `build`, `start` and `run` take a workflow with a workflow action and
+check its children (dot.md §4); a run runs each invocation of one as a child run
+(§Runs that start runs). `start` records the result channel it picked for each async action with the run,
 and `step claim` returns it as `resultChannel`.
 When a later `spore` cannot act on a step the way the run recorded, it leaves the step
 untouched: `status` shows the step as `capability-missing` with what to restore, and
@@ -340,6 +342,25 @@ node in `RUNSPORE_RUN_ID` and `RUNSPORE_NODE_ID`, which the host gives every com
 a run has no parent. A `start` whose key names an existing run keeps the parent
 recorded first (store.md §2 `create_run`). Because a step's `spore` reaches the run's
 own database (§Project folder), parent and child share one.
+
+A step whose action is a workflow action (dot.md §4) starts its child run itself, with
+no `spore start`: the run ID is `child_<hex>`, the start key `<parent start
+key>/<node>/<visit>`, and the step waits until the child ends, then takes the arrow for
+how it ended (host.md §2, Child runs). The parent needs `child` meanwhile. A signal for
+the child goes to the child's run ID, which `status` of the parent shows as
+`step.childRun` and `continue` names in the commands it prints:
+
+```text
+$ spore continue run_8beb… --wait
+run run_8beb… at review waits for its child run child_e163…
+run child_e163… waits at decide for signal review
+  spore step show child_e163…
+  spore signal child_e163… review --outcome approved --data <json>
+  spore signal child_e163… review --outcome rejected
+```
+
+Cancelling the parent cancels the child; a child cancelled by anyone else ends the
+parent's step as a failure, `subworkflows.child-cancelled`.
 
 Every step of a child run gets the parent's run ID as `RUNSPORE_PARENT_RUN_ID`
 (host.md §3), so a child's last step tells its parent it is done with no input naming
@@ -388,7 +409,7 @@ An **unfinished run** is one that has not completed, failed or been cancelled
 | `working` | A worker has something to do: the run has not taken its first turn, it has an event not yet applied (a signal already sent to the node it waits at, for one), or it is `running` at a step a worker runs |
 | `driver` | It would be `working`, but its try is cut off (`status` shows `running.state` `cut-off`): a worker claimed it and nothing works it any more, so its result never comes. `spore continue <runId>` works the run: it runs the step again once the try's lease is out of the way (§Coming back after a kill) |
 | `signal` | It waits at an await-signal node, with no signal for it stored |
-| `child` | It waits as for `signal`, while a run it started has not ended: that run, or one below it, sends the signal, as a build's ticket run signals the build when it is done (§Runs that start runs). Nobody decides it; the runs below it say what they need |
+| `child` | It waits as for `signal`, while a run it started has not ended: that run, or one below it, sends the signal, as a build's ticket run signals the build when it is done (§Runs that start runs). **0.2:** or it is at a step whose action is a workflow action, held until the step's child run ends (host.md §2, Child runs). Nobody decides it; the runs below it say what they need |
 | `stuck` | It needs intervention: a stuck step, or an unsafe step whose outcome is unknown |
 | `external-ready` | It is at an external step nobody holds (§Steps outside the worker) |
 | `held` | It is at an async step that is held: an external step an actor holds, or an async command whose started work has not reported |
@@ -432,7 +453,7 @@ needs, or says exactly what a person must do. Without `<runId>`:
 | Unfinished runs | What it does | Exit |
 | --- | --- | --- |
 | none | Prints `nothing to continue` and the workflows of the project folder (`.spore/workflows/`, found by walking up), so a person sees what can be started. JSON: `{"runs": [], "workflows": [{"name", "folder"}]}` | 0 |
-| several | Changes nothing. Exits with `run.several`: the runs as `list --unfinished` lists them, and how to name one. JSON details: `{"db", "runs"}`, the rows of `list --unfinished` | 2 |
+| several | Changes nothing. Exits with `run.several`: the runs as `list --unfinished` lists them, and how to name one. JSON details: `{"db", "runs"}`, the rows of `list --unfinished`. **0.2:** a run whose parent is unfinished too is not counted, since continuing the parent works it | 2 |
 | one | Continues that run, as below | as below |
 
 With `<runId>`, or the one unfinished run, it:
@@ -471,7 +492,7 @@ With `<runId>`, or the one unfinished run, it:
    | failed | the error | 1 |
    | cancelled | the reason, when one was given | 7 |
    | waiting for a signal | the node and the signal, `spore step show <runId>`, and one `spore signal` per outcome the node routes, as `status` gives them | 3 |
-   | waiting on a run it started (`child`) | the node, the signal and the unfinished runs it started; then, for each unfinished run below it that is not itself waiting on a child, in `list`'s order, what that run needs as this table gives it, its commands among `commands`. It offers no `spore signal` to the run itself, as `temporal workflow describe` lists pending children instead of asking for their result | 3 |
+   | waiting on a run it started (`child`) | the node, the signal and the unfinished runs it started, or at a workflow step `run <runId> at <node> waits for its child run <childRunId>`; then, for each unfinished run below it that is not itself waiting on a child, in `list`'s order, what that run needs as this table gives it, its commands among `commands`. It offers no `spore signal` to the run itself, as `temporal workflow describe` lists pending children instead of asking for their result | 3 |
    | stuck, or an unknown outcome | the step and its kept error, and the three `spore resolve` forms, as `status` gives them | 4 |
    | quarantined while it worked | as in 1 | 5 |
    | at a ready external step | the step and its actor label, and `spore step claim <runId>`, with `--actor <label>` when it has one | 6 |
@@ -587,6 +608,20 @@ that ended otherwise, and `stops` one `{"invocationId", "attempt", "exit"}` per 
 that ran, `exit` null when it did not exit by itself. Text: `run <runId> cancelled
 (request ID <id>)` and a line per stop, or for a `duplicate` `run <runId> had already
 <status>; nothing changed` (`been cancelled` for a cancelled run).
+
+**0.3.** For a run of a 0.3 document the cancel is an event of the run, `run.cancelled`
+(kernel.md §5), not a store record (host.md §2, `cancel`): `spore cancel` appends it
+and takes the run's turns itself, claiming no step, so the kernel stops the open
+steps (their running commands are told to stop and their held steps' stops run, as
+above) and ends the run `cancelled` before `cancel` returns. A step whose action is
+`unsafe` is not interrupted: the run is `stopping` until it has reported, then ends
+`cancelled` with that step's result in `nodes`; while its result is unknown the run
+needs a person, and `resolve` ends it (kernel.md §7.4, Stop). `cancel` then prints
+`status: "stopping"` and the text `run <runId> is stopping: a step that must not be
+interrupted finishes first, then the run is cancelled`. The event is listed by
+`events` like any other, and the cancel record `status` and `events` show is read from
+it, `requestId` being `cancel/<id>`. Repeats, reused IDs and ended runs behave as
+above.
 
 `run`, `worker --until-parked` and `continue` working a run that is cancelled
 meanwhile stop once their in-flight attempts of it have stopped, print its `status`,
@@ -910,7 +945,10 @@ error code and the first line of its message; a node's outcome and the arrow the
 took (`took exhausted` when the outcome used up a loop limit), one line per node the
 run left in that transition; waiting at an await-signal node, with the signal's name;
 needs intervention, with the reason (a stuck step's error, or an unknown outcome);
-completed, at its complete node; failed, with the error that ended it; quarantined,
+completed, at its complete node; failed, with the error that ended it; **0.3:** a
+step stopped (`step <node> stopped, attempt <n> no longer needed`), stopping
+(`stopping: the run ends <end> once <node> has finished`) and cancelled
+(`cancelled: <reason>`), and a split's outcome once per branch it starts; quarantined,
 with its code and details; and paused, while the worker's disk is full (§A full disk):
 `paused: disk full (<free> free on <mount>)` for a run whose step it did not take,
 `paused at <node>: …` for a run whose try it set aside. Paused is told once per pause
@@ -928,8 +966,11 @@ With `--json` each line is one JSON object instead: `format`, `atMs`, `runId`,
 | `outcome` | `nodeId`, `outcome`, `arrow`, `to` |
 | `waiting` | `nodeId`, `signal` |
 | `needs-intervention` | `nodeId`, `reason` |
+| `step-stopped` | **0.3.** `nodeId`, `attempt`: the run stopped the step without waiting for its result, a branch the step where the branches meet no longer needs, or an open step of a run that ends |
+| `stopping` | **0.3.** `nodeId`, `end` (`failed` or `cancelled`): the run ends so once the step at `nodeId`, which must not be interrupted, has finished |
 | `completed` | `nodeId` (null when not known) |
 | `failed` | `nodeId` (null when not known), `error: {code, message}` |
+| `cancelled` | **0.3.** `reason` (null unless the event that ended the run was the cancel itself) |
 | `quarantined` | `code`, `details` |
 | `running-elsewhere` | `nodeId`, `attempt`, `worker`, `pid`, `forMs` (`pid` and `forMs` null when not known); printed once by `continue --wait` before it waits on a step another worker runs (§What a run needs) |
 | `paused` | `nodeId` (null when no try was set aside), `reason` |
@@ -1081,11 +1122,28 @@ JSON numbers. `status` output:
  "running": null,
  "slots": {"limit": 4, "held": []},
  "streaks": {"test": {"outcome": "red", "count": 2, "limit": 3}},
- "step": null, "result": null, "end": null, "quarantine": null, "cancel": null}
+ "step": null, "result": null, "outcome": null, "end": null, "quarantine": null, "cancel": null}
 ```
 
 **0.3:** `needs` is what the run needs, as `list` and `continue` show it (§What a run
 needs), null for a finished run.
+
+**0.3: several positions.** A run of a 0.3 document stands at one position per open
+branch of a split (kernel.md §3). `positions` lists them in position order, each
+`{"nodeId", "activationId", "visit", "from", "invocation", "waiting", "intervention",
+"running"}` and, inside a split, `"split"` (the split instance, `<node>/<visit>`) and
+`"branch"` (its first node). `from` is the arrow into that position, `null` at a
+step where branches meet, whose mappings read `from` as `null`; the one of
+`waiting`, `intervention` and `running` that fits the position is an object, as
+below, and the other two are null, whatever the run's status. `position`,
+`invocation`, `waiting`, `intervention` and `running` at the top describe the first
+position, so a run with one position reads as it always did; `positions` then has
+one entry. `pending` is `{"status", "error"}` while the run is `stopping`, the end it
+takes once its unsafe step has reported, else null. Text mode prints each position's
+block in turn (`position`, `invocation`, `process`, `waiting`, `needs`, `running`),
+the position line ending `, branch <branch> of <split>` inside a split, and
+`stopping   the run ends <status> once <node> has finished` while it stops. `list`
+shows a run at several nodes as `a, b`.
 
 `position.from` is the arrow the run took into its position: the node whose result
 routed there and the outcome it routed on, the same arrow a mapping reads as `from`
@@ -1097,6 +1155,11 @@ the complete or fail node the run reached, or the node named by the error that e
 it (`result.error.nodeId`): a step that failed with no `failed` arrow, or a node it
 could not enter or whose mapping did not resolve. `from` is `null` when a run ends at
 its start node.
+
+`outcome` is how a `completed` run ended: the `outcome` of the `complete` node it
+ended at, `ok` when that node names none (kernel.md §2, Endings). It is null for
+every other run. The text form shows an outcome other than `ok` as
+`outcome    <outcome>`, and `continue` says `run <id> completed at <node> with outcome <outcome>` when the outcome is not `ok`.
 
 The kernel's state holds no arrow. `status` finds both by replaying the run's consumed
 events through the kernel: for each transition that moved the run, it starts at the
@@ -1131,7 +1194,9 @@ here is recorded for `status`: it is read from the state, the package and the st
   error, null when it has none (an expired lease); its `details` carry the stream
   tails. `outcomes` are the action's, with the node's `outputSchemas`; `commands` are
   `spore resolve <runId> --retry`, one `--complete <o>` per outcome (with ` --output
-  <json>` when it has a schema) and `--fail <message>`.
+  <json>` when it has a schema) and `--fail <message>`. **0.3:** while the run holds
+  more than one invocation, each command names this one, `spore resolve <runId>
+  <invocationId> …`, since `resolve` without it would exit 2 (`run.several-invocations`).
 - `running`, at an activity: `{"nodeId", "actionId", "invocationId", "attempt",
   "maxAttempts", "claimed", "state", "worker", "pid", "queue", "cutOff", "sinceMs",
   "forMs"}`. `claimed`
@@ -1199,7 +1264,9 @@ the reason `cancel` was given (or null) and when the run was cancelled, a decima
 string of milliseconds. `position`, `invocation`, `streaks` and `nodes` stay as the run
 had them when it was cancelled; `waiting`, `intervention`, `running`, `step`, `result`
 and `end` are null. Text mode shows `cancelled  <time> UTC: <reason>`. `cancel` is null
-for every other run.
+for every other run. **0.3:** the kernel ends the run, so `position`, `invocation`
+and `positions` are gone (null and `[]`); `cancel` is read from the run's
+`run.cancelled` event, `at` being when it was accepted.
 
 **0.2:** a quarantined run keeps its kernel status in `status` and shows
 `quarantine: {"code", "details", "atMs", "commands"}`, `commands` being
@@ -1228,8 +1295,10 @@ record cleared; an attempt whose worker died keeps its record.
 **0.2:** `step` describes the async step the run is at (§Steps outside the
 worker), or a step this `spore` cannot act on (§Capabilities), or is null anywhere
 else: `{"kind", "actor", "state", "attempt", "holder", "deadlineMs", "leaseUntilMs",
-"missing", "candidate", "waits"}`. `kind` is the action's kind: `external`, or `command` for an async
-command. `actor` is the action's label or null. `state` is `ready` while nobody holds
+"missing", "candidate", "waits"}`, and (0.2) `"childRun"` for a workflow step. `kind` is the action's kind: `external`, `command` for an async
+command, or `workflow` for a step whose action is a workflow action, held until its
+child run ends; `childRun` is that child's run ID, and text mode shows it as
+`child      run <childRunId>`. `actor` is the action's label or null. `state` is `ready` while nobody holds
 an external step and `held` while a claimed attempt runs, or an async command's
 attempt is held; `holder` is the handle given with `--holder` or printed by the start
 command (or null), and the two times are those of the held attempt, null while ready.

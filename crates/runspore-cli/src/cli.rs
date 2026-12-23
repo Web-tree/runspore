@@ -1,7 +1,7 @@
 //! Argument parsing and the commands of spec/cli.md.
 
 use std::collections::hash_map::RandomState;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -839,23 +839,35 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
     let mut fixed = Vec::new();
     let mut messages = String::new();
     if options.fix {
-        let applied = checked.report.apply(Applicability::Safe);
-        for (path, content) in [
-            (runspore_build::DOT_FILE, &applied.dot),
-            (runspore_build::SETTINGS_FILE, &applied.settings),
-        ] {
-            if let Some(content) = content {
-                let target = folder.join(path);
-                std::fs::write(&target, content).map_err(|e| {
-                    Fail::internal("file.unwritable", format!("{}: {e}", target.display()))
-                })?;
+        // The root's files, then each child's, in its folder under the root's.
+        let reports = std::iter::once(&checked.report).chain(&checked.report.children);
+        let mut changed = false;
+        for report in reports {
+            let applied = report.apply(Applicability::Safe);
+            let dir = match report.within() {
+                Some(within) => folder.join(within),
+                None => folder.clone(),
+            };
+            for (path, content) in [
+                (runspore_build::DOT_FILE, &applied.dot),
+                (runspore_build::SETTINGS_FILE, &applied.settings),
+            ] {
+                if let Some(content) = content {
+                    let target = dir.join(path);
+                    std::fs::write(&target, content).map_err(|e| {
+                        Fail::internal("file.unwritable", format!("{}: {e}", target.display()))
+                    })?;
+                }
+            }
+            for (code, file, _) in &applied.changes {
+                fixed.push(json!({"code": code, "file": report.path_of(*file)}));
+            }
+            if !applied.changes.is_empty() {
+                messages.push_str(&applied.text(report));
+                changed = true;
             }
         }
-        for (code, file, _) in &applied.changes {
-            fixed.push(json!({"code": code, "file": checked.report.path_of(*file)}));
-        }
-        if !applied.changes.is_empty() {
-            messages.push_str(&applied.text(&checked.report));
+        if changed {
             checked = runspore_build::check(&folder, &machine).map_err(build_fail)?;
         }
     }
@@ -871,7 +883,7 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
     }
     if options.short {
         messages.push_str(&report.short());
-    } else if !report.diagnostics.is_empty() {
+    } else if !report.is_clean() {
         messages.push_str(&report.text(&short_command(&report)));
     }
     let text = if failed {
@@ -1622,13 +1634,29 @@ fn nothing_to_continue(cwd: &Path) -> Output {
 }
 
 /// The one unfinished run; `None` when there is none. Several are `run.several`, exit
-/// 2, listed as `list --unfinished` lists them, so that `command` is given one.
+/// 2, listed as `list --unfinished` lists them, so that `command` is given one. For
+/// `continue`, a run whose parent is unfinished is not counted: continuing the parent
+/// works it.
 async fn only_unfinished(
     engine: &Engine,
     db: &Path,
     command: &str,
 ) -> Result<Option<RunView>, Fail> {
-    let tree = unfinished(engine).await?;
+    let mut tree = unfinished(engine).await?;
+    // `continue` works a run with the runs below it, so a run whose parent is
+    // unfinished too is continued through its parent and not counted.
+    if command == "continue" {
+        let open: HashSet<String> = tree
+            .rows
+            .iter()
+            .map(|row| tree.runs[row.index].key.run.clone())
+            .collect();
+        let runs = &tree.runs;
+        tree.rows.retain(|row| {
+            let parent = runs[row.index].parent.as_ref();
+            !parent.is_some_and(|p| open.contains(&p.run_id))
+        });
+    }
     match tree.rows.len() {
         0 => Ok(None),
         1 => Ok(Some(tree.runs[tree.rows[0].index].clone())),
@@ -1662,7 +1690,8 @@ impl Shown {
             workflow: engine.workflow(view).await?,
             invocations: engine.list_invocations(&view.key).await?,
             needs: engine.needs(view, &runs).await?,
-            last_result: engine.last_result(view).await?,
+            last_results: engine.last_results(view).await?,
+            cancel: engine.cancel_record(view).await?,
             children: read_tree(engine, runs, Some(&view.key.run)).await?,
             slots: engine.held_slots(now).await?,
             slot_limit: engine.config().max_concurrent_activities,
@@ -1732,21 +1761,23 @@ async fn unfinished(engine: &Engine) -> Result<Tree, Fail> {
     Ok(tree)
 }
 
-/// The node an unfinished run is at and since when it has stood there; `None`s for a
-/// run that has finished or not yet taken its first turn.
+/// The node an unfinished run is at (0.3: its nodes, comma-separated, when it stands
+/// at several) and since when it has stood there; `None`s for a run that has finished
+/// or not yet taken its first turn.
 async fn whereabouts(
     engine: &Engine,
     view: &RunView,
 ) -> Result<(Option<String>, Option<u64>), Fail> {
-    let Some(position) = view
+    let nodes: Vec<String> = view
         .state()
         .filter(|s| !s.status.is_terminal() && !view.ended())
-        .and_then(|s| s.position)
-    else {
+        .map(|s| s.positions.into_iter().map(|p| p.node_id).collect())
+        .unwrap_or_default();
+    if nodes.is_empty() {
         return Ok((None, None));
-    };
+    }
     let since = engine.arrival(view).await?.since_ms;
-    Ok((Some(position.node_id), since))
+    Ok((Some(nodes.join(", ")), since))
 }
 
 fn now_ms() -> u64 {
@@ -1995,17 +2026,48 @@ fn claimed(claim: &StepClaim) -> Result<Output, Fail> {
     done(json, text)
 }
 
-/// The ID of the run's outstanding invocation, which `resolve` answers by default.
+/// The ID of the run's outstanding invocation, which `resolve` answers by default:
+/// the one that waits for a person, else the one that is out. With several (0.3),
+/// the one to resolve must be named.
 fn outstanding(view: &RunView) -> Result<String, Fail> {
-    view.state()
-        .and_then(|state| state.invocation)
-        .map(|invocation| invocation.invocation_id)
-        .ok_or_else(|| {
-            Fail::usage(
-                "run.no-invocation",
-                format!("run {} has no step to resolve", view.key.run),
-            )
-        })
+    let Some(state) = view.state() else {
+        return Err(no_invocation(view));
+    };
+    let mut parked: Vec<&str> = state
+        .parked()
+        .filter_map(|p| p.invocation.as_ref())
+        .map(|i| i.invocation_id.as_str())
+        .collect();
+    if parked.is_empty() {
+        parked = state
+            .invocations()
+            .map(|i| i.invocation_id.as_str())
+            .collect();
+    }
+    match parked.as_slice() {
+        [] => Err(no_invocation(view)),
+        [one] => Ok((*one).to_string()),
+        several => {
+            let mut fail = Fail::usage(
+                "run.several-invocations",
+                format!(
+                    "run {} has {} steps to resolve; name one: spore resolve {} <invocationId> ...",
+                    view.key.run,
+                    several.len(),
+                    view.key.run
+                ),
+            );
+            fail.details = Some(json!({"runId": view.key.run, "invocations": several}));
+            Err(fail)
+        }
+    }
+}
+
+fn no_invocation(view: &RunView) -> Fail {
+    Fail::usage(
+        "run.no-invocation",
+        format!("run {} has no step to resolve", view.key.run),
+    )
 }
 
 async fn existing(engine: &Engine, run: &str) -> Result<RunView, Fail> {
@@ -2057,12 +2119,13 @@ async fn events(engine: &Engine, run: &str) -> Result<Output, Fail> {
         .map(|r| view::event_text(r, happened(r), width))
         .collect();
     let json: Vec<Value> = records.iter().map(view::event_json).collect();
-    // A cancel is a store record, not an event: it comes after the events.
+    // A cancel of a 0.1 or 0.2 run is a store record, not an event: it comes after the
+    // events. A 0.3 run's cancel is one of its events, and is listed with them.
     let mut text = text.join("\n");
     if let Some(cancel) = &run_view.cancel {
         text += &format!("\n{}", view::cancel_line(cancel));
     }
-    let cancel = run_view.cancel.as_ref().map(
+    let cancel = engine.cancel_record(&run_view).await?.map(
         |c| json!({"reason": c.reason, "atMs": c.at_ms.to_string(), "requestId": c.request_id}),
     );
     done(

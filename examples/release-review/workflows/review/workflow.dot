@@ -1,0 +1,12 @@
+// The child: waits for a person's decision and ends with it.
+digraph "review" {
+  dialect = "runspore/0.2";
+  start   = "decide";
+
+  decide   [kind="await-signal"];
+  approved [kind="complete", outcome="approved"];
+  rejected [kind="complete", outcome="rejected"];
+
+  decide -> approved [on="approved"];
+  decide -> rejected [on="rejected"];
+}

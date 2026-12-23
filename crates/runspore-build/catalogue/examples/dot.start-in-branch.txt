@@ -1,0 +1,9 @@
+── First step inside a split ── dot.start-in-branch/workflow.dot:3  dot.start-in-branch
+workflow.dot starts the run at step "lint", which is inside the branches of a split or where they meet, and a run starts before any split.
+
+  3 │   start   = "lint";
+    │             ^^^^^^
+
+To fix: start at a step before the split.
+
+1 problem in release. Nothing was run.

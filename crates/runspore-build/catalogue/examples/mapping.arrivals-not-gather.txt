@@ -1,0 +1,9 @@
+── arrivals read where no branches meet ── mapping.arrivals-not-gather/settings.json:16  mapping.arrivals-not-gather
+Step "done" reads "arrivals", and it is not a step where the branches of a split meet.
+
+ 16 │     "done": {
+    │     ^^^^^^
+
+To fix: read "nodes" instead, or draw a group of steps before it so that their branches meet here.
+
+1 problem in release. Nothing was run.

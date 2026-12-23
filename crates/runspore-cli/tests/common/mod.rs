@@ -127,7 +127,10 @@ pub fn split(package: &Value) -> (String, Value) {
     for (id, node) in nodes {
         let node = node.as_object_mut().unwrap();
         let kind = node.remove("kind").unwrap();
-        dot += &format!("  \"{id}\" [kind={kind}];\n");
+        let outcome = node
+            .remove("outcome")
+            .map_or_else(String::new, |o| format!(", outcome={o}"));
+        dot += &format!("  \"{id}\" [kind={kind}{outcome}];\n");
         if let Some(Value::Object(outcomes)) = node.remove("outcomes") {
             for (on, to) in outcomes {
                 edges += &format!("  \"{id}\" -> {to} [on={}];\n", Value::String(on));

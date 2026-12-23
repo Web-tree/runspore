@@ -1,0 +1,15 @@
+digraph "release" {
+  dialect = "runspore/0.2";
+  start   = "build";
+
+  build   [label="Build the release"];
+  review  [label="Review it"];
+  notify  [label="Tell the team"];
+  publish [kind="complete"];
+  abandon [kind="fail"];
+
+  build -> review;
+  review -> notify [on="approved"];
+  notify -> publish;
+  review -> abandon [on="withdrawn"];
+}

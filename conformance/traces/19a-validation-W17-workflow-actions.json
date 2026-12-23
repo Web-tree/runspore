@@ -1,0 +1,130 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "validation-W17-workflow-actions",
+  "description": "W17: the workflow action review is idempotent, but its child holds the unsafe action post (W3 of the SWL subworkflows profile); the document is refused.",
+  "workflow": {
+    "format": "runspore.workflow/0.2",
+    "name": "release",
+    "start": "build",
+    "actions": {
+      "build": {
+        "kind": "command",
+        "argv": [
+          "make"
+        ],
+        "effect": "idempotent",
+        "retry": {
+          "maxAttempts": 3
+        }
+      },
+      "review": {
+        "kind": "workflow",
+        "workflow": "review",
+        "effect": "idempotent"
+      }
+    },
+    "nodes": {
+      "build": {
+        "kind": "activity",
+        "action": "build",
+        "outcomes": {
+          "ok": "review"
+        }
+      },
+      "review": {
+        "kind": "activity",
+        "action": "review",
+        "input": {
+          "pr": {
+            "$get": [
+              "nodes",
+              "build",
+              "output",
+              "pr"
+            ]
+          }
+        },
+        "outcomes": {
+          "approved": "publish",
+          "withdrawn": "abandon"
+        }
+      },
+      "publish": {
+        "kind": "complete"
+      },
+      "abandon": {
+        "kind": "fail",
+        "error": {
+          "code": "release.withdrawn",
+          "message": "The review was withdrawn."
+        }
+      }
+    },
+    "workflows": {
+      "review": {
+        "format": "runspore.workflow/0.2",
+        "name": "review",
+        "start": "post",
+        "outcomes": [
+          "approved",
+          "withdrawn"
+        ],
+        "nodes": {
+          "wait": {
+            "kind": "await-signal",
+            "signal": "review",
+            "outcomes": {
+              "approved": "approved",
+              "withdrawn": "withdrawn"
+            }
+          },
+          "approved": {
+            "kind": "complete",
+            "outcome": "approved"
+          },
+          "withdrawn": {
+            "kind": "complete",
+            "outcome": "withdrawn"
+          },
+          "post": {
+            "kind": "activity",
+            "action": "post",
+            "outcomes": {
+              "ok": "wait"
+            }
+          }
+        },
+        "actions": {
+          "post": {
+            "kind": "command",
+            "argv": [
+              "./post-review"
+            ],
+            "effect": "unsafe"
+          }
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {
+          "input": {},
+          "runId": "run_w17",
+          "tenant": "default"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "invalid-input",
+          "code": "workflow.invalid"
+        }
+      }
+    }
+  ]
+}

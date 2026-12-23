@@ -208,6 +208,26 @@ resolution applied (request ID req_a61cbd8ce8fb50db)
 `--complete ok` would carry on as if the deploy had worked, and `--fail <message>`
 would end the run as failed.
 
+## When a run has branches
+
+A workflow in the format `runspore.workflow/0.3` can split, as `plan -> {review lint}`
+does, and then the run stands at several steps at once. `status` gives each branch
+its own `position` line and says what that branch waits for:
+
+```text
+position   lint (lint/1, from plan on ok, branch lint of plan/1)
+waiting    for signal lint
+position   review (review/1, from plan on ok, branch review of plan/1)
+waiting    for signal approval
+```
+
+`--json` lists them in `positions`; the top-level `position`, `waiting` and
+`intervention` describe the first. A signal reaches the branch that waits for it.
+While more than one step is open, each `resolve` command `status` prints names its
+step, `spore resolve <run> <invocationId> --retry`, because a bare
+`spore resolve <run>` could mean either. `cancel` stops every branch; a step whose
+effect is `unsafe` finishes first, and the run is `stopping` until it has.
+
 ## Get told: `onIntervention`
 
 You saw the stuck deploy because you were watching. `onIntervention` tells you when

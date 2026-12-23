@@ -1,0 +1,29 @@
+{
+  "format": "runspore.workflow/0.2",
+  "inputSchema": {
+    "type": "object",
+    "required": ["version"],
+    "properties": { "version": { "type": "string" } }
+  },
+  "outcomes": ["approved", "rejected"],
+  "outputSchemas": {
+    "approved": {
+      "type": "object",
+      "required": ["by"],
+      "properties": { "by": { "type": "string" } }
+    }
+  },
+  "nodes": {
+    "decide": {
+      "signal": "review",
+      "outputSchemas": {
+        "approved": {
+          "type": "object",
+          "required": ["by"],
+          "properties": { "by": { "type": "string" } }
+        }
+      }
+    },
+    "approved": { "output": { "by": { "$get": ["nodes", "decide", "output", "by"] } } }
+  }
+}

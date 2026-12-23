@@ -1,0 +1,47 @@
+{
+  "format": "runspore.trace/0.1",
+  "name": "validation-W16-endings",
+  "description": "W16: outcomes lists expired, which no complete node ends with (S4 of the SWL subworkflows profile); the document is refused.",
+  "workflow": {
+    "format": "runspore.workflow/0.2",
+    "name": "review",
+    "nodes": {
+      "approved": {
+        "kind": "complete",
+        "outcome": "approved",
+        "output": {"reviewer": {"$get": ["from", "output", "reviewer"]}}
+      },
+      "wait": {
+        "kind": "await-signal",
+        "outcomes": {"approved": "approved", "withdrawn": "withdrawn"},
+        "signal": "review"
+      },
+      "withdrawn": {
+        "kind": "complete",
+        "outcome": "withdrawn",
+        "output": {"reason": {"$get": ["from", "output", "reason"]}}
+      }
+    },
+    "outcomes": ["approved", "withdrawn", "expired"],
+    "outputSchemas": {
+      "approved": {
+        "properties": {"reviewer": {"type": "string"}},
+        "required": ["reviewer"],
+        "type": "object"
+      }
+    },
+    "start": "wait"
+  },
+  "steps": [
+    {
+      "event": {
+        "eventId": "start",
+        "sequence": "1",
+        "acceptedAtMs": "1000",
+        "kind": "run.started",
+        "payload": {"input": {}, "runId": "run_w16", "tenant": "default"}
+      },
+      "expect": {"failure": {"kind": "invalid-input", "code": "workflow.invalid"}}
+    }
+  ]
+}

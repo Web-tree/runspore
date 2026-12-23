@@ -22,7 +22,7 @@ of the examples. With no explicit database selection, runs are stored under
 ```sh
 cargo build --release -p runspore
 export PATH="$PWD/target/release:$PATH"
-demo=$(mktemp -d) && cp -R examples/hello examples/review-loop examples/unsafe-deploy "$demo" && cd "$demo"
+demo=$(mktemp -d) && cp -R examples/hello examples/review-loop examples/unsafe-deploy examples/release-review "$demo" && cd "$demo"
 ```
 
 ## hello/
@@ -237,6 +237,26 @@ deployed inv_d05e1c780633ee634db3bb6504984c13
 
 The deploy ran once. Exit codes and the JSON output (`--json`) are listed in
 [spec/cli.md](../spec/cli.md).
+
+## release-review/
+
+A release that runs the workflow `review` as one of its steps. `review` lives in
+`release-review/workflows/review/` and waits for a person's decision. The parent's
+`review` step routes on how the child ended: `approved` goes on to `publish`,
+`rejected` fails the release. The child's output, who approved, reaches `publish`.
+
+```sh
+spore run release-review --key rr-1
+spore continue <runId> --wait
+spore signal <childRunId> review --outcome approved --data '{"by": "ana"}'
+spore continue <runId> --wait
+```
+
+The first two commands stop at the child: `continue` names the child run and prints
+the `spore signal` commands that answer it. The child's run ID starts with `child_`;
+`spore list` shows it under the parent. After the signal, the parent completes with
+`{"version": "1.2.0", "approvedBy": "ana"}`. `crates/runspore-cli/tests/child_runs.rs`
+runs this example end to end, with both endings.
 
 ## coding-loop/
 

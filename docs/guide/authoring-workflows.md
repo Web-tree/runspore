@@ -128,8 +128,10 @@ not its routing. Declare one arrow per outcome: `on="approved"` and
 `failed` is reserved for a step failure, and `exhausted` for a loop limit.
 
 The build checks that every node can be reached from the start and that an end can
-be reached from every node. There is no fork/join execution or native `workflow`
-node in the current runtime. A command can start child runs with `spore start`;
+be reached from every node. There is no fork/join execution in the current runtime.
+A step can name a child workflow as its action ([Use a workflow as a step](#use-a-workflow-as-a-step)):
+it runs as a child run, and the step waits for it. A command can also start child runs
+with `spore start`;
 [Watch a run](watch-a-run.md) demonstrates that pattern and its explicit signals.
 
 ## Run your own command
@@ -244,6 +246,75 @@ Another outcome resets the streak. Workflow-wide `maxVisitsPerNode` and
 The [Claude step guide](claude-step.md) shows a complete bounded implementation and
 test loop. That integration is optional; the same control flow works with other
 programs or [external actors](external-steps.md).
+
+## Use a workflow as a step
+
+A step can run another workflow, its **child**, as its action. Put the child in
+`workflows/<name>/` inside the parent's folder, with its own `workflow.dot` and
+`settings.json`, and name it from an action of kind `workflow`:
+
+```text
+release/
+  workflow.dot
+  settings.json
+  workflows/
+    review/
+      workflow.dot
+      settings.json
+```
+
+```json
+{
+  "actions": {
+    "review": { "kind": "workflow", "workflow": "review", "effect": "idempotent" }
+  }
+}
+```
+
+This is a **settings fragment**. The action has only `kind`, `workflow` and
+`effect`. Its outcomes are how the child can end: its `outcomes`, or `ok` when it
+lists none. Draw one arrow from the step for each:
+
+```dot
+review -> publish [on="approved"];
+review -> abandon [on="withdrawn"];
+```
+
+The step's `input` is the child's input; the step takes no `params`. A child that
+holds an `unsafe` action needs `"effect": "unsafe"` on the action that runs it. A
+child may run children of its own: they all live side by side in the top folder's
+`workflows/`, each named as its folder, and no workflow may run itself.
+
+`spore validate` and `spore build` check the parent and every child together, and
+report a child's problem at the child's own file. `spore validate release/workflows/review`
+checks one child by itself, in the closure of its parent. The artifact seals every
+child, with its instructions and assets.
+
+Each time a run enters the step, `spore` starts a **child run** of the child workflow
+and holds the step until the child ends. The child's ending is the step's outcome,
+and its output the step's output. `spore list` shows the child under its parent:
+
+```text
+run_3868208b74cfe495acd614d696028664      running             review            0s  r1
+  child_ece07e99e3f26940e05a1f716acd576a  waiting             decide            0s  r1/review/1  from review
+```
+
+The child is a run of its own, with its own ID:
+
+- a signal for it goes to the child's run ID. `spore continue <parent> --wait` follows
+  the parent into the child and prints the commands that move the child on;
+- a stuck child is resolved in the child;
+- cancelling the parent cancels the child. A child that someone else cancels ends the
+  step as a failure, `subworkflows.child-cancelled`, which the step's `failed` arrow
+  can take;
+- a child that fails ends the step as a failure with the child's error, tried once.
+- a step left stuck by its child is answered in the parent. `spore resolve <parent>
+  --retry` starts a new child for the step; the old one stays as it ended.
+
+The parent and every child always come from the same artifact, the one the run
+started from: changing the child's folder later changes nothing a started run sees.
+[examples/release-review](../../examples/release-review) is a complete parent and
+child.
 
 ## Validate before starting
 

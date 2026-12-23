@@ -1,4 +1,4 @@
-//! Every rule of the kernel's validation (spec/kernel.md §2, W01–W15) has a broken
+//! Every rule of the kernel's validation (spec/kernel.md §2, W01–W17) has a broken
 //! folder: the kernel refuses the package the folder would give, by that rule, and
 //! `spore validate` reports the build's own code instead, with no word of the
 //! kernel's.
@@ -17,7 +17,7 @@ fn examples() -> PathBuf {
 }
 
 /// Each rule, and a catalogue example that breaks it with the code spore gives.
-const RULES: [(&str, &str); 15] = [
+const RULES: [(&str, &str); 17] = [
     ("W01", "settings.wrong-format"),
     ("W02", "dot.bad-name"),
     ("W03", "dot.bad-step-name"),
@@ -33,6 +33,21 @@ const RULES: [(&str, &str); 15] = [
     ("W13", "node.schema-unknown-outcome"),
     ("W14", "dot.unreachable"),
     ("W15", "dot.no-way-out"),
+    ("W16", "workflow.unended-outcome"),
+    ("W17", "action.effect-weaker-than-child"),
+];
+
+/// Every other build code for a workflow's endings, and what the kernel or the host
+/// refuses its package by.
+const ENDINGS: [(&str, &str); 8] = [
+    ("workflow.no-outcomes", "W16"),
+    ("workflow.reserved-outcome", "W16"),
+    ("workflow.bad-outcome", "W16"),
+    ("workflow.repeated-outcome", "W16"),
+    ("workflow.undeclared-outcome", "W16"),
+    ("workflow.schema-unknown-outcome", "W16"),
+    ("workflow.schema-file-not-json", "W16"),
+    ("workflow.schema-outside-subset", "outputSchemas.approved:"),
 ];
 
 /// The kernel's (and the host's) refusal of a package, as its own words.
@@ -62,11 +77,12 @@ fn every_kernel_rule_is_the_builds_own_problem() {
             }
         }
         let mut checked = runspore_build::check(&folder, &Machine::examples()).unwrap();
-        checked.report.folder = code.to_string();
+        checked.report.set_folder(code);
         let draft = checked.draft.as_ref().expect("the folder reads");
         let refused = kernel(draft);
         assert!(
-            refused.contains(&format!("{rule}:")),
+            // `W08 route.target: …`: the rule, then the SWL code.
+            refused.contains(&format!("{rule} ")),
             "{rule}: the kernel does not refuse the package of {code} by it: {refused:?}"
         );
         let codes = checked.report.codes();
@@ -84,5 +100,44 @@ fn every_kernel_rule_is_the_builds_own_problem() {
             out.stderr
         );
         assert!(!out.stderr.contains(&format!("{rule}:")), "{}", out.stderr);
+    }
+}
+
+/// Every other build code for workflow actions and the closure, and the rule the
+/// kernel refuses its package by.
+const WORKFLOW_ACTIONS: [(&str, &str); 9] = [
+    ("action.unknown-workflow", "W17"),
+    ("action.workflow-member", "W17"),
+    ("workflow.cycle", "W17"),
+    ("node.params-for-workflow", "W17"),
+    ("workflow.child-name-mismatch", "W17"),
+    ("workflow.nested-workflows", "W17"),
+    ("workflow.unused-child", "W17"),
+    ("dot.missing-child-arrow", "W08"),
+    ("dot.unknown-child-outcome", "W08"),
+];
+
+#[test]
+fn every_workflow_action_code_is_a_package_the_kernel_refuses() {
+    for (code, rule) in WORKFLOW_ACTIONS {
+        let checked = runspore_build::check(&examples().join(code), &Machine::examples()).unwrap();
+        assert!(
+            checked.report.codes().contains(&code.to_string()),
+            "{code}: {:?}",
+            checked.report.codes()
+        );
+        let refused = kernel(checked.draft.as_ref().expect("the folder reads"));
+        // `W17 subworkflows.w1: …`: the rule, then the SWL code.
+        assert!(refused.contains(&format!("{rule} ")), "{code}: {refused:?}");
+    }
+}
+
+#[test]
+fn every_endings_code_is_a_package_the_kernel_refuses() {
+    for (code, refusal) in ENDINGS {
+        let checked = runspore_build::check(&examples().join(code), &Machine::examples()).unwrap();
+        assert_eq!(checked.report.codes(), [code.to_string()]);
+        let refused = kernel(checked.draft.as_ref().expect("the folder reads"));
+        assert!(refused.contains(refusal), "{code}: {refused:?}");
     }
 }

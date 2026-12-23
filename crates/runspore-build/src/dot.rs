@@ -10,9 +10,100 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+use runspore_types::model::{WORKFLOW_FORMAT_0_2, WORKFLOW_FORMAT_0_3};
+
 use crate::diagnostic::{Applicability, Arg, At, Diagnostic, Edit, Fix, Found, TextEdit};
 use crate::near::closest;
-use crate::{is_name, is_node_id, is_outcome, DIALECT};
+use crate::{is_name, is_node_id, is_outcome};
+
+/// A dialect of `workflow.dot`: which grammar and attributes the file uses, and
+/// which package format the build gives (spec/dot.md §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Dialect {
+    V0_2,
+    V0_3,
+}
+
+impl Dialect {
+    /// Every dialect this build reads, oldest first.
+    pub const ALL: [Dialect; 2] = [Dialect::V0_2, Dialect::V0_3];
+    /// The dialect a new workflow is written in.
+    pub const NEWEST: Dialect = Dialect::V0_3;
+
+    /// The `dialect` attribute's value.
+    pub fn text(self) -> &'static str {
+        match self {
+            Dialect::V0_2 => "runspore/0.2",
+            Dialect::V0_3 => "runspore/0.3",
+        }
+    }
+
+    /// The package format a folder of this dialect builds to, and the `format` its
+    /// `settings.json` must name.
+    pub fn format(self) -> &'static str {
+        match self {
+            Dialect::V0_2 => WORKFLOW_FORMAT_0_2,
+            Dialect::V0_3 => WORKFLOW_FORMAT_0_3,
+        }
+    }
+
+    pub fn of(text: &str) -> Option<Dialect> {
+        Self::ALL.into_iter().find(|d| d.text() == text)
+    }
+
+    pub fn for_format(format: &str) -> Option<Dialect> {
+        Self::ALL.into_iter().find(|d| d.format() == format)
+    }
+
+    /// Whether the dialect has splits: groups of steps beside an arrow, the step
+    /// attributes `need` and `losers`, the arrow attribute `optional` and the kind
+    /// `drop` (spec/dot.md §3, 0.3).
+    pub fn splits(self) -> bool {
+        self >= Dialect::V0_3
+    }
+
+    /// The node kinds the dialect has.
+    pub fn kinds(self) -> &'static [&'static str] {
+        if self.splits() {
+            &KINDS_0_3
+        } else {
+            &KINDS
+        }
+    }
+
+    /// The attributes with meaning the dialect has, each with where it belongs.
+    fn semantic(self) -> &'static [(&'static str, &'static str)] {
+        if self.splits() {
+            &SEMANTIC_0_3
+        } else {
+            &SEMANTIC
+        }
+    }
+}
+
+/// The texts of every dialect, for messages.
+pub fn dialects() -> Vec<&'static str> {
+    Dialect::ALL.iter().map(|d| d.text()).collect()
+}
+
+/// The attributes with meaning, each with where it belongs.
+const SEMANTIC: [(&str, &str); 5] = [
+    ("dialect", "the graph"),
+    ("start", "the graph"),
+    ("kind", "a step"),
+    ("outcome", "a complete step"),
+    ("on", "an arrow"),
+];
+const SEMANTIC_0_3: [(&str, &str); 8] = [
+    ("dialect", "the graph"),
+    ("start", "the graph"),
+    ("kind", "a step"),
+    ("outcome", "a complete step"),
+    ("need", "a step"),
+    ("losers", "a step"),
+    ("on", "an arrow"),
+    ("optional", "an arrow"),
+];
 
 /// Ignored so the file still renders; spec/dot.md §3 Render attributes.
 const RENDER: [&str; 25] = [
@@ -43,7 +134,15 @@ const RENDER: [&str; 25] = [
     "bgcolor",
 ];
 
+/// The node kinds of dialect 0.2.
 pub const KINDS: [&str; 4] = ["activity", "await-signal", "complete", "fail"];
+/// The node kinds of dialect 0.3: with `drop`, which ends a branch.
+pub const KINDS_0_3: [&str; 5] = ["activity", "await-signal", "complete", "fail", "drop"];
+
+/// Values `need` takes, as the fix for a wrong one says them.
+const NEED_TAKES: &str = "\"all\", \"any\" or a number";
+const LOSERS_TAKES: &str = "\"stop\" or \"wait\"";
+const OPTIONAL_TAKES: &str = "true or false";
 
 const MAX_NODES: usize = runspore_types::model::MAX_NODES;
 
@@ -64,7 +163,7 @@ impl Spot {
     }
 
     /// A text edit replacing this spot.
-    fn replace(self, text: impl Into<String>) -> Edit {
+    pub fn replace(self, text: impl Into<String>) -> Edit {
         let (end_line, end_col) = self.end.unwrap_or((self.line, self.col + self.len));
         Edit::Dot(TextEdit {
             line: self.line,
@@ -406,8 +505,10 @@ fn keyword(tok: &Tok, word: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// The `dialect` graph attribute, found before the full parse so that a missing or
-/// unknown dialect is the only problem reported (spec/dot.md §3).
-fn dialect(tokens: &[Token]) -> Result<(), Diagnostic> {
+/// unknown dialect is the only problem reported (spec/dot.md §3). `preferred` is the
+/// dialect a fix writes: the one `settings.json`'s format names, else the newest.
+/// Gives the dialect and the spot of its value.
+fn dialect(tokens: &[Token], preferred: Dialect) -> Result<(Dialect, Spot), Diagnostic> {
     let mut depth = 0usize;
     let mut graph_list = false;
     let mut bracket = 0usize;
@@ -434,11 +535,11 @@ fn dialect(tokens: &[Token]) -> Result<(), Diagnostic> {
             _ => {}
         }
     }
-    let quoted_dialect = Value::String(DIALECT.to_string()).to_string();
+    let quoted = |d: Dialect| Value::String(d.text().to_string()).to_string();
     match found {
         None => {
             let head = tokens.first().map_or(1, |t| t.spot.line);
-            let line = format!("dialect = {quoted_dialect};");
+            let line = format!("dialect = {};", quoted(preferred));
             let mut d = Diagnostic::new("dot.no-dialect", At::dot_line(head))
                 .arg("line", Arg::Code(line.clone()));
             if let Some(open) = tokens.iter().find(|t| t.tok == Tok::LBrace) {
@@ -457,12 +558,15 @@ fn dialect(tokens: &[Token]) -> Result<(), Diagnostic> {
         Some((v, spot)) if v == "runspore/0.1" => {
             Err(Diagnostic::new("dot.old-dialect", spot.at())
                 .arg("dialect", Arg::computed(v))
-                .fix(Fix::review(vec![spot.replace(quoted_dialect)])))
+                .fix(Fix::review(vec![spot.replace(quoted(Dialect::V0_2))])))
         }
-        Some((v, spot)) if v != DIALECT => Err(Diagnostic::new("dot.unknown-dialect", spot.at())
-            .arg("dialect", Arg::computed(v))
-            .fix(Fix::review(vec![spot.replace(quoted_dialect)]))),
-        Some(_) => Ok(()),
+        Some((v, spot)) => match Dialect::of(&v) {
+            Some(dialect) => Ok((dialect, spot)),
+            None => Err(Diagnostic::new("dot.unknown-dialect", spot.at())
+                .arg("dialect", Arg::computed(v))
+                .arg("dialects", Arg::computed(dialects()))
+                .fix(Fix::review(vec![spot.replace(quoted(preferred))]))),
+        },
     }
 }
 
@@ -478,12 +582,20 @@ struct Attr {
     value_spot: Spot,
 }
 
+/// One side of an arrow: a step, or a group of steps `{a b}` (0.3).
+struct Side {
+    /// The steps with their spots, each once, in the order written.
+    ids: Vec<(String, Spot)>,
+    /// The braces, when the side is a group.
+    group: Option<Spot>,
+}
+
 enum Stmt {
     GraphAttr(Attr),
     Defaults(&'static str, Vec<Attr>),
     Node(String, Spot, Vec<Attr>),
-    /// The IDs of a chain with their spots, and the shared attributes.
-    Edges(Vec<(String, Spot)>, Vec<Attr>),
+    /// The sides of a chain, and the shared attributes.
+    Edges(Vec<Side>, Vec<Attr>),
 }
 
 struct Parsed {
@@ -499,8 +611,13 @@ struct Parser {
     tokens: Vec<Token>,
     at: usize,
     end: Spot,
+    /// The dialect and the spot of its value: a group beside an arrow needs 0.3, and
+    /// the fix for one in an older dialect rewrites the value.
+    dialect: (Dialect, Spot),
     /// Attributes given again in the same `[...]` list, reported once the parse is done.
     repeated: Vec<Attr>,
+    /// Groups with fewer than two steps, reported once the parse is done.
+    small_groups: Vec<(Spot, Vec<(String, Spot)>)>,
 }
 
 fn syntax(found: Option<&Token>, end: Spot, expected: &str) -> Diagnostic {
@@ -611,7 +728,7 @@ impl Parser {
             .peek()
             .cloned()
             .ok_or_else(|| self.unexpected("a statement"))?;
-        if tok == Tok::LBrace || keyword(&tok, "subgraph") {
+        if keyword(&tok, "subgraph") {
             return Err(unsupported(spot, "subgraphs"));
         }
         for (word, what) in [("graph", "graph"), ("node", "node"), ("edge", "edge")] {
@@ -624,31 +741,54 @@ impl Parser {
         if keyword(&tok, "digraph") || keyword(&tok, "strict") {
             return Err(self.unexpected("a statement"));
         }
-        let first = self.id("a statement")?;
-        if self.peek() == Some(&Tok::Eq) {
-            self.at += 1;
-            let value_spot = self.spot();
-            let (value, _) = self.id("a value")?;
-            return Ok(Stmt::GraphAttr(Attr {
-                name: first.0,
-                value,
-                spot: first.1,
-                value_spot,
-            }));
-        }
-        self.no_port()?;
-        let mut ids = vec![first];
+        let first = if tok == Tok::LBrace {
+            // A group opens a statement only as the left side of an arrow, and only
+            // a dialect with splits has groups: elsewhere a bare brace is a subgraph.
+            if !self.dialect.0.splits() {
+                return Err(unsupported(spot, "subgraphs"));
+            }
+            let side = self.group()?;
+            if self.peek() != Some(&Tok::Arrow) {
+                return Err(unsupported(spot, "subgraphs"));
+            }
+            side
+        } else {
+            let first = self.id("a statement")?;
+            if self.peek() == Some(&Tok::Eq) {
+                self.at += 1;
+                let value_spot = self.spot();
+                let (value, _) = self.id("a value")?;
+                return Ok(Stmt::GraphAttr(Attr {
+                    name: first.0,
+                    value,
+                    spot: first.1,
+                    value_spot,
+                }));
+            }
+            self.no_port()?;
+            Side {
+                ids: vec![first],
+                group: None,
+            }
+        };
+        let mut sides = vec![first];
         loop {
             match self.peek() {
                 Some(Tok::Arrow) => {
                     self.at += 1;
-                    if matches!(self.peek(), Some(Tok::LBrace))
-                        || self.peek().is_some_and(|t| keyword(t, "subgraph"))
-                    {
+                    if self.peek().is_some_and(|t| keyword(t, "subgraph")) {
                         return Err(unsupported(self.spot(), "subgraphs"));
                     }
-                    ids.push(self.id("a node ID")?);
-                    self.no_port()?;
+                    if self.peek() == Some(&Tok::LBrace) {
+                        sides.push(self.group()?);
+                    } else {
+                        let id = self.id("a node ID")?;
+                        self.no_port()?;
+                        sides.push(Side {
+                            ids: vec![id],
+                            group: None,
+                        });
+                    }
                 }
                 Some(Tok::Undirected) => {
                     let spot = self.spot();
@@ -663,12 +803,86 @@ impl Parser {
         } else {
             Vec::new()
         };
-        if ids.len() == 1 {
-            let (id, spot) = ids.remove(0);
+        if sides.len() == 1 && sides[0].group.is_none() {
+            let (id, spot) = sides.remove(0).ids.remove(0);
             Ok(Stmt::Node(id, spot, attrs))
         } else {
-            Ok(Stmt::Edges(ids, attrs))
+            Ok(Stmt::Edges(sides, attrs))
         }
+    }
+
+    /// A group `{a b}` beside an arrow (spec/dot.md §2, 0.3): node IDs only, each once.
+    /// In an older dialect a group is `dot.group-dialect`; anything inside a group but
+    /// node IDs stays unsupported.
+    fn group(&mut self) -> Result<Side, Diagnostic> {
+        let open = self.spot();
+        let (dialect, dialect_spot) = self.dialect;
+        if !dialect.splits() {
+            let wanted = Dialect::NEWEST;
+            let edits = vec![
+                dialect_spot.replace(Value::String(wanted.text().to_string()).to_string()),
+                Edit::Set {
+                    at: "/format".to_string(),
+                    value: Value::String(wanted.format().to_string()),
+                },
+            ];
+            return Err(Diagnostic::new("dot.group-dialect", open.at())
+                .arg("dialect", Arg::computed(dialect.text()))
+                .arg("wanted", Arg::computed(wanted.text()))
+                .arg("format", Arg::computed(wanted.format()))
+                .fix(Fix::review(edits)));
+        }
+        self.at += 1;
+        let mut ids: Vec<(String, Spot)> = Vec::new();
+        let close = loop {
+            match self.peek() {
+                Some(Tok::RBrace) => {
+                    let close = self.spot();
+                    self.at += 1;
+                    break close;
+                }
+                Some(Tok::LBrace) => {
+                    return Err(unsupported(self.spot(), "a group inside a group"))
+                }
+                Some(Tok::LBracket) => {
+                    return Err(unsupported(self.spot(), "attributes inside a group"))
+                }
+                Some(Tok::Semi | Tok::Arrow | Tok::Undirected | Tok::Eq) => {
+                    return Err(unsupported(self.spot(), "statements inside a group"))
+                }
+                Some(t) if keyword(t, "subgraph") => {
+                    return Err(unsupported(self.spot(), "subgraphs"))
+                }
+                Some(Tok::Comma) => self.at += 1,
+                Some(Tok::Id(..)) => {
+                    let id = self.id("a node ID")?;
+                    self.no_port()?;
+                    if !ids.iter().any(|(other, _)| *other == id.0) {
+                        ids.push(id);
+                    }
+                }
+                Some(_) => return Err(self.unexpected("a node ID or \"}\"")),
+                None => return Err(unclosed(open, "the group", "}")),
+            }
+        };
+        let spot = if close.line == open.line {
+            Spot {
+                len: close.col + close.len - open.col,
+                ..open
+            }
+        } else {
+            Spot {
+                end: Some((close.line, close.col + close.len)),
+                ..open
+            }
+        };
+        if ids.len() < 2 {
+            self.small_groups.push((spot, ids.clone()));
+        }
+        Ok(Side {
+            ids,
+            group: Some(spot),
+        })
     }
 
     fn no_port(&self) -> Result<(), Diagnostic> {
@@ -732,15 +946,31 @@ impl Parser {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub kind: &'static str,
+    /// The `outcome` attribute, and where its value is: the outcome a complete step
+    /// ends with.
+    pub outcome: Option<(String, Spot)>,
     /// The node's first mention.
     pub spot: Spot,
     pub mentions: Vec<Spot>,
+    /// 0.3: the gather attribute `need` as written, with the spot of its value.
+    pub need: Option<(String, Spot)>,
+    /// 0.3: the gather attribute `losers` as written, with the spot of its value.
+    pub losers: Option<(String, Spot)>,
 }
 
 impl Node {
     /// The node's first mention, as a diagnostic's place.
     pub fn spot_at(&self) -> At {
         self.spot.at()
+    }
+
+    /// The node's `need`, as the package writes it: a number as a number.
+    pub fn need_value(&self) -> Option<Value> {
+        let (need, _) = self.need.as_ref()?;
+        Some(match need.parse::<u64>() {
+            Ok(n) => Value::from(n),
+            Err(_) => Value::String(need.clone()),
+        })
     }
 }
 
@@ -749,13 +979,24 @@ pub struct Edge {
     pub from: String,
     pub to: String,
     pub on: String,
-    /// From the source's ID to the end of the target's, when on one line.
+    /// From the source's ID to the end of the target's (or of its group), when on
+    /// one line.
     pub spot: Spot,
+    /// 0.3: the braces of the group the target was drawn in. The arrows of one group
+    /// from one source are one split, not repeated arrows.
+    pub split: Option<Spot>,
+    /// 0.3: `optional=true`, with the spot of the attribute.
+    pub optional: Option<Spot>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Graph {
+    pub dialect: Dialect,
     pub name: String,
+    /// Where the name is written; `None` when the graph has none.
+    pub name_spot: Option<Spot>,
+    /// The line of `digraph`.
+    pub head_line: usize,
     pub start: Option<(String, Spot)>,
     pub nodes: BTreeMap<String, Node>,
     /// Node IDs in the order of their first mention.
@@ -869,8 +1110,9 @@ fn sanitized(s: &str, allowed: impl Fn(char) -> bool, max: usize) -> String {
 }
 
 /// Parses `workflow.dot` and checks spec/dot.md §2, §3 and step 2 of §5. `folder` is
-/// the folder's name, offered as the graph's name when it has none.
-pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
+/// the folder's name, offered as the graph's name when it has none; `preferred` is
+/// the dialect a fix writes when the file names none or an unknown one.
+pub fn read(text: &str, folder: &str, preferred: Dialect, found: &mut Found) -> Read {
     let tokens = match lex(text) {
         Ok(tokens) => tokens,
         Err(d) => {
@@ -878,16 +1120,21 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
             return Read::Unreadable;
         }
     };
-    if let Err(d) = dialect(&tokens) {
-        found.push(d);
-        return Read::Stop;
-    }
+    let dialect = match dialect(&tokens, preferred) {
+        Ok(dialect) => dialect,
+        Err(d) => {
+            found.push(d);
+            return Read::Stop;
+        }
+    };
     let end = tokens.last().map_or(Spot::default(), |t| t.spot);
     let mut parser = Parser {
         tokens,
         at: 0,
         end: Spot { len: 1, ..end },
+        dialect,
         repeated: Vec::new(),
+        small_groups: Vec::new(),
     };
     let parsed = match parser.graph() {
         Ok(parsed) => parsed,
@@ -899,16 +1146,23 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
     let mut checker = Checker {
         text,
         found,
+        dialect: dialect.0,
         nodes: BTreeMap::new(),
         order: Vec::new(),
         kinds: BTreeMap::new(),
+        outcomes: BTreeMap::new(),
+        members: BTreeMap::new(),
         start: None,
-        dialect: None,
+        dialect_attr: None,
         unsure: BTreeSet::new(),
     };
+    let name_spot = parsed.name.as_ref().map(|(_, spot)| *spot);
     let name = checker.name(parsed.name, parsed.head, parsed.open, folder);
     for a in &parser.repeated {
         checker.repeated(a);
+    }
+    for (spot, ids) in &parser.small_groups {
+        checker.small_group(*spot, ids);
     }
     let mut edges = Vec::new();
     let mut last_line = parsed.open.line;
@@ -930,20 +1184,26 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
                 for a in attrs {
                     match a.name.as_str() {
                         "kind" => checker.kind(&id, &a),
+                        "outcome" => checker.outcome(&id, &a),
+                        "need" | "losers" if dialect.0.splits() => checker.member(&id, &a),
                         _ => checker.not_render(&a, "a step"),
                     }
                 }
             }
-            Stmt::Edges(ids, attrs) => {
-                for (id, spot) in &ids {
-                    checker.mention(id, *spot);
+            Stmt::Edges(sides, attrs) => {
+                for side in &sides {
+                    for (id, spot) in &side.ids {
+                        checker.mention(id, *spot);
+                    }
                 }
                 let mut on = None;
+                let mut optional = None;
                 for a in attrs {
                     match a.name.as_str() {
                         "on" => {
                             if a.value != "failed" && !is_outcome(&a.value) {
-                                if let Some((from, _)) = ids.first() {
+                                for (from, _) in sides.first().map(|s| &s.ids).into_iter().flatten()
+                                {
                                     checker.unsure.insert(from.clone());
                                 }
                                 checker.found.push(
@@ -953,26 +1213,41 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
                             }
                             on = Some(a.value);
                         }
+                        "optional" if dialect.0.splits() => match a.value.as_str() {
+                            "true" => optional = Some(a.spot),
+                            "false" => {}
+                            _ => checker.bad_value(&a, OPTIONAL_TAKES, "true"),
+                        },
                         _ => checker.not_render(&a, "an arrow"),
                     }
                 }
                 let on = on.unwrap_or_else(|| runspore_types::model::OUTCOME_OK.to_string());
-                for pair in ids.windows(2) {
-                    let (from, to) = (&pair[0], &pair[1]);
-                    let spot = if from.1.line == to.1.line {
-                        Spot {
-                            len: to.1.col + to.1.len - from.1.col,
-                            ..from.1
+                for pair in sides.windows(2) {
+                    let (left, right) = (&pair[0], &pair[1]);
+                    // The arrow's text ends with the target, or with its group.
+                    let end = right
+                        .group
+                        .unwrap_or_else(|| right.ids.last().map_or(Spot::default(), |(_, s)| *s));
+                    for (from, from_spot) in &left.ids {
+                        let spot = if from_spot.line == end.line && end.end.is_none() {
+                            Spot {
+                                len: end.col + end.len - from_spot.col,
+                                ..*from_spot
+                            }
+                        } else {
+                            *from_spot
+                        };
+                        for (to, _) in &right.ids {
+                            edges.push(Edge {
+                                from: from.clone(),
+                                to: to.clone(),
+                                on: on.clone(),
+                                spot,
+                                split: right.group,
+                                optional,
+                            });
                         }
-                    } else {
-                        from.1
-                    };
-                    edges.push(Edge {
-                        from: from.0.clone(),
-                        to: to.0.clone(),
-                        on: on.clone(),
-                        spot,
-                    });
+                    }
                 }
                 last_edge_line = Some(line);
             }
@@ -984,8 +1259,34 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
             node.kind = kind;
         }
     }
+    for (id, (outcome, spot)) in std::mem::take(&mut checker.outcomes) {
+        let Some(node) = nodes.get_mut(&id) else {
+            continue;
+        };
+        if node.kind == "complete" {
+            node.outcome = Some((outcome, spot));
+        } else if !checker.unsure.contains(&id) {
+            checker.found.push(
+                Diagnostic::new("dot.outcome-not-complete", spot.at().of_step(&id))
+                    .arg("outcome", Arg::computed(outcome))
+                    .arg("kind", Arg::computed(node.kind.to_string())),
+            );
+        }
+    }
+    for ((id, member), (value, _, spot)) in &checker.members {
+        if let Some(node) = nodes.get_mut(id) {
+            let given = Some((value.clone(), *spot));
+            match *member {
+                "need" => node.need = given,
+                _ => node.losers = given,
+            }
+        }
+    }
     let graph = Graph {
+        dialect: dialect.0,
         name,
+        name_spot,
+        head_line: parsed.head.line,
         start: checker.start.take(),
         nodes,
         order: std::mem::take(&mut checker.order),
@@ -1003,11 +1304,17 @@ pub fn read(text: &str, folder: &str, found: &mut Found) -> Read {
 struct Checker<'a> {
     text: &'a str,
     found: &'a mut Found,
+    dialect: Dialect,
     nodes: BTreeMap<String, Node>,
     order: Vec<String>,
     kinds: BTreeMap<String, (&'static str, usize)>,
+    /// Each step's `outcome` attribute and where its value is.
+    outcomes: BTreeMap<String, (String, Spot)>,
+    /// 0.3: each step's `need` and `losers`: the value, the line that set it, and
+    /// the spot of the value.
+    members: BTreeMap<(String, &'static str), (String, usize, Spot)>,
     start: Option<(String, Spot)>,
-    dialect: Option<Attr>,
+    dialect_attr: Option<Attr>,
     unsure: BTreeSet<String>,
 }
 
@@ -1081,19 +1388,89 @@ impl Checker<'_> {
             id.to_string(),
             Node {
                 kind: "activity",
+                outcome: None,
                 spot,
                 mentions: vec![spot],
+                need: None,
+                losers: None,
             },
+        );
+    }
+
+    /// A group with fewer than two steps: a group starts two or more branches.
+    fn small_group(&mut self, spot: Spot, ids: &[(String, Spot)]) {
+        let mut d = Diagnostic::new("dot.group-too-small", spot.at());
+        if let [(id, _)] = ids {
+            d = d.fix(
+                Fix::review(vec![spot.replace(id_text(id))]).arg("step", Arg::computed(id.clone())),
+            );
+        }
+        self.found.push(d);
+    }
+
+    /// 0.3: a step's `need` or `losers`. The value is checked here; whether the step
+    /// is a gather at all is checked once the graph is whole.
+    fn member(&mut self, id: &str, a: &Attr) {
+        let member: &'static str = if a.name == "need" { "need" } else { "losers" };
+        let (well_formed, takes, example) = match member {
+            "need" => (
+                matches!(a.value.as_str(), "all" | "any")
+                    || (a.value.parse::<u64>().is_ok() && !a.value.starts_with('0')),
+                NEED_TAKES,
+                "all",
+            ),
+            _ => (
+                matches!(a.value.as_str(), "stop" | "wait"),
+                LOSERS_TAKES,
+                "stop",
+            ),
+        };
+        if !well_formed {
+            self.unsure.insert(id.to_string());
+            self.bad_value(a, takes, example);
+            return;
+        }
+        let key = (id.to_string(), member);
+        if let Some((prev, prev_line, _)) = self.members.get(&key) {
+            if *prev != a.value {
+                self.unsure.insert(id.to_string());
+                self.found.push(
+                    Diagnostic::new("dot.attribute-conflict", a.value_spot.at().of_step(id))
+                        .arg("attribute", Arg::Code(member.to_string()))
+                        .arg("value", Arg::computed(a.value.clone()))
+                        .arg("other", Arg::computed(prev.clone()))
+                        .arg("line", Arg::computed(*prev_line)),
+                );
+            }
+            return;
+        }
+        self.members
+            .insert(key, (a.value.clone(), a.spot.line, a.value_spot));
+    }
+
+    /// An attribute with meaning whose value is none it takes.
+    fn bad_value(&mut self, a: &Attr, takes: &str, example: &str) {
+        let quoted = if example == "true" {
+            example.to_string()
+        } else {
+            Value::String(example.to_string()).to_string()
+        };
+        self.found.push(
+            Diagnostic::new("dot.bad-attribute-value", a.value_spot.at())
+                .arg("attribute", Arg::Code(a.name.clone()))
+                .arg("value", Arg::computed(a.value.clone()))
+                .arg("takes", Arg::Code(takes.to_string()))
+                .fix(Fix::review(vec![a.value_spot.replace(quoted)])),
         );
     }
 
     fn graph_attr(&mut self, a: Attr) {
         match a.name.as_str() {
             "dialect" => {
-                if self.dialect.is_some() {
+                if self.dialect_attr.is_some() {
                     self.repeated(&a);
                 } else {
-                    self.dialect = Some(a);
+                    self.dialect_attr = Some(a);
                 }
             }
             "start" => {
@@ -1120,12 +1497,11 @@ impl Checker<'_> {
         if RENDER.contains(&name) {
             return;
         }
-        let home = match name {
-            "dialect" | "start" => Some("the graph"),
-            "kind" => Some("a step"),
-            "on" => Some("an arrow"),
-            _ => None,
-        };
+        let semantic = self.dialect.semantic();
+        let home = semantic
+            .iter()
+            .find(|(attr, _)| *attr == name)
+            .map(|(_, home)| *home);
         let attribute = Arg::computed(name.to_string());
         let d = match home {
             Some(home) => Diagnostic::new("dot.misplaced-attribute", a.spot.at())
@@ -1136,7 +1512,7 @@ impl Checker<'_> {
                 let known = RENDER
                     .iter()
                     .copied()
-                    .chain(["kind", "on", "start", "dialect"]);
+                    .chain(semantic.iter().map(|(attr, _)| *attr));
                 match closest(name, known) {
                     Some(near) => Diagnostic::new("dot.attribute-typo", a.spot.at())
                         .arg("attribute", attribute)
@@ -1153,11 +1529,12 @@ impl Checker<'_> {
     }
 
     fn kind(&mut self, id: &str, a: &Attr) {
-        let Some(kind) = KINDS.iter().find(|k| **k == a.value) else {
+        let kinds = self.dialect.kinds();
+        let Some(kind) = kinds.iter().find(|k| **k == a.value) else {
             self.unsure.insert(id.to_string());
-            let near = closest(&a.value, KINDS);
+            let near = closest(&a.value, kinds.iter().copied());
             let mut ordered: Vec<&str> = near.into_iter().collect();
-            ordered.extend(KINDS.iter().filter(|k| Some(**k) != near));
+            ordered.extend(kinds.iter().filter(|k| Some(**k) != near));
             let fixes = ordered.iter().map(|k| {
                 Fix::choice(vec![a
                     .value_spot
@@ -1167,7 +1544,7 @@ impl Checker<'_> {
                 .arg("kind", Arg::computed(a.value.clone()))
                 .fixes(fixes);
             if let Some(first) = d.fixes.first_mut() {
-                first.args.push(("choices", Arg::computed(KINDS.to_vec())));
+                first.args.push(("choices", Arg::computed(kinds.to_vec())));
             }
             self.found.push(d);
             return;
@@ -1185,6 +1562,18 @@ impl Checker<'_> {
             }
         }
         self.kinds.insert(id.to_string(), (kind, a.spot.line));
+    }
+
+    /// A step's `outcome`; a second one that differs is a repeated attribute.
+    fn outcome(&mut self, id: &str, a: &Attr) {
+        match self.outcomes.get(id) {
+            Some((prev, _)) if *prev != a.value => self.repeated(a),
+            Some(_) => {}
+            None => {
+                self.outcomes
+                    .insert(id.to_string(), (a.value.clone(), a.value_spot));
+            }
+        }
     }
 
     /// The start: present, and a node of the graph; node IDs are well formed.
@@ -1224,7 +1613,7 @@ impl Checker<'_> {
                     })
                     .or_else(|| graph.order.first());
                 let mut d = Diagnostic::new("dot.no-start", At::dot_line(head.line));
-                if let (Some(guess), Some(dialect)) = (guess, &self.dialect) {
+                if let (Some(guess), Some(dialect)) = (guess, &self.dialect_attr) {
                     d = d.fix(
                         Fix::review(vec![self.start_line(dialect, guess, graph.close)])
                             .arg("start", Arg::computed(guess.clone())),
@@ -1291,14 +1680,15 @@ impl Checker<'_> {
         )
     }
 
-    /// No arrow leaves an end; no two arrows from one node share an outcome.
+    /// No arrow leaves an end; no two arrows from one node share an outcome. The
+    /// arrows of one group from one node are one split (0.3), so they share theirs.
     fn edges(&mut self, graph: &Graph) {
-        let mut seen: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+        let mut seen: BTreeMap<(&str, &str), Option<Spot>> = BTreeMap::new();
         for e in &graph.edges {
             let Some(from) = graph.nodes.get(&e.from) else {
                 continue;
             };
-            if matches!(from.kind, "complete" | "fail") {
+            if matches!(from.kind, "complete" | "fail" | "drop") {
                 self.found.push(
                     Diagnostic::new("dot.arrow-from-end", e.spot.at().of_step(&e.from))
                         .arg("kind", Arg::computed(from.kind.to_string()))
@@ -1306,11 +1696,15 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            if seen.insert((&e.from, &e.on), e.spot.line).is_some() {
-                self.found.push(
-                    Diagnostic::new("dot.repeated-arrow", e.spot.at().of_step(&e.from))
-                        .arg("outcome", Arg::computed(e.on.clone())),
-                );
+            match seen.insert((&e.from, &e.on), e.split) {
+                Some(group) if group.is_some() && group == e.split => {}
+                Some(_) => {
+                    self.found.push(
+                        Diagnostic::new("dot.repeated-arrow", e.spot.at().of_step(&e.from))
+                            .arg("outcome", Arg::computed(e.on.clone())),
+                    );
+                }
+                None => {}
             }
         }
     }

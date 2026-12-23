@@ -13,7 +13,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Jobs test `!= 'false'`, so a failure here runs everything; a skipped job passes a required check.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.changes.outputs.test }}
+      crates: ${{ steps.changes.outputs.crates }}
+      install: ${{ steps.changes.outputs.install }}
+      actionlint: ${{ steps.changes.outputs.actionlint }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: scripts/ci-changes.sh "$BASE" HEAD | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -25,6 +44,8 @@ jobs:
   # The crates `cargo install runspore` builds package and build on their own, without
   # the workspace (spec/release.md section 7).
   crates:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.crates != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -39,6 +60,8 @@ jobs:
           -p runspore-wasmtime -p runspore-host -p runspore-store-sqlite -p runspore
 
   actionlint:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.actionlint != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -47,6 +70,8 @@ jobs:
 
   # install.sh against signed archives on macOS too (spec/release.md section 9).
   install-macos:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.install != 'false' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
