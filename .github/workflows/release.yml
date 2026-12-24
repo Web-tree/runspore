@@ -65,7 +65,6 @@ jobs:
     if: >-
       ${{ !cancelled()
        && !(github.ref_type == 'tag' && github.actor == 'webtree-release[bot]')
-       && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--'))
        && needs.changes.outputs.build != 'false' }}
     strategy:
       matrix:
