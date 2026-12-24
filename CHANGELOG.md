@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.2](https://github.com/Web-tree/runspore/compare/v0.15.1...v0.15.2) (2026-12-24)
+
+
+### Performance Improvements
+
+* keep the compiled kernel between commands ([#416](https://github.com/Web-tree/runspore/issues/416)) ([622b18e](https://github.com/Web-tree/runspore/commit/622b18eb5790b1082b0a8630a23959a9acb59766))
+
 ## [0.15.1](https://github.com/Web-tree/runspore/compare/v0.15.0...v0.15.1) (2026-12-21)
 
 
