@@ -73,11 +73,47 @@ fn a_home_inside_the_checkout_keeps_no_kernel() {
     for marker in [".git", ".spore"] {
         let dir = dir();
         std::fs::create_dir_all(dir.file(marker)).unwrap();
-        for home in [PathBuf::from("home"), dir.file("home")] {
+        for home in [PathBuf::from("home"), dir.file("home"), dir.file(".spore")] {
             completes(&dir, &home);
-            assert!(!dir.file("home/compiled").exists(), "{marker} {home:?}");
+            let kept = dir.path.join(&home).join("compiled");
+            assert!(!kept.exists(), "{marker} {home:?}");
         }
     }
+}
+
+/// `spore` with no `SPORE_HOME`, for the user whose home folder is `user`.
+fn completes_at_home(dir: &Dir, cwd: &Path, user: &Path) {
+    let flow = dir.file("flow");
+    let mut cmd = dir.cmd(&["--json", "run", flow.to_str().unwrap()]);
+    cmd.current_dir(cwd)
+        .env_remove("SPORE_HOME")
+        .env("HOME", user);
+    let out = run(cmd);
+    assert_eq!(out.code(), Some(0), "{}", out.stderr);
+}
+
+#[test]
+fn the_default_home_keeps_the_kernel_unless_it_leads_into_the_checkout() {
+    let dir = dir();
+    let (user, checkout) = (dir.file("user"), dir.file("user/checkout"));
+    std::fs::create_dir_all(checkout.join(".git")).unwrap();
+    std::fs::create_dir_all(checkout.join("spore")).unwrap();
+
+    std::os::unix::fs::symlink(checkout.join("spore"), user.join(".spore")).unwrap();
+    completes_at_home(&dir, &checkout, &user);
+    assert!(!checkout.join("spore/compiled").exists());
+
+    std::fs::remove_file(user.join(".spore")).unwrap();
+    std::fs::create_dir(user.join(".spore")).unwrap();
+    for cwd in [&user, &checkout] {
+        completes_at_home(&dir, cwd, &user);
+        assert_eq!(kernels(&user.join(".spore")).len(), 1, "{cwd:?}");
+        std::fs::remove_dir_all(user.join(".spore/compiled")).unwrap();
+    }
+
+    std::fs::create_dir(user.join(".git")).unwrap();
+    completes_at_home(&dir, &user, &user);
+    assert!(!user.join(".spore/compiled").exists());
 }
 
 #[test]

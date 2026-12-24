@@ -105,41 +105,34 @@ fn shared(cwd: &Path) -> Result<PathBuf, Fail> {
 
 /// `$SPORE_HOME`, else `~/.spore`; none without a home folder.
 fn home(cwd: &Path) -> Option<PathBuf> {
-    match given_home() {
-        Some(home) => Some(absolute(cwd, &home)),
-        None => default_home(),
+    match std::env::var_os("SPORE_HOME").filter(|home| !home.is_empty()) {
+        Some(home) => Some(absolute(cwd, Path::new(&home))),
+        None => std::env::home_dir()
+            .filter(|home| !home.as_os_str().is_empty())
+            .map(|home| home.join(FOLDER)),
     }
 }
 
-fn given_home() -> Option<PathBuf> {
-    std::env::var_os("SPORE_HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-}
-
-fn default_home() -> Option<PathBuf> {
-    std::env::home_dir()
-        .filter(|home| !home.as_os_str().is_empty())
-        .map(|home| home.join(FOLDER))
-}
-
 /// `$SPORE_HOME/compiled`, where the compiled kernel is kept between commands. It holds
-/// native code, which a repository could commit: none for a `$SPORE_HOME` that is
-/// relative or inside the checkout `cwd` is in.
+/// native code, which a repository could commit: none for a home that is relative or
+/// inside a checkout `cwd` is in.
 pub fn compiled(cwd: &Path) -> Option<PathBuf> {
-    let default = default_home();
-    let home = match given_home() {
-        Some(home) if Some(&home) != default.as_ref() => home,
-        _ => return default.map(|home| home.join("compiled")),
-    };
+    let given = std::env::var_os("SPORE_HOME").filter(|home| !home.is_empty());
+    if given.is_some_and(|home| Path::new(&home).is_relative()) {
+        return None;
+    }
+    let home = home(cwd)?;
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let (cwd, at) = (real(cwd), real(&home));
+    // `~/.spore` does not make `~` a project.
+    let user = std::env::home_dir().map(|dir| real(&dir));
+    let project = find(&cwd).filter(|root| Some(*root) != user.as_deref());
     let in_checkout = cwd
         .ancestors()
         .filter(|dir| dir.join(".git").exists())
-        .chain(find(&cwd))
+        .chain(project)
         .any(|root| at.starts_with(root));
-    (home.is_absolute() && !in_checkout).then(|| home.join("compiled"))
+    (!in_checkout).then(|| home.join("compiled"))
 }
 
 /// The key of the repository `dir` belongs to, as a relative path: its `origin`
