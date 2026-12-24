@@ -41,6 +41,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9
+      - run: cargo test --workspace --locked --no-run
+      - run: cargo test --workspace --locked
+      - run: cargo nextest run --workspace --locked --no-fail-fast
+      - run: cargo test --workspace --locked
       # `cargo test` runs one test binary at a time; nextest fills the cores across all of them.
       - run: cargo nextest run --workspace --locked --no-fail-fast
       # nextest does not run doctests.
