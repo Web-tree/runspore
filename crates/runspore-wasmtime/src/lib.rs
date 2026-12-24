@@ -13,12 +13,16 @@ mod convert;
 
 pub use artifact::{load_artifact, ArtifactReader};
 
+use std::path::Path;
+
 use runspore_types::digest;
 use runspore_types::reducer::{
     Decision, Descriptor, Failure, FailureKind, Reducer, TransitionRequest,
 };
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, WasmBacktraceDetails};
+use wasmtime::{
+    Cache, CacheConfig, Config, Engine, ResourceLimiter, Store, Trap, WasmBacktraceDetails,
+};
 
 wasmtime::component::bindgen!({
     path: "wit/machine",
@@ -70,9 +74,26 @@ impl WasmtimeReducer {
         Self::from_component(COMPONENT, Guards::default())
     }
 
+    /// [`WasmtimeReducer::new`], with the compiled kernel kept in `dir` for the next
+    /// process. Wasmtime names an entry by the component's bytes, the settings and its
+    /// own version, so another kernel never gets it. Whoever can write `dir` can run
+    /// code here: it must belong to the user. A `dir` that cannot be used costs a
+    /// compilation, never an error.
+    pub fn cached(dir: &Path) -> wasmtime::Result<Self> {
+        let mut cache = CacheConfig::new();
+        cache.with_directory(dir);
+        let mut config = deterministic_config();
+        config.cache(Cache::new(cache).ok());
+        Self::compile(&config, COMPONENT, Guards::default())
+    }
+
     /// Compiles `component_bytes` once and calls its `describe` export, which is cached.
     pub fn from_component(component_bytes: &[u8], guards: Guards) -> wasmtime::Result<Self> {
-        let engine = Engine::new(&deterministic_config())?;
+        Self::compile(&deterministic_config(), component_bytes, guards)
+    }
+
+    fn compile(config: &Config, component_bytes: &[u8], guards: Guards) -> wasmtime::Result<Self> {
+        let engine = Engine::new(config)?;
         let component = Component::new(&engine, component_bytes)?;
         let linker = Linker::<Bounds>::new(&engine);
         let pre = MachinePre::new(linker.instantiate_pre(&component)?)?;
