@@ -432,7 +432,7 @@ impl Inner {
             return;
         };
         let output = checked(output, |outcome| {
-            held.package.schema(&held.node_id, outcome).cloned()
+            held.package.schema(&held.node_id, outcome)
         });
         let _ = self.report_held(&held, output).await;
     }

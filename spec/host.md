@@ -661,8 +661,11 @@ its parent gives it.
 invocationId, attempt)`, `child_<32 lowercase hex>`. Attempt 1 is named by the run
 and the invocation alone, as SWL §6 says, so one invocation's try always names one
 child. A later attempt exists only when a person retries the step (`resolve` with
-`retry`, since the attempt cap is 1); its child is a new one, whose ID also takes the
-attempt number. Its start key is the parent's start key and the step's activation,
+`retry`, since the attempt cap is 1). It attaches to the child of the attempt before it
+while that child has not ended, for example when it is `stopping` after
+`abandon_step`, so two children of one invocation never work at once. Once that child
+has ended, the later attempt starts a new one, whose ID also takes the attempt number.
+A child's start key is the parent's start key and the step's activation,
 `<parent start key>/<node>/<visit>`, with `.<attempt>` after it for a later attempt.
 The holder handle `{"childRun": …}` records which child an attempt started, and every
 later step that needs the child (settling, cancelling, `async_step`) reads it there. It records the parent as `{runId, nodeId}` (store.md §2
@@ -711,13 +714,15 @@ child's start fences the attempt out first; the child is then cancelled at once.
 | Its state cannot be read: another run holds its ID, a package or parent that differs, no result | `unknown`, `subworkflows.child-unreachable`, details `{childRun}` |
 
 A success is checked against the step's `outputSchemas` like any result (§2, One
-attempt). A child the checks of `start` refuse is a `failure`, not retryable, with the
+attempt). For an outcome the step declares no schema for, the child's own applies: it
+is part of the contract the action takes from its child, so `describe_step` shows it
+and a person's `complete` resolution must fit it too. A child the checks of `start` refuse is a `failure`, not retryable, with the
 refusal's code: the same input would be refused again. An `unknown` result goes to
 the kernel as any other: an `unsafe` step waits for a person, and with one attempt a
 repeatable step is out of attempts (kernel.md §7.3). A `resolve` of it is recorded in
 the parent alone; it does not change, end or replace the child. A `resolve` retry is a new
-attempt of the same invocation, and starts a new child for it (Identity, above); the
-child of the earlier attempt is left as it ended.
+attempt of the same invocation: it attaches to the earlier child, or starts a new one
+once that has ended (Identity, above). The earlier child is left as it ended.
 
 Settling happens right after the child's last turn commits (`tick`, Coordinate), in
 the sweep, and in `probe_step`, so a worker that dies between the child's end and the

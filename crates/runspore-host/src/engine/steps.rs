@@ -467,6 +467,7 @@ impl Engine {
             .await?
             .arrow_into(&position.activation_id)
             .cloned();
+        let output_schemas = Value::Object(package.schemas(&position.node_id));
         Ok(Some(StepDescription {
             key: view.key.clone(),
             node_id: position.node_id,
@@ -475,10 +476,7 @@ impl Engine {
             action_id,
             signal,
             outcomes,
-            output_schemas: node
-                .get("outputSchemas")
-                .cloned()
-                .unwrap_or_else(|| json!({})),
+            output_schemas,
             files: files.as_ref().map(|f| f.dir.clone()),
             instructions: files.and_then(|f| f.instructions),
             from,

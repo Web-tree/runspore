@@ -151,7 +151,7 @@ impl Inner {
         else {
             return Ok(Dispatched::Not);
         };
-        let child = ids::child_run(&key.tenant, &key.run, &invocation_id, number);
+        let child = Inner::child_for(this, &key, &invocation_id, number).await?;
         let handle = canonical::to_vec(&holder(&child))
             .map_err(|e| HostError::invalid(e.code(), e.to_string()))?;
         let request = ClaimAttempt {
@@ -208,6 +208,32 @@ impl Inner {
         Ok(Dispatched::Started)
     }
 
+    /// The child run attempt `number` of an invocation is for. A later attempt, which a
+    /// person's retry makes, attaches to the child of the attempt before it while that
+    /// child has not ended, so two children of one invocation never work at once; once
+    /// it has ended, the attempt names a new child.
+    async fn child_for(
+        this: &Arc<Self>,
+        key: &RunKey,
+        invocation_id: &str,
+        number: u32,
+    ) -> Result<String, HostError> {
+        let named = |attempt| ids::child_run(&key.tenant, &key.run, invocation_id, attempt);
+        // The latest child started: an attempt that attached to one started none.
+        for earlier in (1..number).rev().map(named) {
+            let child_key = RunKey::new(&key.tenant, &earlier);
+            let Some(child) = retry(false, || this.store.get_run(&child_key)).await? else {
+                continue;
+            };
+            let ours = child.parent.as_ref().is_some_and(|p| p.run_id == key.run);
+            if ours && !child.ended() {
+                return Ok(earlier);
+            }
+            break;
+        }
+        Ok(named(number))
+    }
+
     /// Looks after the held attempt of `invocation`, a workflow action's: starts its
     /// child run if it does not exist yet, and once the child has ended, finishes the
     /// attempt with the child's result. Nothing for any other invocation.
@@ -231,7 +257,7 @@ impl Inner {
             Attached::Ended(output) => output,
         };
         let output = checked(output, |outcome| {
-            package.schema(&invocation.node_id, outcome).cloned()
+            package.schema(&invocation.node_id, outcome)
         });
         let Some(result) = super::activity_result(output, &attempt, invocation.attempt_number)
         else {
@@ -502,18 +528,22 @@ impl Inner {
         commands: &'a [Command],
     ) -> Boxed<'a, ()> {
         Box::pin(async move {
-            for command in commands {
-                if command.kind != command_kind::ACTIVITY_CANCEL {
-                    continue;
-                }
-                if let Ok(cancel) = serde_json::from_slice::<CancelActivity>(&command.payload) {
-                    let child = ids::child_run(
-                        &key.tenant,
-                        &key.run,
-                        &cancel.invocation_id,
-                        cancel.attempt,
-                    );
-                    let _ = Inner::cancel_child_of(this, key, &cancel.invocation_id, &child).await;
+            let cancelled: BTreeSet<String> = commands
+                .iter()
+                .filter(|command| command.kind == command_kind::ACTIVITY_CANCEL)
+                .filter_map(|command| serde_json::from_slice(&command.payload).ok())
+                .map(|cancel: CancelActivity| cancel.invocation_id)
+                .collect();
+            if !cancelled.is_empty() {
+                let invocations = retry(false, || this.store.list_invocations(key)).await;
+                for invocation in invocations.iter().flatten() {
+                    let id = &invocation.invocation_id;
+                    if !cancelled.contains(id) {
+                        continue;
+                    }
+                    if let Some(child) = child_of(invocation.holder.as_deref()) {
+                        let _ = Inner::cancel_child_of(this, key, id, &child).await;
+                    }
                 }
             }
             // `RunStatus::parse` reads no 0.3 status, so the ended ones are named here.

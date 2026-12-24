@@ -110,6 +110,11 @@ fn the_example_routes_on_two_endings_of_its_child() {
         json!(["approved", "rejected"]),
         "the step ends as its child does: {shown}"
     );
+    assert_eq!(
+        shown["outputSchemas"]["approved"]["required"],
+        json!(["by"]),
+        "with its child's schemas: {shown}"
+    );
     let out = spore(
         &dir,
         None,
@@ -284,6 +289,11 @@ fn a_retry_of_a_stuck_step_starts_a_new_child() {
     assert_eq!(out.code(), Some(0), "{}", out.stderr);
     let out = spore(&dir, None, &["continue", &run, "--wait", "--exit-status"]);
     assert_eq!(out.code(), Some(4), "stuck: {}{}", out.stdout, out.stderr);
+    // A person's answer must fit the child's schema for the outcome.
+    let misfit = ["resolve", &run, "--complete", "approved", "--output", "{}"];
+    let out = spore(&dir, None, &misfit);
+    assert_eq!(out.code(), Some(2), "{}{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("output.invalid"), "{}", out.stdout);
     let out = spore(&dir, None, &["resolve", &run, "--retry"]);
     assert_eq!(out.code(), Some(0), "{}", out.stderr);
     let out = spore(&dir, None, &["continue", &run, "--wait"]);
