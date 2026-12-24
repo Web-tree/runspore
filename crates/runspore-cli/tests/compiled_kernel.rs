@@ -67,6 +67,19 @@ fn a_command_keeps_the_compiled_kernel_and_a_broken_one_is_compiled_again() {
     assert!(std::fs::read(&kept[0]).unwrap().len() > good.len() / 2);
 }
 
+/// The folder holds native code, and a repository can commit anything inside itself.
+#[test]
+fn a_home_inside_the_checkout_keeps_no_kernel() {
+    for marker in [".git", ".spore"] {
+        let dir = dir();
+        std::fs::create_dir_all(dir.file(marker)).unwrap();
+        for home in [PathBuf::from("home"), dir.file("home")] {
+            completes(&dir, &home);
+            assert!(!dir.file("home/compiled").exists(), "{marker} {home:?}");
+        }
+    }
+}
+
 #[test]
 fn a_home_that_cannot_hold_the_kernel_does_not_stop_a_run() {
     let dir = dir();

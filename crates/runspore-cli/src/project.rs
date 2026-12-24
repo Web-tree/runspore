@@ -105,17 +105,41 @@ fn shared(cwd: &Path) -> Result<PathBuf, Fail> {
 
 /// `$SPORE_HOME`, else `~/.spore`; none without a home folder.
 fn home(cwd: &Path) -> Option<PathBuf> {
-    match std::env::var_os("SPORE_HOME").filter(|home| !home.is_empty()) {
-        Some(home) => Some(absolute(cwd, Path::new(&home))),
-        None => std::env::home_dir()
-            .filter(|home| !home.as_os_str().is_empty())
-            .map(|home| home.join(FOLDER)),
+    match given_home() {
+        Some(home) => Some(absolute(cwd, &home)),
+        None => default_home(),
     }
 }
 
-/// `$SPORE_HOME/compiled`, where the compiled kernel is kept between commands.
+fn given_home() -> Option<PathBuf> {
+    std::env::var_os("SPORE_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
+fn default_home() -> Option<PathBuf> {
+    std::env::home_dir()
+        .filter(|home| !home.as_os_str().is_empty())
+        .map(|home| home.join(FOLDER))
+}
+
+/// `$SPORE_HOME/compiled`, where the compiled kernel is kept between commands. It holds
+/// native code, which a repository could commit: none for a `$SPORE_HOME` that is
+/// relative or inside the checkout `cwd` is in.
 pub fn compiled(cwd: &Path) -> Option<PathBuf> {
-    home(cwd).map(|home| home.join("compiled"))
+    let default = default_home();
+    let home = match given_home() {
+        Some(home) if Some(&home) != default.as_ref() => home,
+        _ => return default.map(|home| home.join("compiled")),
+    };
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let (cwd, at) = (real(cwd), real(&home));
+    let in_checkout = cwd
+        .ancestors()
+        .filter(|dir| dir.join(".git").exists())
+        .chain(find(&cwd))
+        .any(|root| at.starts_with(root));
+    (home.is_absolute() && !in_checkout).then(|| home.join("compiled"))
 }
 
 /// The key of the repository `dir` belongs to, as a relative path: its `origin`

@@ -77,7 +77,7 @@ impl WasmtimeReducer {
     /// [`WasmtimeReducer::new`], with the compiled kernel kept in `dir` for the next
     /// process. Wasmtime names an entry by the component's bytes, the settings and its
     /// own version, so another kernel never gets it. Whoever can write `dir` can run
-    /// code here: it must belong to the user. A `dir` that cannot be used costs a
+    /// code here: it must belong to the user and never come from a repository. A `dir` that cannot be used costs a
     /// compilation, never an error.
     pub fn cached(dir: &Path) -> wasmtime::Result<Self> {
         let mut cache = CacheConfig::new();
