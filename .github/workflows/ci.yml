@@ -38,7 +38,13 @@ jobs:
       - uses: actions/checkout@v7
       # rust-toolchain.toml pins the version, components and targets; rustup installs them on first cargo call.
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9
+      # `cargo test` runs one test binary at a time; nextest fills the cores across all of them.
+      - run: cargo nextest run --workspace --locked --no-fail-fast
+      # nextest does not run doctests.
+      - run: cargo test --workspace --doc --locked
       - run: shellcheck install.sh scripts/*.sh
 
   # The crates `cargo install runspore` builds package and build on their own, without
