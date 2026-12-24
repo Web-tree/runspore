@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.3](https://github.com/Web-tree/runspore/compare/v0.15.2...v0.15.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* a retried workflow step waits for its live child; SWL subworkflows evidence ([#421](https://github.com/Web-tree/runspore/issues/421)) ([68d9739](https://github.com/Web-tree/runspore/commit/68d9739819b76e18ee25e8dd255ec7a7bcb3b97b))
+
 ## [0.15.2](https://github.com/Web-tree/runspore/compare/v0.15.1...v0.15.2) (2026-12-24)
 
 
