@@ -1,0 +1,21 @@
+{
+  "fixture": "dot",
+  "title": "A workflow action naming a workflow the frontend has no source for is rejected",
+  "spec": "subworkflows §4, §7",
+  "profiles": ["core", "subworkflows"],
+  "source": "digraph \"release\" {\n  start = \"build\";\n  build -> review;\n  review -> publish [on=\"approved\"];\n  review -> abandon [on=\"withdrawn\"];\n  publish [kind=\"complete\"];\n  abandon [kind=\"fail\"];\n}\n",
+  "settings": {
+    "requires": ["core", "subworkflows"],
+    "actions": {
+      "build": {"effect": "idempotent", "outcomes": ["ok"]},
+      "review": {"workflow": "review", "effect": "idempotent"}
+    },
+    "nodes": {
+      "build": {"action": "build"},
+      "review": {"action": "review", "input": {"pr": {"$get": ["nodes", "build", "output", "pr"]}}},
+      "abandon": {"error": {"code": "release.withdrawn", "message": "The review was withdrawn."}}
+    }
+  },
+  "workflows": {},
+  "expect": {"rejected": true}
+}

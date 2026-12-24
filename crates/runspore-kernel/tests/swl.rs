@@ -23,7 +23,7 @@ use runspore_types::reducer::{Envelope, Failure, Identity, Limits, TransitionReq
 use serde_json::{json, Map, Value};
 
 /// The profiles this kernel claims. A fixture runs when it needs only these.
-const CLAIMED: &[&str] = &["core", "parallel"];
+const CLAIMED: &[&str] = &["core", "parallel", "subworkflows"];
 
 /// Fixtures the kernel cannot pass as written, with the reason. Each is a question
 /// for the standard, recorded in `conformance/swl/README.md`.
@@ -185,7 +185,7 @@ fn swl_fixtures_hold() {
         "fixtures listed as known failures now pass; remove them from KNOWN: {passing_known:?}"
     );
     assert!(
-        report.passed.len() >= 80,
+        report.passed.len() >= 115,
         "too few fixtures passed: {}",
         report.passed.len()
     );
@@ -204,6 +204,9 @@ const TOP_MEMBERS: &[&str] = &[
     "requires",
     "limits",
     "inputSchema",
+    "outcomes",
+    "outputSchemas",
+    "workflows",
 ];
 const ACTION_MEMBERS: &[&str] = &[
     "effect",
@@ -212,6 +215,7 @@ const ACTION_MEMBERS: &[&str] = &[
     "inputSchema",
     "outputSchemas",
     "capabilities",
+    "workflow",
 ];
 const GATHER_MEMBERS: &[&str] = &["need", "optional", "losers"];
 
@@ -219,7 +223,7 @@ fn node_members(kind: &str) -> Option<Vec<&'static str>> {
     let own: &[&str] = match kind {
         "activity" => &["kind", "action", "routes", "input", "params", "loopLimits"],
         "await-signal" => &["kind", "signal", "routes", "loopLimits"],
-        "complete" => &["kind", "output"],
+        "complete" => &["kind", "output", "outcome"],
         "fail" => &["kind", "error"],
         "drop" => return Some(vec!["kind"]),
         _ => return None,
@@ -227,10 +231,26 @@ fn node_members(kind: &str) -> Option<Vec<&'static str>> {
     Some(own.iter().chain(GATHER_MEMBERS).copied().collect())
 }
 
+/// Whether a definition uses a member of the `subworkflows` profile (SWL S1).
+fn uses_subworkflows(definition: &Map<String, Value>) -> bool {
+    let holds = |of: &str, member: &str| {
+        definition
+            .get(of)
+            .and_then(Value::as_object)
+            .is_some_and(|map| map.values().any(|v| v.get(member).is_some()))
+    };
+    ["outcomes", "outputSchemas", "workflows"]
+        .iter()
+        .any(|member| definition.contains_key(*member))
+        || holds("actions", "workflow")
+        || holds("nodes", "outcome")
+}
+
 /// The SWL codes the adapter reports itself: the shape of the document, which the
-/// kernel would refuse to decode without naming a code, the required profiles, and
-/// P1, which a Runspore package cannot express because its format declares the
-/// profile.
+/// kernel would refuse to decode without naming a code (S6 among them), the required
+/// profiles, and P1 and S1, which a Runspore package cannot express because its format
+/// declares the profile. Each entry of `workflows` is checked the same way, under its
+/// own `requires`.
 fn shape_errors(definition: &Value, supported: &[&str]) -> Vec<String> {
     let mut errors = Vec::new();
     let mut err = |code: &str| errors.push(code.to_string());
@@ -280,6 +300,9 @@ fn shape_errors(definition: &Value, supported: &[&str]) -> Vec<String> {
             None => err("action.member"),
         }
     }
+    if !requires.contains(&"subworkflows") && uses_subworkflows(top) {
+        err("subworkflows.s1");
+    }
     let parallel = requires.contains(&"parallel");
     for node in nodes.values() {
         let Some(node) = node.as_object() else {
@@ -292,7 +315,9 @@ fn shape_errors(definition: &Value, supported: &[&str]) -> Vec<String> {
             continue;
         };
         for key in node.keys() {
-            if !allowed.contains(&key.as_str()) {
+            if key == "outcome" && kind != "complete" {
+                err("subworkflows.s6");
+            } else if !allowed.contains(&key.as_str()) {
                 err("node.member");
             }
         }
@@ -337,25 +362,55 @@ fn shape_errors(definition: &Value, supported: &[&str]) -> Vec<String> {
             }
         }
     }
+    if let Some(entries) = top.get("workflows").and_then(Value::as_object) {
+        for entry in entries.values() {
+            errors.extend(shape_errors(entry, supported));
+        }
+    }
     errors
 }
 
 /// The SWL definition as a `runspore.workflow/0.3` package: `routes` become
 /// `outcomes`, `language` and `requires` go, since the format says what the kernel
-/// runs, and everything else keeps its name.
+/// runs, a workflow action gets the kind `workflow`, each entry of `workflows` becomes
+/// a package the same way, and everything else keeps its name.
 fn package(definition: &Value) -> Value {
     let top = definition
         .as_object()
         .expect("a shaped definition is an object");
     let mut out = Map::new();
     out.insert("format".into(), json!(WORKFLOW_FORMAT_0_3));
-    for key in ["name", "start", "limits", "inputSchema"] {
+    for key in [
+        "name",
+        "start",
+        "limits",
+        "inputSchema",
+        "outcomes",
+        "outputSchemas",
+    ] {
         if let Some(value) = top.get(key) {
             out.insert(key.into(), value.clone());
         }
     }
     if let Some(actions) = top.get("actions") {
-        out.insert("actions".into(), actions.clone());
+        let mut actions = actions.clone();
+        for action in actions
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|a| a.values_mut())
+        {
+            if action.get("workflow").is_some() {
+                action["kind"] = json!("workflow");
+            }
+        }
+        out.insert("actions".into(), actions);
+    }
+    if let Some(entries) = top.get("workflows").and_then(Value::as_object) {
+        let entries: Map<String, Value> = entries
+            .iter()
+            .map(|(key, entry)| (key.clone(), package(entry)))
+            .collect();
+        out.insert("workflows".into(), Value::Object(entries));
     }
     let mut nodes = Map::new();
     for (id, node) in top["nodes"].as_object().expect("nodes") {
@@ -369,7 +424,8 @@ fn package(definition: &Value) -> Value {
     Value::Object(out)
 }
 
-/// The SWL code of a kernel validation failure: the details read `<rule> <code>: …`.
+/// The SWL code of a kernel validation failure: the details read `<rule> <code>: …`,
+/// after `workflows "<key>": ` when the rule is broken in a child.
 fn validation_code(failure: &Failure) -> Option<String> {
     if failure.code == code::WORKFLOW_UNSUPPORTED_EFFECT {
         return Some("action.effect".into());
@@ -377,7 +433,11 @@ fn validation_code(failure: &Failure) -> Option<String> {
     if failure.code != code::WORKFLOW_INVALID {
         return None;
     }
-    let mut words = failure.details.split_whitespace();
+    let details = match failure.details.strip_prefix("workflows ") {
+        Some(child) => child.split_once(": ")?.1,
+        None => &failure.details,
+    };
+    let mut words = details.split_whitespace();
     let rule = words.next()?;
     let code = words.next()?.trim_end_matches(':');
     (rule.starts_with('W') || rule.starts_with('P')).then(|| code.to_string())
@@ -516,7 +576,8 @@ impl Session {
                 event_kind::RUN_STARTED.into(),
                 json!({
                     "tenant": "default",
-                    "runId": event["runId"],
+                    // SWL gives a run ID no format; Runspore's holds no `/`.
+                    "runId": event["runId"].as_str().unwrap_or("").replace('/', "."),
                     "input": event.get("input").cloned().unwrap_or_else(|| json!({})),
                 }),
             ),
@@ -786,6 +847,11 @@ fn compare(
             if actual.as_ref() != Some(expected) {
                 return mismatch(&format!("nodes.{id}"), expected, &actual);
             }
+        }
+    }
+    if let Some(outcome) = expect.get("outcome") {
+        if outcome != &json!(state.ending()) {
+            return mismatch("outcome", outcome, &state.ending());
         }
     }
     if let Some(result) = expect.get("result") {

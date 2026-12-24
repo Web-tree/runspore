@@ -321,3 +321,39 @@ fn h46_a_candidate_answer_commits_once_when_the_work_stops_across_a_crash() {
     assert_eq!(code, Some(2), "{out}");
     assert!(out.contains("lease.lost"), "{out}");
 }
+
+/// A child workflow's step runner is sealed in its parent's artifact under
+/// `workflows/<name>/`: the child run finds it there, and its ending goes to the parent.
+#[test]
+fn a_child_run_runs_its_own_step_runner() {
+    let dir = Dir::new("component-child");
+    dir.folder(
+        "ship",
+        &json!({
+            "format": "runspore.workflow/0.2", "name": "ship", "start": "build",
+            "actions": {"build": {"kind": "workflow", "workflow": "runner",
+                                  "effect": "idempotent"}},
+            "nodes": {
+                "build": {"kind": "activity", "action": "build", "outcomes": {"ok": "done"}},
+                "done": {"kind": "complete"}
+            }
+        }),
+    );
+    let child = dir.folder(
+        "ship/workflows/runner",
+        &flow(json!({"programs": ["/bin/sh"]}), reporting_job()),
+    );
+    std::fs::write(child.join("runner.wasm"), runspore_wasmtime::TEST_RUNNER).unwrap();
+    let (code, out) = spore(&dir, None, &["validate", "ship"]);
+    assert_eq!(code, Some(0), "{out}");
+    let run = json(&dir, &["start", "ship", "--key", "s1"])["runId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (code, out) = spore(&dir, None, &["continue", &run, "--wait", "--exit-status"]);
+    assert_eq!(code, Some(0), "{out}");
+    let status = json(&dir, &["status", &run]);
+    assert_eq!(status["status"], "completed", "{status}");
+    let effects = dir.effects();
+    assert_eq!(effects.len(), 2, "prep and the job, once each: {effects:?}");
+}
