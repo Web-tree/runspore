@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+# The key of rust-cache leaves out `[profile]` in Cargo.toml: after a change there, raise
+# every `prefix-key`, or each run restores the old build and never saves the new one.
+
 permissions:
   contents: read
 
@@ -38,6 +41,8 @@ jobs:
       - uses: actions/checkout@v7
       # rust-toolchain.toml pins the version, components and targets; rustup installs them on first cargo call.
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
       - run: cargo test --workspace --locked
       - run: shellcheck install.sh scripts/*.sh
 
@@ -50,6 +55,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
       - run: scripts/stage-crates.sh
       # Cargo counts the staged components, which git ignores, as uncommitted changes;
       # git sees no others, so --allow-dirty lets only them through.
@@ -76,4 +83,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
       - run: cargo test -p runspore --test install --locked

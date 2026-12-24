@@ -34,6 +34,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "proce
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# The tests run the debug `spore`, and each call compiles the kernel component with
+# Cranelift: unoptimized, that takes about ten times as long.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 opt-level = "s"
 lto = true
