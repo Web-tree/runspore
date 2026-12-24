@@ -322,17 +322,44 @@ impl Package {
         Some(routed.collect())
     }
 
+    /// The entry `name` of `workflows`, null when there is none.
+    fn child(&self, name: &str) -> Value {
+        serde_json::from_slice::<Value>(&self.bytes)
+            .ok()
+            .and_then(|mut root| Some(root.get_mut("workflows")?.get_mut(name)?.take()))
+            .unwrap_or(Value::Null)
+    }
+
     /// The outcomes the child `name` of `workflows` ends with; `["ok"]` when it
     /// declares none.
     fn child_outcomes(&self, name: &str) -> Vec<String> {
-        let workflow: Value = serde_json::from_slice(&self.bytes).unwrap_or(Value::Null);
-        let child = workflow.pointer(&format!("/workflows/{name}"));
-        held::outcomes(child.unwrap_or(&Value::Null))
+        held::outcomes(&self.child(name))
     }
 
-    /// The schema node `node_id` declares for `outcome`, if any.
-    fn schema(&self, node_id: &str, outcome: &str) -> Option<&Value> {
-        self.nodes.get(node_id)?.get("outputSchemas")?.get(outcome)
+    /// The output schemas of node `node_id`, by outcome: the ones it declares, and for
+    /// a workflow step its child's for the outcomes it declares none for.
+    fn schemas(&self, node_id: &str) -> Map<String, Value> {
+        let node = self.nodes.get(node_id).unwrap_or(&Value::Null);
+        let child = node["action"]
+            .as_str()
+            .and_then(|action| workflow_action(self.actions.get(action)?).flatten())
+            .map(|name| self.child(name));
+        let mut schemas = Map::new();
+        for of in child.iter().chain([node]) {
+            let declared = of["outputSchemas"].as_object();
+            schemas.extend(
+                declared
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+        }
+        schemas
+    }
+
+    /// The schema an output of node `node_id` must fit for `outcome`, if any.
+    fn schema(&self, node_id: &str, outcome: &str) -> Option<Value> {
+        self.schemas(node_id).remove(outcome)
     }
 
     /// The schema the await-signal nodes waiting for `signal` declare for `outcome`.
@@ -1059,7 +1086,7 @@ impl Engine {
             .map(|i| i.node_id.as_str());
         match node.and_then(|node| package.schema(node, outcome)) {
             Some(schema) => {
-                runspore_schema::fit(outcome, schema, output).map_err(HostError::OutputInvalid)
+                runspore_schema::fit(outcome, &schema, output).map_err(HostError::OutputInvalid)
             }
             None => Ok(()),
         }
@@ -2360,9 +2387,7 @@ impl Inner {
                     }
                 };
                 action_run = Some(action.clone());
-                checked(output, |outcome| {
-                    package.schema(&claim.node_id, outcome).cloned()
-                })
+                checked(output, |outcome| package.schema(&claim.node_id, outcome))
             }
         };
         // The try is over: a sweep may take the artifact's step files from here on.

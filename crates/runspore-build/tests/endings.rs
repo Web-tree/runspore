@@ -216,7 +216,7 @@ fn outcome_comes_from_workflow_dot_only() {
 // ---------------------------------------------------------------------------
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/swl")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/swl/fixtures/definition")
 }
 
 /// The `workflow.dot` and `settings.json` of an SWL definition. Topology, kinds and

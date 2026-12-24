@@ -98,13 +98,14 @@ default, worktrees and clones with the same Git origin share a database under
 before choosing an explicit database. File permissions are the access boundary.
 
 The CLI supports command actions, external actors, asynchronous work, WebAssembly
-step runners, signals, bounded loops, schema checks, and cancellation. Run
+step runners, child workflows as steps, signals, bounded loops, schema checks, and
+cancellation. Run
 `spore capabilities` to inspect the installed binary. The software release number
 and the workflow/CLI contract versions are separate: the current authoring dialect
-is `runspore/0.2`, and the settings format is `runspore.workflow/0.2`.
+is `runspore/0.2`, and the settings format is `runspore.workflow/0.2`. Parallel
+branches need `runspore/0.3` ([DOT contract](spec/dot.md)).
 
-Timers, fork/join execution, a native `workflow` node, compensation, PostgreSQL, and
-a JavaScript host are not implemented in this runtime. Node and Bun conformance
+Timers, compensation, PostgreSQL, and a JavaScript host are not implemented in this runtime. Node and Bun conformance
 checks exercise the kernel; they do not provide a JavaScript Runspore CLI or host.
 The [implementation specifications](spec/README.md) describe the supported contracts.
 
@@ -117,8 +118,9 @@ interfaces, maintained in
 
 Write executable Runspore workflows with the
 [authoring guide](docs/guide/authoring-workflows.md). SWL notation is not currently
-claimed to run directly in `spore`; an adapter and shared conformance evidence are
-needed before making that compatibility claim.
+claimed to run directly in `spore`: the
+[conformance record](conformance/swl/README.md) shows which SWL fixtures pass, through
+an adapter, for the profiles `core`, `parallel` and `subworkflows`.
 
 ## For contributors
 

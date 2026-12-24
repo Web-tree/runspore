@@ -19,7 +19,7 @@ use runspore_types::reducer::{Envelope, Identity, Limits, TransitionRequest};
 use serde_json::{json, Map, Value};
 
 /// The profiles this build claims. A fixture runs when it needs only these.
-const CLAIMED: &[&str] = &["core", "parallel"];
+const CLAIMED: &[&str] = &["core", "parallel", "subworkflows"];
 
 /// The dialect the runner writes into each fixture's graph: SWL-DOT has no dialect
 /// line, and the build reads nothing without one.
@@ -39,19 +39,28 @@ fn load(path: &Path) -> Value {
 struct Folder(PathBuf);
 
 impl Folder {
-    fn new(name: &str, dot: &str, settings: &Value) -> Self {
+    fn new(name: &str, fixture: &Value) -> Self {
         let dir =
             std::env::temp_dir().join(format!("runspore-swl-dot-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("a scratch folder");
-        fs::write(dir.join("workflow.dot"), dot).expect("workflow.dot");
-        fs::write(
-            dir.join("settings.json"),
-            serde_json::to_string_pretty(settings).expect("settings"),
-        )
-        .expect("settings.json");
+        write(&dir, fixture);
+        for (child, source) in fixture["workflows"].as_object().into_iter().flatten() {
+            write(&dir.join("workflows").join(child), source);
+        }
         Self(dir)
     }
+}
+
+/// One source workflow, the fixture's own or an entry of its `workflows`, as a folder.
+fn write(dir: &Path, of: &Value) {
+    fs::create_dir_all(dir).expect("a scratch folder");
+    let source = of["source"].as_str().expect("source");
+    fs::write(dir.join("workflow.dot"), with_dialect(source)).expect("workflow.dot");
+    fs::write(
+        dir.join("settings.json"),
+        serde_json::to_string_pretty(&settings(of)).expect("settings"),
+    )
+    .expect("settings.json");
 }
 
 impl Drop for Folder {
@@ -76,8 +85,8 @@ fn with_dialect(source: &str) -> String {
 
 /// The fixture's settings as Runspore settings: `format` added, `requires` dropped
 /// (the format says which profiles run), and each action given the kind `external`
-/// and no `inputSchema`, which Runspore's settings do not have. Everything else is
-/// kept as written, so a settings file the standard rejects is rejected here too.
+/// (`workflow` for a workflow action) and no `inputSchema`, which Runspore's settings
+/// do not have. Everything else is kept as written, so a settings file the standard rejects is rejected here too.
 fn settings(fixture: &Value) -> Value {
     let mut out = fixture["settings"].as_object().cloned().unwrap_or_default();
     out.remove("requires");
@@ -85,7 +94,11 @@ fn settings(fixture: &Value) -> Value {
     if let Some(Value::Object(actions)) = out.get_mut("actions") {
         for action in actions.values_mut() {
             if let Value::Object(action) = action {
-                action.entry("kind").or_insert(json!("external"));
+                let kind = match action.contains_key("workflow") {
+                    true => "workflow",
+                    false => "external",
+                };
+                action.entry("kind").or_insert(json!(kind));
                 action.remove("inputSchema");
             }
         }
@@ -94,21 +107,35 @@ fn settings(fixture: &Value) -> Value {
 }
 
 /// The package read back as the definition the fixture expects: `language` and
-/// `requires` restored, `outcomes` as `routes`, and what Runspore adds on its own
-/// taken out again: each action's kind, the default retry, and `format`.
-fn definition(package: &Value, fixture: &Value) -> Value {
+/// `requires` restored, a node's `outcomes` as `routes`, and what Runspore adds on its
+/// own taken out again: each action's kind, the default retry, and `format`. `of` is
+/// the source the package was built from and `expected` its definition; each entry of
+/// `workflows` is read back the same way.
+fn definition(package: &Value, of: &Value, expected: &Value) -> Value {
     let mut out = Map::new();
     out.insert("language".into(), json!("swl"));
     for key in ["name", "start"] {
         out.insert(key.into(), package[key].clone());
     }
-    if let Some(requires) = fixture["settings"].get("requires") {
+    for key in ["inputSchema", "outcomes", "outputSchemas"] {
+        if let Some(value) = package.get(key) {
+            out.insert(key.into(), value.clone());
+        }
+    }
+    if let Some(entries) = package.get("workflows").and_then(Value::as_object) {
+        let entries: Map<String, Value> = entries
+            .iter()
+            .map(|(key, entry)| {
+                let (of, expected) = (&of["workflows"][key], &expected["workflows"][key]);
+                (key.clone(), definition(entry, of, expected))
+            })
+            .collect();
+        out.insert("workflows".into(), Value::Object(entries));
+    }
+    if let Some(requires) = of["settings"].get("requires") {
         out.insert("requires".into(), requires.clone());
     }
-    let expected_actions = fixture["expect"]["definition"]["actions"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let expected_actions = expected["actions"].as_object().cloned().unwrap_or_default();
     let mut actions = Map::new();
     for (id, action) in package["actions"].as_object().into_iter().flatten() {
         let mut action = action.as_object().cloned().unwrap_or_default();
@@ -180,7 +207,7 @@ fn every_dot_fixture_passes() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
-    assert!(paths.len() >= 17, "{} dot fixtures", paths.len());
+    assert!(paths.len() >= 21, "{} dot fixtures", paths.len());
     let mut failed = Vec::new();
     let mut skipped = Vec::new();
     let mut passed = 0;
@@ -194,8 +221,7 @@ fn every_dot_fixture_passes() {
             skipped.push(name);
             continue;
         }
-        let source = fixture["source"].as_str().expect("source");
-        let folder = Folder::new(&name, &with_dialect(source), &settings(&fixture));
+        let folder = Folder::new(&name, &fixture);
         let checked = check(&folder.0, &Machine::unchecked()).expect("the folder reads");
         let rejected = fixture["expect"]["rejected"].as_bool().unwrap_or(false);
         match (&checked.built, rejected) {
@@ -210,8 +236,8 @@ fn every_dot_fixture_passes() {
                     failed.push((name, format!("the kernel refuses the package: {why}")));
                     continue;
                 }
-                let got = definition(&built.package, &fixture);
                 let want = &fixture["expect"]["definition"];
+                let got = definition(&built.package, &fixture, want);
                 if got == *want {
                     passed += 1;
                 } else {
@@ -242,5 +268,5 @@ fn every_dot_fixture_passes() {
     }
     println!("{report}");
     assert!(failed.is_empty(), "{report}");
-    assert!(passed >= 17, "{report}");
+    assert!(passed >= 21, "{report}");
 }
