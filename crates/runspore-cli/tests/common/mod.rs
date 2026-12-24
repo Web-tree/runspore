@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::Value;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_spore");
+/// Keeps the tests out of the person's `~/.spore`; one for all, so they compile the
+/// kernel once.
+pub const SPORE_HOME: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/spore-home");
 
 pub struct Dir {
     pub path: PathBuf,
@@ -55,6 +58,7 @@ impl Dir {
         let mut cmd = Command::new(BIN);
         cmd.current_dir(&self.path)
             .env("RUNSPORE_DB", self.file("runspore.db"))
+            .env("SPORE_HOME", SPORE_HOME)
             .env("EFFECTS_LOG", self.file("effects.log"))
             .env_remove("RUNSPORE_FAILPOINTS")
             .env_remove("RUNSPORE_RUN_ID")

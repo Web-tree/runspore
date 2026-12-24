@@ -51,8 +51,8 @@ component, which was built in `$OUT_DIR`. It runs with every `cargo test`.
 
 ## Wasmtime configuration
 
-Wasmtime 49.0.2 with default features off; only `std`, `runtime`, `cranelift` and
-`component-model` are on. No WASI, no compilation cache, no profiling, no pooling
+Wasmtime 49.0.2 with default features off; only `std`, `runtime`, `cranelift`,
+`component-model` and `cache` are on. No WASI, no profiling, no pooling
 allocator, no async, no GC, no `wat`, no parallel compilation.
 
 | Setting | Why |
@@ -71,6 +71,12 @@ Each `transition` creates a fresh `Store` and instance from a cached
 `InstancePre`, so no guest memory survives a call; the compiled component and engine
 are shared and `WasmtimeReducer` is `Send + Sync`. `describe` is called once at
 construction and cached, because the trait method cannot fail.
+
+`WasmtimeReducer::cached(dir)` keeps the compiled kernel in `dir` with Wasmtime's own
+cache, which names an entry by the component's bytes, the settings above and the
+Wasmtime version. `spore` uses it, so only the first command after an install compiles.
+The entries are native code: whoever can write `dir` can run code in the host. Only
+the embedded kernel is kept there, never a component from a workflow.
 
 Any engine error is `Failure { kind: InvariantViolation, code, details }` with code
 `host.memory` (growth was refused), `host.watchdog` (out of fuel) or `host.trap`

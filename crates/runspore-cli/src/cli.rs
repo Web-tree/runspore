@@ -716,9 +716,16 @@ fn reducer(cli: &Cli) -> Result<Arc<dyn Reducer>, Fail> {
     if cli.native_kernel {
         return Ok(Arc::new(NativeReducer));
     }
-    let reducer =
-        WasmtimeReducer::new().map_err(|e| Fail::internal("kernel.load", e.to_string()))?;
-    Ok(Arc::new(reducer))
+    let compiled = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| project::compiled(&cwd));
+    let reducer = match compiled {
+        Some(dir) => WasmtimeReducer::cached(&dir),
+        None => WasmtimeReducer::new(),
+    };
+    Ok(Arc::new(reducer.map_err(|e| {
+        Fail::internal("kernel.load", e.to_string())
+    })?))
 }
 
 fn registry() -> ActivityRegistry {

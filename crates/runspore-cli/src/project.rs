@@ -91,22 +91,48 @@ pub fn database(given: Option<&Path>, cwd: &Path) -> Result<Database, Fail> {
 /// `$SPORE_HOME/db/<repository key>/runspore.db`, `$SPORE_HOME` being `~/.spore` when
 /// unset.
 fn shared(cwd: &Path) -> Result<PathBuf, Fail> {
-    let home = match std::env::var_os("SPORE_HOME").filter(|home| !home.is_empty()) {
-        Some(home) => absolute(cwd, Path::new(&home)),
-        None => std::env::home_dir()
-            .filter(|home| !home.as_os_str().is_empty())
-            .ok_or_else(|| {
-                Fail::usage(
-                    "project.no-home",
-                    "no home folder to keep the database in: set SPORE_HOME, or name the database with --db",
-                )
-            })?
-            .join(FOLDER),
-    };
+    let home = home(cwd).ok_or_else(|| {
+        Fail::usage(
+            "project.no-home",
+            "no home folder to keep the database in: set SPORE_HOME, or name the database with --db",
+        )
+    })?;
     Ok(home
         .join("db")
         .join(repository_key(find(cwd).unwrap_or(cwd)))
         .join(DATABASE))
+}
+
+/// `$SPORE_HOME`, else `~/.spore`; none without a home folder.
+fn home(cwd: &Path) -> Option<PathBuf> {
+    match std::env::var_os("SPORE_HOME").filter(|home| !home.is_empty()) {
+        Some(home) => Some(absolute(cwd, Path::new(&home))),
+        None => std::env::home_dir()
+            .filter(|home| !home.as_os_str().is_empty())
+            .map(|home| home.join(FOLDER)),
+    }
+}
+
+/// `$SPORE_HOME/compiled`, where the compiled kernel is kept between commands. It holds
+/// native code, which a repository could commit: none for a home that is relative or
+/// inside a checkout `cwd` is in.
+pub fn compiled(cwd: &Path) -> Option<PathBuf> {
+    let given = std::env::var_os("SPORE_HOME").filter(|home| !home.is_empty());
+    if given.is_some_and(|home| Path::new(&home).is_relative()) {
+        return None;
+    }
+    let home = home(cwd)?;
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let (cwd, at) = (real(cwd), real(&home));
+    // `~/.spore` does not make `~` a project.
+    let user = std::env::home_dir().map(|dir| real(&dir));
+    let project = find(&cwd).filter(|root| Some(*root) != user.as_deref());
+    let in_checkout = cwd
+        .ancestors()
+        .filter(|dir| dir.join(".git").exists())
+        .chain(project)
+        .any(|root| at.starts_with(root));
+    (!in_checkout).then(|| home.join("compiled"))
 }
 
 /// The key of the repository `dir` belongs to, as a relative path: its `origin`

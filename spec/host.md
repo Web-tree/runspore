@@ -21,8 +21,13 @@ world `machine` from `contracts/wit/machine/machine.wit`.
 
 `crates/runspore-wasmtime` provides `WasmtimeReducer: Reducer`.
 
-- The component is compiled once and cached. Each transition runs in a **fresh
-  instance**; no guest memory survives between calls.
+- The component is compiled once per process; `spore` keeps the compiled kernel in
+  `$SPORE_HOME/compiled/`, so a later command loads it. That folder is only a cache:
+  deleting it, or not being able to write it, costs one compilation. It holds
+  native code, so `spore` does not use one a repository could have committed: when
+  `$SPORE_HOME`, or `~/.spore`, is relative or leads into a checkout the current folder
+  is in, every command compiles. Each transition runs in a **fresh instance**; no guest memory
+  survives between calls.
 - Wasm features that admit nondeterminism are disabled (threads, relaxed SIMD).
   Memory is bounded. A fuel or epoch watchdog stops a runaway guest.
 - A trap, a watchdog stop, or an out-of-memory condition is reported as

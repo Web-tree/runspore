@@ -756,6 +756,8 @@ the repository:
 ~/.spore/db/<repo key>/     # $SPORE_HOME/db/<repo key>/, outside the repository
 ├── runspore.db             # with runspore.db-wal and runspore.db-shm beside it
 └── runspore.db.files/
+
+~/.spore/compiled/          # $SPORE_HOME/compiled/, the compiled kernel; safe to delete
 ```
 
 The **project root** is `<dir>`, the nearest folder at or above the current one that
