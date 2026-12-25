@@ -119,7 +119,9 @@ jobs:
 
   publish:
     needs: build
-    if: inputs.tag || github.ref_type == 'tag'
+    # Without a status function, GitHub skips this job when the changes job, which build
+    # needs, is skipped, as it is for every release.
+    if: ${{ !cancelled() && needs.build.result == 'success' && (inputs.tag || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
