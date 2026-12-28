@@ -665,3 +665,33 @@ async fn shutdown_applies_a_result_whose_write_outlasts_the_grace() {
         "the recorded result was not applied"
     );
 }
+
+/// An abort does not interrupt a function that blocks its thread either: shutdown
+/// stops waiting for it and returns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_returns_while_a_function_blocks_its_thread() {
+    let store = Arc::new(SqliteStore::open(temp_db("blocked")).unwrap());
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let blocked = Arc::new(Mutex::new(blocked));
+    let native = NativeRunner::new().function("echo", move |_ctx, _input| {
+        let blocked = blocked.clone();
+        async move {
+            let _ = blocked.lock().unwrap().recv();
+            ActivityOutput::Success {
+                outcome: "ok".into(),
+                output: Value::Null,
+            }
+        }
+    });
+    let config = EngineConfig {
+        shutdown_grace_ms: 50,
+        ..EngineConfig::default()
+    };
+    let engine = engine(store, one_step, native, config);
+    engine.start(WORKFLOW, json!({}), "blocked").await.unwrap();
+    assert_eq!(engine.tick().await.unwrap().dispatched, 1);
+    let returned =
+        tokio::time::timeout(std::time::Duration::from_secs(20), engine.shutdown()).await;
+    drop(release);
+    assert!(returned.is_ok(), "shutdown waited for the blocked function");
+}

@@ -447,6 +447,9 @@ pub struct Engine {
 
 const PAGE: u32 = 256;
 const TRANSIENT_RETRIES: u32 = 100;
+/// How long `shutdown` waits for aborted attempts to end: longer than a store write
+/// takes, the SQLite store's 5-second wait for a locked file included.
+const ABORT_WAIT: Duration = Duration::from_secs(10);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1445,8 +1448,9 @@ impl Engine {
     /// signals the rest to stop and waits up to `shutdown_grace_ms` again; an attempt
     /// whose runner returns is finished with what it reported. Attempts still running
     /// are aborted and left to lease expiry, except that a store write under way is
-    /// waited for. A last tick then sweeps and coordinates, so the results just recorded
-    /// are applied; its errors are ignored. Repeating the call is harmless.
+    /// waited for, up to 10 seconds. A last tick then sweeps and coordinates, so the
+    /// results just recorded are applied; its errors are ignored. Repeating the call is
+    /// harmless.
     pub async fn shutdown(&self) {
         let inner = &self.inner;
         inner.closing.store(true, Ordering::SeqCst);
@@ -1457,8 +1461,11 @@ impl Engine {
         let mut tasks = std::mem::take(&mut *lock(&inner.tasks));
         tasks.abort_all();
         // An abort does not interrupt a store write under way: wait for it, so the last
-        // tick sees what it recorded.
-        while tasks.join_next().await.is_some() {}
+        // tick sees what it recorded. Not for ever: nor does it interrupt a function that
+        // blocks its thread.
+        let ended = async { while tasks.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(ABORT_WAIT, ended).await;
+        drop(tasks);
         lock(&inner.inflight).clear();
         let _ = self.tick().await;
     }
