@@ -167,6 +167,8 @@ pub trait Hook: Send + Sync + 'static {
     fn get_run(&self) -> Option<StoreFailure> {
         None
     }
+    /// Called on the task's own thread before a `finish_attempt` reaches the inner store.
+    fn finishing(&self) {}
     /// Whether `get_artifact` answers that no artifact is stored.
     fn hides_artifacts(&self) -> bool {
         false
@@ -228,6 +230,7 @@ impl<H: Hook> Store for Hooked<H> {
         self.inner.set_process(r).await
     }
     async fn finish_attempt(&self, r: FinishAttempt) -> StoreResult<Receipt<ResultAccepted>> {
+        self.hook.finishing();
         self.inner.finish_attempt(r).await
     }
     async fn expire_attempt(&self, r: ExpireAttempt) -> StoreResult<Receipt<ResultAccepted>> {

@@ -1444,9 +1444,9 @@ impl Engine {
     /// any later `tick`. Waits up to `shutdown_grace_ms` for in-flight attempts,
     /// signals the rest to stop and waits up to `shutdown_grace_ms` again; an attempt
     /// whose runner returns is finished with what it reported. Attempts still running
-    /// are aborted and left to lease expiry. A last tick then sweeps and coordinates,
-    /// so the results just recorded are applied; its errors are ignored. Repeating the
-    /// call is harmless.
+    /// are aborted and left to lease expiry, except that a store write under way is
+    /// waited for. A last tick then sweeps and coordinates, so the results just recorded
+    /// are applied; its errors are ignored. Repeating the call is harmless.
     pub async fn shutdown(&self) {
         let inner = &self.inner;
         inner.closing.store(true, Ordering::SeqCst);
@@ -1456,7 +1456,9 @@ impl Engine {
         inner.drain(grace).await;
         let mut tasks = std::mem::take(&mut *lock(&inner.tasks));
         tasks.abort_all();
-        drop(tasks);
+        // An abort does not interrupt a store write under way: wait for it, so the last
+        // tick sees what it recorded.
+        while tasks.join_next().await.is_some() {}
         lock(&inner.inflight).clear();
         let _ = self.tick().await;
     }
