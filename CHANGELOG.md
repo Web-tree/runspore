@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.4](https://github.com/Web-tree/runspore/compare/v0.15.3...v0.15.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **host:** shutdown waits for a result being written before its last pass ([#428](https://github.com/Web-tree/runspore/issues/428)) ([561b844](https://github.com/Web-tree/runspore/commit/561b8445374409a276ebf6ed5a7e1beab50f9900)), refs [#419](https://github.com/Web-tree/runspore/issues/419)
+
 ## [0.15.3](https://github.com/Web-tree/runspore/compare/v0.15.2...v0.15.3) (2026-12-24)
 
 
