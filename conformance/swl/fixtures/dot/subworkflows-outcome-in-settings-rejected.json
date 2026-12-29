@@ -1,0 +1,24 @@
+{
+  "fixture": "dot",
+  "title": "settings.json may not supply a complete node's outcome",
+  "spec": "subworkflows §7; notation §1",
+  "profiles": ["core", "subworkflows"],
+  "source": "digraph \"review\" {\n  start = \"submit\";\n  submit -> wait;\n  wait [kind=\"await-signal\"];\n  wait -> approved  [on=\"approved\"];\n  wait -> withdrawn [on=\"withdrawn\"];\n  wait -> submit    [on=\"changes\"];\n  approved  [kind=\"complete\"];\n  withdrawn [kind=\"complete\", outcome=\"withdrawn\"];\n}\n",
+  "settings": {
+    "requires": ["core", "subworkflows"],
+    "inputSchema": {"type": "object", "required": ["pr"], "properties": {"pr": {"type": "integer"}}},
+    "outcomes": ["approved", "withdrawn"],
+    "outputSchemas": {
+      "approved": {"type": "object", "required": ["reviewer"], "properties": {"reviewer": {"type": "string"}}},
+      "withdrawn": {"type": "object", "required": ["reason"], "properties": {"reason": {"type": "string"}}}
+    },
+    "actions": {"post": {"effect": "idempotent", "outcomes": ["ok"]}},
+    "nodes": {
+      "submit": {"action": "post", "input": {"pr": {"$get": ["input", "pr"]}}},
+      "wait": {"signal": "review"},
+      "approved": {"output": {"reviewer": {"$get": ["from", "output", "reviewer"]}}, "outcome": "approved"},
+      "withdrawn": {"output": {"reason": {"$get": ["from", "output", "reason"]}}}
+    }
+  },
+  "expect": {"rejected": true}
+}

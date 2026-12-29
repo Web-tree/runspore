@@ -314,7 +314,7 @@ fn the_routes_follow_the_childs_endings() {
 // ---------------------------------------------------------------------------
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/swl")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/swl/fixtures/definition")
 }
 
 /// The `workflow.dot` and `settings.json` of an SWL definition. Topology, kinds and

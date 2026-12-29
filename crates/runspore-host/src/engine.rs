@@ -322,17 +322,44 @@ impl Package {
         Some(routed.collect())
     }
 
+    /// The entry `name` of `workflows`, null when there is none.
+    fn child(&self, name: &str) -> Value {
+        serde_json::from_slice::<Value>(&self.bytes)
+            .ok()
+            .and_then(|mut root| Some(root.get_mut("workflows")?.get_mut(name)?.take()))
+            .unwrap_or(Value::Null)
+    }
+
     /// The outcomes the child `name` of `workflows` ends with; `["ok"]` when it
     /// declares none.
     fn child_outcomes(&self, name: &str) -> Vec<String> {
-        let workflow: Value = serde_json::from_slice(&self.bytes).unwrap_or(Value::Null);
-        let child = workflow.pointer(&format!("/workflows/{name}"));
-        held::outcomes(child.unwrap_or(&Value::Null))
+        held::outcomes(&self.child(name))
     }
 
-    /// The schema node `node_id` declares for `outcome`, if any.
-    fn schema(&self, node_id: &str, outcome: &str) -> Option<&Value> {
-        self.nodes.get(node_id)?.get("outputSchemas")?.get(outcome)
+    /// The output schemas of node `node_id`, by outcome: the ones it declares, and for
+    /// a workflow step its child's for the outcomes it declares none for.
+    fn schemas(&self, node_id: &str) -> Map<String, Value> {
+        let node = self.nodes.get(node_id).unwrap_or(&Value::Null);
+        let child = node["action"]
+            .as_str()
+            .and_then(|action| workflow_action(self.actions.get(action)?).flatten())
+            .map(|name| self.child(name));
+        let mut schemas = Map::new();
+        for of in child.iter().chain([node]) {
+            let declared = of["outputSchemas"].as_object();
+            schemas.extend(
+                declared
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+        }
+        schemas
+    }
+
+    /// The schema an output of node `node_id` must fit for `outcome`, if any.
+    fn schema(&self, node_id: &str, outcome: &str) -> Option<Value> {
+        self.schemas(node_id).remove(outcome)
     }
 
     /// The schema the await-signal nodes waiting for `signal` declare for `outcome`.
@@ -420,6 +447,9 @@ pub struct Engine {
 
 const PAGE: u32 = 256;
 const TRANSIENT_RETRIES: u32 = 100;
+/// How long `shutdown` waits for aborted attempts to end: longer than a store write
+/// takes, the SQLite store's 5-second wait for a locked file included.
+const ABORT_WAIT: Duration = Duration::from_secs(10);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1059,7 +1089,7 @@ impl Engine {
             .map(|i| i.node_id.as_str());
         match node.and_then(|node| package.schema(node, outcome)) {
             Some(schema) => {
-                runspore_schema::fit(outcome, schema, output).map_err(HostError::OutputInvalid)
+                runspore_schema::fit(outcome, &schema, output).map_err(HostError::OutputInvalid)
             }
             None => Ok(()),
         }
@@ -1417,9 +1447,10 @@ impl Engine {
     /// any later `tick`. Waits up to `shutdown_grace_ms` for in-flight attempts,
     /// signals the rest to stop and waits up to `shutdown_grace_ms` again; an attempt
     /// whose runner returns is finished with what it reported. Attempts still running
-    /// are aborted and left to lease expiry. A last tick then sweeps and coordinates,
-    /// so the results just recorded are applied; its errors are ignored. Repeating the
-    /// call is harmless.
+    /// are aborted and left to lease expiry, except that a store write under way is
+    /// waited for, up to 10 seconds. A last tick then sweeps and coordinates, so the
+    /// results just recorded are applied; its errors are ignored. Repeating the call is
+    /// harmless.
     pub async fn shutdown(&self) {
         let inner = &self.inner;
         inner.closing.store(true, Ordering::SeqCst);
@@ -1429,6 +1460,11 @@ impl Engine {
         inner.drain(grace).await;
         let mut tasks = std::mem::take(&mut *lock(&inner.tasks));
         tasks.abort_all();
+        // An abort does not interrupt a store write under way: wait for it, so the last
+        // tick sees what it recorded. Not for ever: nor does it interrupt a function that
+        // blocks its thread.
+        let ended = async { while tasks.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(ABORT_WAIT, ended).await;
         drop(tasks);
         lock(&inner.inflight).clear();
         let _ = self.tick().await;
@@ -2360,9 +2396,7 @@ impl Inner {
                     }
                 };
                 action_run = Some(action.clone());
-                checked(output, |outcome| {
-                    package.schema(&claim.node_id, outcome).cloned()
-                })
+                checked(output, |outcome| package.schema(&claim.node_id, outcome))
             }
         };
         // The try is over: a sweep may take the artifact's step files from here on.

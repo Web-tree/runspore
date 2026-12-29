@@ -624,3 +624,74 @@ async fn serve_finishes_an_attempt_that_returns_after_the_stop_signal() {
         "the drained result was not applied"
     );
 }
+
+/// Takes longer over each `finish_attempt` than both shutdown graces together.
+struct SlowFinish;
+
+impl Hook for SlowFinish {
+    fn finishing(&self) {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
+/// An abort does not interrupt a store write under way: the last tick must come after
+/// it, or the result is recorded and not applied (#419).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_applies_a_result_whose_write_outlasts_the_grace() {
+    let path = temp_db("slow-finish");
+    let store = Arc::new(Hooked {
+        inner: Arc::new(SqliteStore::open(&path).unwrap()),
+        hook: SlowFinish,
+    });
+    let native = NativeRunner::new().function("echo", move |ctx, _input| async move {
+        ctx.stopped().await;
+        ActivityOutput::Success {
+            outcome: "ok".into(),
+            output: Value::Null,
+        }
+    });
+    let config = EngineConfig {
+        shutdown_grace_ms: 50,
+        ..EngineConfig::default()
+    };
+    let engine = engine(store, one_step, native, config);
+    let key = engine.start(WORKFLOW, json!({}), "slow").await.unwrap().key;
+    assert_eq!(engine.tick().await.unwrap().dispatched, 1);
+    engine.shutdown().await;
+    assert_eq!(results(&engine, &key).await.len(), 1);
+    let view = engine.get_run(&key).await.unwrap().unwrap();
+    assert_eq!(
+        view.status, "completed",
+        "the recorded result was not applied"
+    );
+}
+
+/// An abort does not interrupt a function that blocks its thread either: shutdown
+/// stops waiting for it and returns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_returns_while_a_function_blocks_its_thread() {
+    let store = Arc::new(SqliteStore::open(temp_db("blocked")).unwrap());
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let blocked = Arc::new(Mutex::new(blocked));
+    let native = NativeRunner::new().function("echo", move |_ctx, _input| {
+        let blocked = blocked.clone();
+        async move {
+            let _ = blocked.lock().unwrap().recv();
+            ActivityOutput::Success {
+                outcome: "ok".into(),
+                output: Value::Null,
+            }
+        }
+    });
+    let config = EngineConfig {
+        shutdown_grace_ms: 50,
+        ..EngineConfig::default()
+    };
+    let engine = engine(store, one_step, native, config);
+    engine.start(WORKFLOW, json!({}), "blocked").await.unwrap();
+    assert_eq!(engine.tick().await.unwrap().dispatched, 1);
+    let returned =
+        tokio::time::timeout(std::time::Duration::from_secs(20), engine.shutdown()).await;
+    drop(release);
+    assert!(returned.is_ok(), "shutdown waited for the blocked function");
+}

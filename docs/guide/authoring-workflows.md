@@ -128,7 +128,8 @@ not its routing. Declare one arrow per outcome: `on="approved"` and
 `failed` is reserved for a step failure, and `exhausted` for a loop limit.
 
 The build checks that every node can be reached from the start and that an end can
-be reached from every node. There is no fork/join execution in the current runtime.
+be reached from every node. A `runspore/0.2` run is at one node at a time; parallel
+branches need the dialect `runspore/0.3` ([DOT contract](../../spec/dot.md)).
 A step can name a child workflow as its action ([Use a workflow as a step](#use-a-workflow-as-a-step)):
 it runs as a child run, and the step waits for it. A command can also start child runs
 with `spore start`;
@@ -309,7 +310,8 @@ The child is a run of its own, with its own ID:
   can take;
 - a child that fails ends the step as a failure with the child's error, tried once.
 - a step left stuck by its child is answered in the parent. `spore resolve <parent>
-  --retry` starts a new child for the step; the old one stays as it ended.
+  --retry` starts a new child for the step, and the old one stays as it ended. If the
+  old child has not ended yet, the step waits for it instead.
 
 The parent and every child always come from the same artifact, the one the run
 started from: changing the child's folder later changes nothing a started run sees.

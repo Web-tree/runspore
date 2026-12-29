@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.15.4](https://github.com/Web-tree/runspore/compare/v0.15.3...v0.15.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **host:** shutdown waits for a result being written before its last pass ([#428](https://github.com/Web-tree/runspore/issues/428)) ([561b844](https://github.com/Web-tree/runspore/commit/561b8445374409a276ebf6ed5a7e1beab50f9900)), refs [#419](https://github.com/Web-tree/runspore/issues/419)
+
+## [0.15.3](https://github.com/Web-tree/runspore/compare/v0.15.2...v0.15.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* a retried workflow step waits for its live child; SWL subworkflows evidence ([#421](https://github.com/Web-tree/runspore/issues/421)) ([68d9739](https://github.com/Web-tree/runspore/commit/68d9739819b76e18ee25e8dd255ec7a7bcb3b97b))
+
+## [0.15.2](https://github.com/Web-tree/runspore/compare/v0.15.1...v0.15.2) (2026-12-24)
+
+
+### Performance Improvements
+
+* keep the compiled kernel between commands ([#416](https://github.com/Web-tree/runspore/issues/416)) ([622b18e](https://github.com/Web-tree/runspore/commit/622b18eb5790b1082b0a8630a23959a9acb59766))
+
 ## [0.15.1](https://github.com/Web-tree/runspore/compare/v0.15.0...v0.15.1) (2026-12-21)
 
 

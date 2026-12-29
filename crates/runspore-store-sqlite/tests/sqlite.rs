@@ -41,24 +41,21 @@ fn fresh_path() -> PathBuf {
     ))
 }
 
-/// Runs the newest build of the crash helper example for `op`, with `failpoint` armed if given.
-fn child(path: &Path, op: &str, failpoint: Option<&str>) -> std::process::Output {
-    let examples = std::env::current_exe()
-        .expect("exe")
-        .parent()
-        .and_then(Path::parent)
-        .expect("target dir")
-        .join("examples");
-    let helper = std::fs::read_dir(&examples)
-        .expect("examples dir")
-        .filter_map(Result::ok)
-        .filter(|e| {
-            e.file_name().to_string_lossy().starts_with("crash-") && e.path().extension().is_none()
-        })
-        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).expect("mtime"))
+/// The crash helper example `cargo test` built. Cargo links it at
+/// `<target>/<profile>/examples/crash`; how deep under the profile folder the test
+/// executable sits depends on the Cargo version, so this looks in each folder above it.
+fn crash_helper() -> PathBuf {
+    let exe = std::env::current_exe().expect("exe");
+    let name = format!("crash{}", std::env::consts::EXE_SUFFIX);
+    exe.ancestors()
+        .map(|dir| dir.join("examples").join(&name))
+        .find(|helper| helper.is_file())
         .expect("crash helper built by cargo test")
-        .path();
-    let mut command = Command::new(helper);
+}
+
+/// Runs the crash helper example for `op`, with `failpoint` armed if given.
+fn child(path: &Path, op: &str, failpoint: Option<&str>) -> std::process::Output {
+    let mut command = Command::new(crash_helper());
     command
         .arg(path)
         .arg(op)

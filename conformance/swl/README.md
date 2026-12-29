@@ -1,8 +1,16 @@
 # SWL conformance fixtures
 
-`fixtures/` is a copy of the [SWL](https://github.com/Web-tree/spore-workflow-language) repository's `fixtures/` folder at commit `d8c40a3cf38ea2183916303b32cbb31bf7595f5b` (2026-12-18, which adds the trace `parallel-required-drop-unmet` to the fixtures of `cd8cba0`, the commit that made the `parallel` profile normative). The format is SWL `spec/fixtures.md`. The files are not edited here: a fixture Runspore fails is either a non-conformance or a question for the standard, and the question goes to the SWL repository.
+`fixtures/` is a copy of the [SWL](https://github.com/Web-tree/spore-workflow-language) repository's `fixtures/` folder at commit `370218806c7ad300b661b9d0372d8af86b9f7c3c` (2026-12-18, which adds the fixtures of the `subworkflows` profile), without its README. The format is SWL `spec/fixtures.md`. The files are not edited here: a fixture Runspore fails is either a non-conformance or a question for the standard, and the question goes to the SWL repository.
 
-`crates/runspore-kernel/tests/swl.rs` runs the `definition` and `trace` fixtures against the native kernel. `crates/runspore-build/tests/swl_dot.rs` runs the `dot` fixtures against the build, which reads SWL-DOT as dialect `runspore/0.3`, and hands every package the build gives to the kernel, so a package the kernel would refuse fails the fixture too.
+`crates/runspore-kernel/tests/swl.rs` runs the `definition` and `trace` fixtures against the native kernel. `crates/runspore-build/tests/swl_dot.rs` runs the `dot` fixtures against the build, which reads SWL-DOT as dialect `runspore/0.3`, and hands every package the build gives to the kernel, so a package the kernel would refuse fails the fixture too. Both claim the profiles `core`, `parallel` and `subworkflows`.
+
+| Profile | `definition` | `trace` | `dot` |
+| --- | --- | --- | --- |
+| `core` | 10 of 11 | 19 of 19 | 7 of 7 |
+| `parallel` | 28 of 28 | 27 of 27 | 10 of 10 |
+| `subworkflows` | 24 of 24 | 7 of 7 | 4 of 4 |
+
+The `definition` fixtures of `subworkflows` are also rewritten into Runspore folders, where each must give the build's own code for the rule it breaks: S1 to S6 in `crates/runspore-build/tests/endings.rs`, W1 to W6 and the valid ones in `crates/runspore-build/tests/workflow_actions.rs`. S1 needs a profile declaration, which Runspore does not have, so its child builds.
 
 ## What the runner translates
 
@@ -12,6 +20,10 @@ A fixture speaks SWL, the kernel speaks `runspore.workflow/0.3`. The runner is t
 | --- | --- |
 | A definition with `language`, `requires`, `routes` | A package with `format: runspore.workflow/0.3` and `outcomes`; the format says which profiles run, so `requires` is checked by the runner (`requires.unsupported`, P1) and dropped |
 | A definition's shape: unknown members, an unknown kind, a missing `routes`, `signal` or `error` | Checked by the runner, because the kernel refuses to decode such a document and names no code for it |
+| `subworkflows.s1` and `subworkflows.s6` | Checked by the runner: a package cannot leave out the profile, and the kernel refuses to decode an `outcome` on a node that is not `complete` |
+| A workflow action `{workflow, effect}` | The same action with `"kind": "workflow"` |
+| Each entry of `workflows` | A package made the same way, under the same key; a code the kernel reports for it is read after the `workflows "<key>": ` it puts first |
+| A run ID with `/`, as `r1/review/1` | The same with `.`: SWL gives run IDs no format, and Runspore's hold no `/` |
 | Every other validation code | Read from the kernel's `workflow.invalid` failure, whose details start with the rule and the SWL code: `W08 route.incomplete: …`, `P9 parallel.p9: …` |
 | An event naming an invocation by `{node, visit}` | The invocation ID the kernel derived for `<node>/<visit>`, remembered from the invoke command that created it |
 | A `result` or `resolve` with `error: "<text>"` | An `ErrorInfo` whose `message` is the text (code `action.failed` or `resolved.failed`) |
@@ -32,6 +44,8 @@ A `dot` fixture gives a `workflow.dot` and a `settings.json`. The build needs a 
 | A graph with no `dialect` | `dialect = "runspore/0.3";` inserted after the opening brace |
 | A settings file with `requires` and no `format` | `"format": "runspore.workflow/0.3"`, and `requires` dropped (the format says which profiles run) |
 | An action with `effect`, `outcomes` and `inputSchema` | The same action with `"kind": "external"` (a step an actor does, which binds nothing else) and no `inputSchema`, which Runspore's settings do not carry; the package's action is compared without the `kind` and the default `retry` the build adds, and with the fixture's `inputSchema` put back |
+| A workflow action | The same action with `"kind": "workflow"` |
+| An entry of `workflows` | A workflow folder `workflows/<name>/` in the fixture's folder, translated the same way |
 | A node with `routes` | The package's `outcomes`, read back as `routes` |
 | `"rejected": true` | The build reports at least one problem |
 

@@ -565,7 +565,7 @@ answer of the step's held attempt, as `status` shows it in `step.candidate`, or 
 text mode shows it as `status` does. An activity has `actionId` and the
 action's `outcomes`; an await-signal node has `signal` and the outcomes it routes but
 `exhausted`, the same ones `status` lists. `outputSchemas` is the node's, `{}` without
-them. `files` and `instructions` are the step's files folder and its instructions
+them; a workflow step's has its child's too (host.md §2, Child runs). `files` and `instructions` are the step's files folder and its instructions
 file (host.md §3), null when it has none; the files are checked, or made again, as
 before a dispatch. `from` is the arrow into the node, as `status` gives it in
 `position.from`. Text mode prints the same, and then the instructions themselves. A
@@ -756,6 +756,8 @@ the repository:
 ~/.spore/db/<repo key>/     # $SPORE_HOME/db/<repo key>/, outside the repository
 ├── runspore.db             # with runspore.db-wal and runspore.db-shm beside it
 └── runspore.db.files/
+
+~/.spore/compiled/          # $SPORE_HOME/compiled/, the compiled kernel; safe to delete
 ```
 
 The **project root** is `<dir>`, the nearest folder at or above the current one that

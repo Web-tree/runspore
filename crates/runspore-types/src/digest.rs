@@ -123,7 +123,8 @@ pub mod ids {
     /// action starts, `child_<32 lowercase hex>`: the same parent run, invocation and
     /// attempt always name the same child, so starting it again finds it (spec/host.md
     /// §2, Child runs). Attempt 1 is named by the run and invocation alone; a later
-    /// attempt, which only a person's retry makes, names a new child.
+    /// attempt, which only a person's retry makes, names a new child, and the host uses
+    /// that name only once the earlier child has ended.
     pub fn child_run(
         tenant: &str,
         parent_run_id: &str,

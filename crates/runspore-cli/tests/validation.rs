@@ -7,7 +7,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{run, Dir, Out, BIN};
+use common::{run, Dir, Out, BIN, SPORE_HOME};
 use serde_json::{json, Value};
 
 /// The catalogue's example folders and their expected text.
@@ -33,6 +33,7 @@ fn spore(cwd: &Path, path: &Path, args: &[&str]) -> Out {
     let mut cmd = Command::new(BIN);
     cmd.current_dir(cwd)
         .env("PATH", path)
+        .env("SPORE_HOME", SPORE_HOME)
         .env_remove("RUNSPORE_DB")
         .args(args);
     run(cmd)

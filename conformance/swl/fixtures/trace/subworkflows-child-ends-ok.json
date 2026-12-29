@@ -1,0 +1,21 @@
+{
+  "fixture": "trace",
+  "title": "A definition that declares no outcomes ends ok at a complete node without outcome",
+  "spec": "subworkflows §2",
+  "profiles": ["core", "subworkflows"],
+  "definition": {
+    "language": "swl",
+    "name": "notify",
+    "start": "send",
+    "requires": ["core"],
+    "actions": {"send": {"effect": "idempotent", "outcomes": ["ok"]}},
+    "nodes": {"send": {"kind": "activity", "action": "send", "routes": {"ok": "done"}}, "done": {"kind": "complete"}}
+  },
+  "steps": [
+    {"event": {"type": "start", "runId": "r1/announce/1"}, "expect": {"status": "running"}},
+    {
+      "event": {"type": "result", "invocation": {"node": "send", "visit": 1}, "status": "success", "outcome": "ok"},
+      "expect": {"status": "completed", "outcome": "ok", "result": null}
+    }
+  ]
+}

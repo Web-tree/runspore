@@ -6,7 +6,7 @@
 mod common;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -595,6 +595,94 @@ async fn an_unsafe_child_keeps_its_parent_stopping() {
     );
 }
 
+/// A person abandons an `unsafe` workflow step while its child's `unsafe` step still
+/// runs, then retries it: the retry attaches to that child, which is `stopping`, and
+/// does not start a second one beside it (SWL subworkflows §6, Identity).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_attaches_to_a_child_that_has_not_ended() {
+    let path = temp_db("child-retry-alive");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let release_it = Arc::new(Notify::new());
+    let (c, r) = (calls.clone(), release_it.clone());
+    let native = NativeRunner::new().function("deploy", move |_ctx, _input| {
+        let (c, r) = (c.clone(), r.clone());
+        async move {
+            c.fetch_add(1, Ordering::SeqCst);
+            r.notified().await;
+            ActivityOutput::Success {
+                outcome: "ok".into(),
+                output: json!("deployed"),
+            }
+        }
+    });
+    let engine = engine_with(&path, native, config(&path));
+    let workflow = serde_json::to_vec(&json!({
+        "format": "runspore.workflow/0.3", "name": "ship", "start": "deploy",
+        "actions": {"deploy": {"kind": "workflow", "workflow": "deploy", "effect": "unsafe"}},
+        "nodes": {
+            "deploy": {"kind": "activity", "action": "deploy", "outcomes": {"ok": "done"}},
+            "done": {"kind": "complete"}
+        },
+        "workflows": {"deploy": {
+            "format": "runspore.workflow/0.3", "name": "deploy", "start": "deploy",
+            "actions": {"deploy": {"kind": "native", "function": "deploy", "effect": "unsafe"}},
+            "nodes": {
+                "deploy": {"kind": "activity", "action": "deploy", "outcomes": {"ok": "done"}},
+                "done": {"kind": "complete"}
+            }
+        }}
+    }))
+    .unwrap();
+    let key = engine.start(&workflow, json!({}), "s1").await.unwrap().key;
+    let ticks = |what: &'static str, count: usize| {
+        let (engine, calls) = (&engine, &calls);
+        async move {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while calls.load(Ordering::SeqCst) < count {
+                assert!(Instant::now() < deadline, "{what}");
+                engine.tick().await.unwrap();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    };
+    ticks("the child's step never started", 1).await;
+    let child = child_of(&engine, &key).await;
+
+    let abandoned = engine.abandon_step(&key).await.unwrap();
+    let invocation = abandoned.invocation_id;
+    assert_eq!(view(&engine, &child.key).await.status, "stopping");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while view(&engine, &key).await.status != "needs-intervention" {
+        assert!(Instant::now() < deadline, "the parent never parked");
+        engine.tick().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    engine
+        .resolve(&key, "again", &invocation, Resolution::Retry)
+        .await
+        .unwrap();
+    for _ in 0..20 {
+        engine.tick().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    child_of(&engine, &key).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "one deploy in flight");
+    let held = view(&engine, &key).await;
+    let step = engine.async_step(&held).await.unwrap().expect("held");
+    assert_eq!((step.attempt, step.child_run), (2, Some(child.key.run)));
+
+    // The child ends, cancelled, and gives the retried attempt its result: 0.3 fails
+    // the run, since the step has no `failed` arrow.
+    release_it.notify_one();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while view(&engine, &key).await.status != "failed" {
+        assert!(Instant::now() < deadline, "the parent never ended");
+        engine.tick().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
 /// 0.3: a branch that loses the race at its gather is cancelled; its child is
 /// cancelled as its parent's cancel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -690,7 +778,7 @@ impl Hook for CancelAtClaim {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_parent_cancelled_before_its_child_exists_cancels_it_at_once() {
     let path = temp_db("child-cancel-early");
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
     let native = NativeRunner::new().function("deploy", move |_ctx, _input| {
         counted.fetch_add(1, Ordering::SeqCst);
