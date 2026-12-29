@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.5](https://github.com/Web-tree/runspore/compare/v0.15.4...v0.15.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update wasm-tools crates to 0.264.0 ([#359](https://github.com/Web-tree/runspore/issues/359)) ([513aa6d](https://github.com/Web-tree/runspore/commit/513aa6ddc6dfe6946ae922abde3aa0874f42c31f))
+* **release:** publish the release after the skipped changes job ([#423](https://github.com/Web-tree/runspore/issues/423)) ([3b1b9f6](https://github.com/Web-tree/runspore/commit/3b1b9f61e6e1bd55555be4c485299daa02a63483))
+
 ## [0.15.4](https://github.com/Web-tree/runspore/compare/v0.15.3...v0.15.4) (2026-12-28)
 
 
