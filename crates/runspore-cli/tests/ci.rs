@@ -208,3 +208,35 @@ fn every_file_the_code_names_runs_the_tests() {
         failures.join("\n")
     );
 }
+
+/// A release skips the `changes` job, and GitHub then skips every job after it whose
+/// `if` has no status function, though `build` ran: 0.14.0 to 0.15.2 stayed drafts.
+#[test]
+fn a_release_runs_every_job_after_the_skipped_changes_job() {
+    let text = std::fs::read_to_string(repo().join(".github/workflows/release.yml")).unwrap();
+    let (_, jobs) = text.split_once("\njobs:\n").unwrap();
+    let mut after = Vec::new();
+    let mut job = "";
+    let mut needs = false;
+    for line in jobs.lines() {
+        if line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(':') {
+            (job, needs) = (line.trim().trim_end_matches(':'), false);
+        } else if line.starts_with("    needs:") {
+            needs = true;
+        } else if line.starts_with("    if:") && needs {
+            after.push(job);
+        }
+    }
+    assert_eq!(after, ["build", "archives", "publish", "crates"]);
+    for job in after {
+        let (_, body) = jobs.split_once(&format!("  {job}:\n")).unwrap();
+        let (_, condition) = body.split_once("    if:").unwrap();
+        let (condition, _) = condition
+            .split_once("    runs-on:")
+            .unwrap_or((condition, ""));
+        assert!(
+            condition.contains("always()") || condition.contains("!cancelled()"),
+            "{job} is skipped on a release: {condition}"
+        );
+    }
+}
