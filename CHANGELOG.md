@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.6](https://github.com/Web-tree/runspore/compare/v0.15.5...v0.15.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate jsonschema to 0.68.0 ([#427](https://github.com/Web-tree/runspore/issues/427)) ([49a19a7](https://github.com/Web-tree/runspore/commit/49a19a7cbf16d4692d7de087bdce9c7b2a86bbb9))
+* **deps:** update rust crate wasmtime to v52 ([#409](https://github.com/Web-tree/runspore/issues/409)) ([a31458c](https://github.com/Web-tree/runspore/commit/a31458c0223cf276dd0ee8411a4da5d2164c534f))
+
 ## [0.15.5](https://github.com/Web-tree/runspore/compare/v0.15.4...v0.15.5) (2026-12-29)
 
 
