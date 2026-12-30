@@ -5,6 +5,12 @@
   ],
   "packageRules": [
     {
+      "description": "`fix` makes release-please publish a release by itself, and config:recommended gives it to production dependencies. As `chore`, an update goes out with the next release.",
+      "matchPackageNames": ["*"],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps"
+    },
+    {
       "description": "Automerge non-major updates once CI is green.",
       "matchUpdateTypes": ["patch", "pin", "digest"],
       "automerge": true
