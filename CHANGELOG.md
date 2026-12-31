@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.7](https://github.com/Web-tree/runspore/compare/v0.15.6...v0.15.7) (2026-12-31)
+
+
+### Bug Fixes
+
+* **host:** shutdown gives a stopped command its whole stop grace ([#435](https://github.com/Web-tree/runspore/issues/435)) ([a0d93ea](https://github.com/Web-tree/runspore/commit/a0d93eafed599debf59331a1a8648fae7bb5fc36)), refs [#419](https://github.com/Web-tree/runspore/issues/419)
+
 ## [0.15.6](https://github.com/Web-tree/runspore/compare/v0.15.5...v0.15.6) (2026-12-30)
 
 
