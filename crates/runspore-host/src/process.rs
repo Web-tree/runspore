@@ -13,7 +13,7 @@ use runspore_types::store::ProcessRecord;
 /// How often a stopping host looks whether the group is gone.
 const POLL: Duration = Duration::from_millis(20);
 /// How long the host waits for a group to be gone after SIGKILL.
-const AFTER_KILL: Duration = Duration::from_secs(1);
+pub(crate) const AFTER_KILL: Duration = Duration::from_secs(1);
 
 /// What the check before a lease expiry found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

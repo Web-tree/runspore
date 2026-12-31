@@ -504,7 +504,10 @@ fn a_worker_and_a_separate_signal_process_share_one_database() {
 /// a 30-second idempotent step is in flight:
 /// the process stops the command, exits 130 within twice the grace period plus a
 /// margin, and has already applied the stopped attempt, so attempt 2 is authorized
-/// before any other worker starts. A second worker then performs it.
+/// before any other worker starts. A second worker then performs it. Both keep the
+/// default lease, which is longer than the test: attempt 2 can only come from the
+/// stopped attempt's result, and a slow disk does not use up an attempt whose lease ran
+/// out before its command started.
 #[test]
 fn an_interrupt_stops_a_worker_within_the_grace_period_and_another_finishes() {
     use nix::sys::signal::{SIGHUP, SIGINT};
@@ -521,9 +524,11 @@ fn an_interrupt_stops_a_worker_within_the_grace_period_and_another_finishes() {
             .as_str()
             .unwrap()
             .to_string();
-        let mut argv = vec!["--grace-ms", "300"];
+        let default_lease = ["--native-kernel", "--poll-ms", "20"];
+        let mut argv = default_lease.to_vec();
+        argv.extend_from_slice(&["--grace-ms", "300"]);
         argv.extend_from_slice(command);
-        let mut worker = dir.spawn(&args(&argv));
+        let mut worker = dir.spawn(&argv);
         while dir.effects().is_empty() {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -547,7 +552,9 @@ fn an_interrupt_stops_a_worker_within_the_grace_period_and_another_finishes() {
             "{name}: {status}"
         );
 
-        let mut finisher = dir.spawn(&args(&["worker", "--run", &run, "--until-parked"]));
+        let mut argv = default_lease.to_vec();
+        argv.extend_from_slice(&["worker", "--run", &run, "--until-parked"]);
+        let mut finisher = dir.spawn(&argv);
         let deadline = Instant::now() + Duration::from_secs(5);
         while dir.effects().len() < 2 {
             assert!(
