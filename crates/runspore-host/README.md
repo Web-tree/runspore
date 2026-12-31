@@ -41,8 +41,9 @@ a non-retryable `failure`.
 `shutdown()`. `shutdown()` can also be called on its own, e.g. on SIGINT while
 `run_until_parked` is being dropped. From its first call no attempt is ever claimed
 again, by it or by any later `tick`. It waits up to `shutdown_grace_ms` for in-flight
-attempts, then fires every remaining attempt's stop signal and waits up to
-`shutdown_grace_ms` again. An attempt whose runner returns is finished with what the
+attempts, then fires every remaining attempt's stop signal and waits again, up to
+`shutdown_grace_ms` or, when that is longer, `stop_grace_ms` plus 1 s, the time a
+stopped command has to end. An attempt whose runner returns is finished with what the
 runner reported (a stopped `command` reports `unknown` / `command.stopped`), so the
 kernel decides at once instead of after a lease. Attempts that still have not
 returned are aborted, unfinished: their leases expire. A last tick then sweeps and

@@ -949,6 +949,52 @@ async fn a_command_stopped_by_shutdown_is_finished_and_an_unsafe_run_parks_at_on
     assert_eq!(view.status, "needs-intervention");
 }
 
+/// A stopped command has `stop_grace_ms` to end, also when `shutdown_grace_ms` is
+/// shorter: its try is finished, not left to lease expiry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_waits_for_a_command_that_ends_within_its_stop_grace() {
+    let path = temp_db("slow-stop");
+    let ready = path.with_extension("ready");
+    let script = "trap 'sleep 1; exit 0' TERM; : > \"$0\"; while :; do sleep 0.05; done";
+    let workflow = serde_json::to_vec(&json!({
+        "format": "runspore.workflow/0.2",
+        "name": "tidy",
+        "start": "tidy",
+        "actions": {
+            "tidy": {"kind": "command", "effect": "unsafe",
+                     "argv": ["/bin/sh", "-c", script, ready]}
+        },
+        "nodes": {
+            "tidy": {"kind": "activity", "action": "tidy", "outcomes": {"ok": "done"}},
+            "done": {"kind": "complete"}
+        }
+    }))
+    .unwrap();
+    let config = EngineConfig {
+        shutdown_grace_ms: 100,
+        ..EngineConfig::default()
+    };
+    let engine = kernel_engine(
+        store(&path, Some(ManualClock::new(T0))),
+        Arc::new(NativeReducer),
+        NativeRunner::new(),
+        config,
+    );
+    let key = engine
+        .start(&workflow, json!({}), "tidy")
+        .await
+        .unwrap()
+        .key;
+    assert_eq!(engine.tick().await.unwrap().dispatched, 1);
+    while !ready.exists() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    engine.shutdown().await;
+    let reported = results(&engine, &key).await;
+    assert_eq!(reported.len(), 1, "the stopped attempt was not finished");
+    assert_eq!(reported[0]["error"]["code"], "command.stopped");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_applies_the_drained_result_and_claims_nothing_new() {
     let path = temp_db("shutdown");

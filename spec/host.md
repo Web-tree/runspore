@@ -284,12 +284,14 @@ One bounded pass. It never blocks on an activity.
 
 `serve(shutdown)` repeats `tick`, sleeping `poll_ms` when a tick did nothing. On
 shutdown it stops claiming and waits up to `shutdown_grace_ms` for in-flight attempts.
-It then signals the rest to stop and waits once more; an attempt whose runner returns
-is finished normally with what the runner reported (a stopped command reports
-`unknown`), so the next worker does not wait for a lease. Attempts that still have not
-returned are aborted and left to lease expiry, except that a store write already under
-way is waited for, up to 10 seconds. A final pass then sweeps and coordinates without
-dispatching, so results recorded during the drain are applied before the process exits.
+It then signals the rest to stop and waits once more, up to `shutdown_grace_ms` or, when
+that is longer, `stop_grace_ms` plus 1 s, the time a stopped command has to end; an
+attempt whose runner returns is finished normally with what the runner reported (a
+stopped command reports `unknown`), so the next worker does not wait for a lease.
+Attempts that still have not returned are aborted and left to lease expiry, except that a
+store write already under way is waited for, up to 10 seconds. A final pass then sweeps
+and coordinates without dispatching, so results recorded during the drain are applied
+before the process exits.
 The same sequence is available as `shutdown()`; after it the engine never claims again.
 
 `run_until_parked(key)` ticks until that run is terminal, `waiting`,

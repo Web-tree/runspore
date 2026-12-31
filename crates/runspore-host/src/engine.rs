@@ -34,7 +34,7 @@ use crate::external;
 use crate::files::{self, FilesDir, StepFiles, Unmade};
 use crate::guard;
 use crate::needs::Need;
-use crate::process::{self, Leftover};
+use crate::process::{self, Leftover, AFTER_KILL};
 use crate::progress::{self, Change, Happened, Progress};
 
 mod cancel;
@@ -1444,8 +1444,9 @@ impl Engine {
     }
 
     /// Stops the engine for good: from now on no attempt is claimed, by this call or
-    /// any later `tick`. Waits up to `shutdown_grace_ms` for in-flight attempts,
-    /// signals the rest to stop and waits up to `shutdown_grace_ms` again; an attempt
+    /// any later `tick`. Waits up to `shutdown_grace_ms` for in-flight attempts, signals
+    /// the rest to stop and waits again, up to `shutdown_grace_ms` or, when that is
+    /// longer, `stop_grace_ms` plus 1 s, the time a stopped command has to end; an attempt
     /// whose runner returns is finished with what it reported. Attempts still running
     /// are aborted and left to lease expiry, except that a store write under way is
     /// waited for, up to 10 seconds. A last tick then sweeps and coordinates, so the
@@ -1457,7 +1458,10 @@ impl Engine {
         let grace = Duration::from_millis(inner.config.shutdown_grace_ms);
         inner.drain(grace).await;
         inner.shutdown.send_replace(true);
-        inner.drain(grace).await;
+        // A stopped command has `stop_grace_ms` to end and may then need a SIGKILL: giving
+        // up on it sooner would leave its result unrecorded.
+        let stop = Duration::from_millis(inner.config.stop_grace_ms) + AFTER_KILL;
+        inner.drain(grace.max(stop)).await;
         let mut tasks = std::mem::take(&mut *lock(&inner.tasks));
         tasks.abort_all();
         // An abort does not interrupt a store write under way: wait for it, so the last
