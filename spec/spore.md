@@ -1,10 +1,11 @@
 # Spores: manifest, lock, registry and installation
 
 **Status: specified on 2027-01-01.** Built so far: `spore validate` checks the author
-manifest (§1, §2) and the workflows and actions it exports. `spore` has none of the
-other commands below until their tickets land: the spore artifact (#248), local
-dependencies and the lock (#249), installing (#250), what a run records (#251), finding
-spore roots (#252), publishing (#253) and the official registry (#260).
+manifest (§1, §2) and the workflows and actions it exports, and every command finds the
+spore and the project it is in ([cli.md](cli.md), Project folder). `spore` has none of
+the other commands below until their tickets land: the spore artifact (#248), local
+dependencies and the lock (#249), installing (#250), what a run records (#251),
+publishing (#253) and the official registry (#260).
 
 A **spore** is a versioned unit that provides workflows, actions, or both. This file
 says what an author writes (§1, §2), how versions are chosen (§3), what resolution

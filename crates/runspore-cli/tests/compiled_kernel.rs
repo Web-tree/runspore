@@ -70,9 +70,12 @@ fn a_command_keeps_the_compiled_kernel_and_a_broken_one_is_compiled_again() {
 /// The folder holds native code, and a repository can commit anything inside itself.
 #[test]
 fn a_home_inside_the_checkout_keeps_no_kernel() {
-    for marker in [".git", ".spore"] {
+    for marker in [".git", ".spore", "spore.toml"] {
         let dir = dir();
-        std::fs::create_dir_all(dir.file(marker)).unwrap();
+        match marker {
+            "spore.toml" => std::fs::write(dir.file(marker), "").unwrap(),
+            folder => std::fs::create_dir_all(dir.file(folder)).unwrap(),
+        }
         for home in [PathBuf::from("home"), dir.file("home"), dir.file(".spore")] {
             completes(&dir, &home);
             let kept = dir.path.join(&home).join("compiled");

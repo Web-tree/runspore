@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+use runspore_build::MANIFEST_FILE;
+
 use crate::cli::{Fail, Output};
 
 /// The project folder, at a repository's root.
@@ -28,9 +30,108 @@ const LEGACY: [&str; 4] = [
     "runspore.db.files",
 ];
 
-/// The nearest folder at or above `from` that holds a `.spore/` directory.
-pub fn find(from: &Path) -> Option<&Path> {
-    from.ancestors().find(|dir| dir.join(FOLDER).is_dir())
+/// A spore root (docs/design/c22-project-layout.md) and the folder it is the spore of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Spore {
+    /// What the spore is called by: the folder holding `.spore/`, or, in a repository
+    /// that is only a spore, the spore root itself.
+    folder: PathBuf,
+    /// The spore root: where `spore.toml` and `workflows/` are.
+    root: PathBuf,
+}
+
+impl Spore {
+    /// The spore `dir` is the folder of. `$SPORE_HOME` is never a project folder, and a
+    /// `spore.toml` inside a `.spore/` belongs to the folder above.
+    fn at(dir: &Path, home: Option<&Path>) -> Option<Self> {
+        let hidden = dir.join(FOLDER);
+        let root = if hidden.is_dir() && home.is_none_or(|home| home != real(&hidden)) {
+            hidden
+        } else if dir.join(MANIFEST_FILE).is_file() && dir.file_name() != Some(FOLDER.as_ref()) {
+            dir.to_path_buf()
+        } else {
+            return None;
+        };
+        Some(Self {
+            folder: dir.to_path_buf(),
+            root,
+        })
+    }
+
+    /// The nearest spore at or above `from`: the one a bare workflow name is looked up
+    /// in.
+    fn current(from: &Path) -> Option<Self> {
+        let home = home(from).map(|home| real(&home));
+        from.ancestors()
+            .find_map(|dir| Self::at(dir, home.as_deref()))
+    }
+
+    /// The project `from` is in: the outermost spore at or above the current one whose
+    /// manifest lists it, by itself or through other local spores; else the current one.
+    fn project(from: &Path) -> Option<Self> {
+        let current = Self::current(from)?;
+        let home = home(from).map(|home| real(&home));
+        let target = real(&current.root);
+        let above = current.folder.ancestors().skip(1);
+        let lists = above
+            .filter_map(|dir| Self::at(dir, home.as_deref()))
+            .filter(|spore| spore.lists(&target))
+            .last();
+        Some(lists.unwrap_or(current))
+    }
+
+    /// Whether a path dependency of this spore, or of a local spore it lists, is
+    /// `target`, a real path. A manifest that cannot be read lists nothing here;
+    /// `validate` says what is wrong with it.
+    fn lists(&self, target: &Path) -> bool {
+        let mut seen = vec![real(&self.root)];
+        let mut next = 0;
+        while let Some(root) = seen.get(next).cloned() {
+            next += 1;
+            for path in local_paths(&root) {
+                let listed = real(&root.join(path));
+                if listed == target {
+                    return true;
+                }
+                if !seen.contains(&listed) {
+                    seen.push(listed);
+                }
+            }
+        }
+        false
+    }
+
+    /// Refuses a folder that holds both `spore.toml` and `.spore/`.
+    fn one_root(&self) -> Result<(), Fail> {
+        if self.root == self.folder || !self.folder.join(MANIFEST_FILE).is_file() {
+            return Ok(());
+        }
+        Err(Fail::usage(
+            "manifest.two-roots",
+            format!(
+                "{} holds both {MANIFEST_FILE} and {FOLDER}/: keep {MANIFEST_FILE} when the repository is only a spore, else move it into {FOLDER}/",
+                self.folder.display()
+            ),
+        ))
+    }
+}
+
+/// The paths of the local spores the manifest in `root` names, as written.
+fn local_paths(root: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap_or_default();
+    let manifest = runspore_build::manifest::value(&text).unwrap_or_default();
+    ["dependencies", "dev-dependencies"]
+        .iter()
+        .filter_map(|table| manifest.get(table)?.as_object())
+        .flat_map(Map::values)
+        .filter_map(|source| source.get("path")?.as_str().map(String::from))
+        .collect()
+}
+
+/// The project root at or above `from`: the folder that holds the project folder, or the
+/// top folder of a repository that is only a spore.
+pub fn find(from: &Path) -> Option<PathBuf> {
+    Spore::project(from).map(|project| project.folder)
 }
 
 fn absolute(cwd: &Path, path: &Path) -> PathBuf {
@@ -99,7 +200,7 @@ fn shared(cwd: &Path) -> Result<PathBuf, Fail> {
     })?;
     Ok(home
         .join("db")
-        .join(repository_key(find(cwd).unwrap_or(cwd)))
+        .join(repository_key(&find(cwd).unwrap_or(cwd.to_path_buf())))
         .join(DATABASE))
 }
 
@@ -124,13 +225,16 @@ pub fn compiled(cwd: &Path) -> Option<PathBuf> {
     let home = home(cwd)?;
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let (cwd, at) = (real(cwd), real(&home));
-    // `~/.spore` does not make `~` a project.
+    // Any folder holding a `.spore/` counts, a home that is a repository's own `.spore/`
+    // included, and any holding a `spore.toml`. Only `~/.spore` does not make `~` one.
     let user = std::env::home_dir().map(|dir| real(&dir));
-    let project = find(&cwd).filter(|root| Some(*root) != user.as_deref());
     let in_checkout = cwd
         .ancestors()
-        .filter(|dir| dir.join(".git").exists())
-        .chain(project)
+        .filter(|dir| {
+            dir.join(".git").exists()
+                || dir.join(MANIFEST_FILE).is_file()
+                || (dir.join(FOLDER).is_dir() && user.as_deref() != Some(*dir))
+        })
         .any(|root| at.starts_with(root));
     (!in_checkout).then(|| home.join("compiled"))
 }
@@ -239,15 +343,21 @@ pub struct Settings {
     pub disk_floor_mb: Option<u64>,
 }
 
-/// The settings of the project folder found by walking up from `cwd`: none without one
-/// or when it has no `settings.json`. A file that is not JSON, holds a key spore does
+/// The settings of the project found by walking up from `cwd`: none without one or when
+/// it has no `settings.json`. A file that is not JSON, holds a key spore does
 /// not know, a slot count that is not a whole number from 1, or a disk floor that is
 /// not a whole number from 0 is refused with exit 2.
 pub fn settings(cwd: &Path) -> Result<Settings, Fail> {
-    let Some(root) = find(cwd) else {
+    let Some(project) = Spore::project(cwd) else {
         return Ok(Settings::default());
     };
-    let path = root.join(FOLDER).join(SETTINGS);
+    project.one_root()?;
+    // A repository that is only a spore has no project folder: `[worker]` of its
+    // manifest holds the settings (spec/spore.md §1).
+    let only_spore = project.root == project.folder;
+    let path = project
+        .root
+        .join(if only_spore { MANIFEST_FILE } else { SETTINGS });
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
@@ -262,7 +372,15 @@ pub fn settings(cwd: &Path) -> Result<Settings, Fail> {
             format!("{}: {message}", path.display()),
         )
     };
-    let value: Value = serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))?;
+    let value: Value = if only_spore {
+        let manifest = runspore_build::manifest::value(&text).map_err(invalid)?;
+        match manifest.get("worker") {
+            Some(worker) => json!({"worker": worker}),
+            None => json!({}),
+        }
+    } else {
+        serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))?
+    };
     let unknown = |object: &Map<String, Value>, at: &str, known: &[&str]| match object
         .keys()
         .find(|k| !known.contains(&k.as_str()))
@@ -323,7 +441,7 @@ pub fn base_dir(given: Option<&Path>, cwd: &Path) -> Result<PathBuf, Fail> {
             }
             Ok(dir)
         }
-        None => Ok(find(cwd).unwrap_or(cwd).to_path_buf()),
+        None => Ok(find(cwd).unwrap_or_else(|| cwd.to_path_buf())),
     }
 }
 
@@ -383,13 +501,15 @@ fn keep_ignore_file(folder: &Path) -> io::Result<()> {
 /// `spore init`: the project folder at the repository root, or a refusal that creates
 /// nothing.
 pub fn init(cwd: &Path) -> Result<Output, Fail> {
+    let user = home(cwd).map(|home| real(&home));
+    let is_home = |folder: &Path| user.as_ref() == Some(&real(folder));
     let root = cwd
         .ancestors()
         .find(|dir| dir.join(".git").exists())
         .unwrap_or(cwd);
     if let Some(other) = cwd
         .ancestors()
-        .find(|dir| *dir != root && dir.join(FOLDER).is_dir())
+        .find(|dir| *dir != root && dir.join(FOLDER).is_dir() && !is_home(&dir.join(FOLDER)))
     {
         return Err(Fail::usage(
             "project.nested",
@@ -397,6 +517,16 @@ pub fn init(cwd: &Path) -> Result<Output, Fail> {
                 "{} already exists; the project folder belongs at the repository root {}",
                 other.join(FOLDER).display(),
                 root.display()
+            ),
+        ));
+    }
+    if root.join(MANIFEST_FILE).is_file() {
+        return Err(Fail::usage(
+            "project.is-a-spore",
+            format!(
+                "{} is a spore of its own: its workflows go in {}, with no {FOLDER}/",
+                root.display(),
+                root.join(WORKFLOWS).display()
             ),
         ));
     }
@@ -449,7 +579,7 @@ pub fn init(cwd: &Path) -> Result<Output, Fail> {
 }
 
 /// A workflow argument as given or, for a bare name (not an existing path, no `/`),
-/// the folder under the project folder's `workflows/` whose graph id is that name.
+/// the folder under the current spore's `workflows/` whose graph id is that name.
 pub fn workflow(arg: &Path, cwd: &Path) -> Result<PathBuf, Fail> {
     let Some(name) = arg.to_str() else {
         return Ok(arg.to_path_buf());
@@ -457,16 +587,17 @@ pub fn workflow(arg: &Path, cwd: &Path) -> Result<PathBuf, Fail> {
     if name.is_empty() || name.contains('/') || cwd.join(arg).symlink_metadata().is_ok() {
         return Ok(arg.to_path_buf());
     }
-    let Some(root) = find(cwd) else {
+    let Some(spore) = Spore::current(cwd) else {
         return Err(Fail::usage(
             "workflow.not-found",
             format!(
-                "{name} is neither a path nor a workflow: no project folder ({FOLDER}/) at or above {}",
+                "{name} is neither a path nor a workflow: no project folder ({FOLDER}/) or {MANIFEST_FILE} at or above {}",
                 cwd.display()
             ),
         ));
     };
-    let workflows = root.join(FOLDER).join(WORKFLOWS);
+    spore.one_root()?;
+    let workflows = spore.root.join(WORKFLOWS);
     let mut names = Vec::new();
     let mut matches = Vec::new();
     let mut broken = None;
@@ -525,18 +656,19 @@ fn folders(workflows: &Path) -> Vec<PathBuf> {
     folders
 }
 
-/// The workflows of the project folder found by walking up from `cwd`, by name, each
+/// The workflows of the current spore, the nearest at or above `cwd`, by name, each
 /// with its folder; a folder whose name cannot be read is left out.
-pub fn workflows(cwd: &Path) -> Vec<(String, PathBuf)> {
-    let Some(root) = find(cwd) else {
-        return Vec::new();
+pub fn workflows(cwd: &Path) -> Result<Vec<(String, PathBuf)>, Fail> {
+    let Some(spore) = Spore::current(cwd) else {
+        return Ok(Vec::new());
     };
-    let mut found: Vec<(String, PathBuf)> = folders(&root.join(FOLDER).join(WORKFLOWS))
+    spore.one_root()?;
+    let mut found: Vec<(String, PathBuf)> = folders(&spore.root.join(WORKFLOWS))
         .into_iter()
         .filter_map(|folder| Some((runspore_build::name(&folder).ok()?, folder)))
         .collect();
     found.sort();
-    found
+    Ok(found)
 }
 
 #[cfg(test)]
