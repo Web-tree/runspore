@@ -13,6 +13,7 @@ use runspore_types::digest;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::link::Located;
 use crate::manifest::{Dependency, Manifest, Source, ACTIONS_DIR, MANIFEST_FILE};
 use crate::{
     action, check, check_manifest_on, encode_artifact, BuildError, Built, File, Machine, Report,
@@ -100,6 +101,16 @@ pub struct Spore {
     /// Every file of the spore an export is read from, and `spore.toml`, by path from the
     /// spore root.
     files: BTreeMap<String, File>,
+}
+
+/// Where the dependencies of the spore in `folder` are, by the key its manifest has for
+/// each: every one that can be found.
+pub fn dependencies(folder: &Path, machine: &Machine) -> BTreeMap<String, Located> {
+    let Some(file) = crate::manifest_in(folder) else {
+        return BTreeMap::new();
+    };
+    let root = folder.join(file.parent().unwrap_or(Path::new("")));
+    crate::link::dependencies(&root, machine)
 }
 
 /// What checking a spore with its exports gives.

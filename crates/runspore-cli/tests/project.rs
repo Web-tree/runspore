@@ -668,3 +668,42 @@ fn a_workflow_of_a_dependency_is_named_with_it() {
     assert_eq!(listed["valid"], json!(true));
     assert_ne!(code("nothing/thumbs"), json!("workflow.not-exported"));
 }
+
+/// A workflow another spore exports is held to what an export may use, however it is
+/// reached; the same workflow is that spore's own inside it.
+#[test]
+fn a_dependency_s_workflow_may_not_need_its_dev_dependencies() {
+    let (repo, local) = with_local_spore("export-rule");
+    let manifest = format!(
+        "{FORMAT}[spore]\nname = \"images\"\n[exports]\nworkflows = [\"thumbs\"]\n\
+         [dev-dependencies]\nfixtures = {{ path = \"fixtures\" }}\n"
+    );
+    std::fs::write(local.join("spore.toml"), manifest).unwrap();
+    let fixtures = local.join("fixtures");
+    std::fs::create_dir_all(fixtures.join("actions/fake")).unwrap();
+    let exports =
+        format!("{FORMAT}[spore]\nname = \"fixtures\"\n[exports]\nactions = [\"fake\"]\n");
+    std::fs::write(fixtures.join("spore.toml"), exports).unwrap();
+    let action = r#"{"format": "runspore.action/0.1", "signature": {"effect": "pure"},
+        "binding": {"kind": "command", "argv": ["true"]}}"#;
+    std::fs::write(fixtures.join("actions/fake/action.json"), action).unwrap();
+    let settings = r#"{"format": "runspore.workflow/0.2", "actions": {"step": {"use": "fixtures/fake"}},
+        "nodes": {"work": {"action": "step"}}}"#;
+    std::fs::write(local.join("workflows/thumbs/settings.json"), settings).unwrap();
+    for command in ["start", "validate"] {
+        let out = repo.spore(&repo.root, &["--json", command, "images/thumbs"]);
+        assert_eq!(
+            out.code(),
+            Some(2),
+            "{command}: {}{}",
+            out.stdout,
+            out.stderr
+        );
+        assert!(
+            out.stdout.contains("use.unknown-dependency"),
+            "{}",
+            out.stdout
+        );
+        ok(&repo.spore(&local, &["--json", command, "thumbs"]));
+    }
+}

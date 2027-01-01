@@ -235,7 +235,8 @@ digest (artifact.md §4); `executable` is `true` when the file had any execute b
 - **A4.** The same files give the same bytes, wherever the folder is.
 - **A5.** `spore inspect` prints the manifest, each exported action's signature with its
   schemas in package form, and what the spore may do (§7). The last two are worked out
-  from the files it holds.
+  from the files it holds. When an export uses a spore that is not here, they are null and
+  `missing` lists the dependencies.
 - **A6.** It is not a workflow: `start` and `run` refuse it and list its workflows
   (`workflow.spore-artifact`). `build --composed` is for one workflow
   (`build.composed-spore`).

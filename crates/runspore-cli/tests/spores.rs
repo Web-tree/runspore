@@ -462,3 +462,54 @@ fn a_spore_s_step_runners_are_tried_wherever_they_are() {
         assert_eq!(out.json()["allows"], json!({"programs": ["git"]}));
     }
 }
+
+/// A spore that uses an action of a local spore is built without it, and is still tried
+/// whole; what the other does is not told by looking at this one alone.
+#[test]
+fn a_spore_that_uses_another_is_built_and_inspected_without_it() {
+    let manifest = MANIFEST.replace("[\"thumbnails\"]", "[\"thumbnails\"]\nactions = [\"day\"]")
+        + "\n[dependencies]\n\"@acme/checks\" = { path = \"checks\", version = \"1.2\" }\n";
+    let settings = r#"{"format": "runspore.workflow/0.2", "actions": {"work": {"use": "@acme/checks/lint"}},
+        "nodes": {"work": {"action": "work"}}}"#;
+    let dir = spore("spore-uses", "images", &manifest, settings);
+    let dot = |name: &str| {
+        format!("digraph {name} {{\n  dialect=\"runspore/0.2\"; start=work;\n  work -> done;\n  done [kind=complete];\n}}\n")
+    };
+    let write = |path: &str, text: &str| {
+        let target = dir.file("images").join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, text).unwrap();
+    };
+    let action = |binding: &str| {
+        format!(
+            r#"{{"format": "runspore.action/0.1", "signature": {{"effect": "pure"}}, "binding": {binding}}}"#
+        )
+    };
+    write("workflows/thumbnails/workflow.dot", &dot("thumbnails"));
+    write(
+        "actions/day/action.json",
+        &action(r#"{"kind": "workflow"}"#),
+    );
+    write("actions/day/workflow.dot", &dot("day"));
+    write("actions/day/settings.json", settings);
+    write(
+        "checks/spore.toml",
+        "format = \"runspore.spore/0.1\"\n[spore]\nname = \"@acme/checks\"\n[exports]\nactions = [\"lint\"]\n",
+    );
+    write(
+        "checks/actions/lint/action.json",
+        &action(r#"{"kind": "command", "argv": ["sh"]}"#),
+    );
+    let out = dir.run(&["--json", "build", "images", "-o", "out.wasm"]);
+    assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+
+    let seen = dir.run(&["--json", "inspect", "out.wasm"]);
+    assert_eq!(seen.code(), Some(0), "{}{}", seen.stdout, seen.stderr);
+    let seen = seen.json();
+    assert_eq!(seen["missing"], json!(["@acme/checks 1.2"]));
+    assert_eq!(seen["allows"], Value::Null);
+    let entries = seen["manifest"]["entries"].as_array().unwrap();
+    assert!(!entries
+        .iter()
+        .any(|e| e["path"].as_str().unwrap().contains("checks")));
+}

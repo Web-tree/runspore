@@ -108,6 +108,21 @@ fn dependency(root: &Path, key: &str, machine: &Machine, stack: &Stack) -> Depen
     })
 }
 
+/// Every dependency of the spore root `root` that can be found, by its key.
+pub(crate) fn dependencies(root: &Path, machine: &Machine) -> BTreeMap<String, Located> {
+    let text = std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap_or_default();
+    let manifest = crate::manifest::value(&text).unwrap_or_default();
+    let keys = manifest.get("dependencies").and_then(Value::as_object);
+    let stack = Stack::at(root);
+    let found = keys.into_iter().flat_map(Map::keys).filter_map(|key| {
+        match dependency(root, key, machine, &stack) {
+            Dependency::Here(located) => Some((key.clone(), located)),
+            _ => None,
+        }
+    });
+    found.collect()
+}
+
 /// `to` as a path from the folder `base`, with `/` between its parts: `../images`.
 pub fn from(base: &Path, to: &Path) -> String {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());

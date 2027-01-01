@@ -626,18 +626,39 @@ pub fn init(cwd: &Path) -> Result<Output, Fail> {
     })
 }
 
+/// The workflow a command was given.
+pub struct Named {
+    pub path: PathBuf,
+    /// It is an export of another spore, and is held to what an export may use.
+    pub exported: bool,
+}
+
+/// The workflow `arg` names: one a dependency exports, `<dependency>/<workflow>` when no
+/// such path exists, else the current spore's own or a path.
+pub fn workflow(arg: &Path, cwd: &Path) -> Result<Named, Fail> {
+    if let Some(name) = arg.to_str().filter(|name| name.contains('/')) {
+        if cwd.join(arg).symlink_metadata().is_err() {
+            if let Some(path) = of_dependency(name, cwd)? {
+                let exported = true;
+                return Ok(Named { path, exported });
+            }
+        }
+    }
+    let path = own_workflow(arg, cwd)?;
+    Ok(Named {
+        path,
+        exported: false,
+    })
+}
+
 /// A workflow argument as given or, for a bare name (not an existing path, no `/`),
 /// the folder under the current spore's `workflows/` whose graph id is that name.
-pub fn workflow(arg: &Path, cwd: &Path) -> Result<PathBuf, Fail> {
+fn own_workflow(arg: &Path, cwd: &Path) -> Result<PathBuf, Fail> {
     let Some(name) = arg.to_str() else {
         return Ok(arg.to_path_buf());
     };
-    if name.is_empty() || cwd.join(arg).symlink_metadata().is_ok() {
+    if name.is_empty() || name.contains('/') || cwd.join(arg).symlink_metadata().is_ok() {
         return Ok(arg.to_path_buf());
-    }
-    if name.contains('/') {
-        let found = of_dependency(name, cwd)?;
-        return Ok(found.unwrap_or_else(|| arg.to_path_buf()));
     }
     let Some(spore) = Spore::current(cwd) else {
         return Err(Fail::usage(
