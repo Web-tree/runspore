@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/Web-tree/runspore/compare/v0.18.0...v0.19.0) (2027-01-01)
+
+
+### Features
+
+* **248:** build a spore and its exports into one artifact ([#453](https://github.com/Web-tree/runspore/issues/453)) ([95252b1](https://github.com/Web-tree/runspore/commit/95252b11f9b7e6be29911139d4679ea9771e3e90))
+
 ## [0.18.0](https://github.com/Web-tree/runspore/compare/v0.17.0...v0.18.0) (2027-01-01)
 
 
