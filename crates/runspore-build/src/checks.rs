@@ -21,6 +21,8 @@ use crate::diagnostic::{
     pointer, Applicability, Arg, At, Diagnostic, Edit, Fix, Found, Phase, Severity,
 };
 use crate::dot::{arrow_text, Dialect, Graph};
+use crate::fits::{fits, Fit};
+use crate::link::{Links, USE};
 use crate::near::closest;
 use crate::runner;
 use crate::settings::{self, Action, Broken, Kind, Output};
@@ -158,6 +160,8 @@ pub(crate) struct Checks<'a> {
     closure: &'a Closure,
     /// The child this folder is, by its folder's name; `None` for the root.
     here: Option<&'a str>,
+    /// The shared actions this folder links; `value` holds each as if written there.
+    links: &'a Links,
     /// 0.3: each gather's optional branches, from the `optional=true` arrows into it,
     /// once the splits are established.
     optional: BTreeMap<String, Vec<String>>,
@@ -176,6 +180,7 @@ impl<'a> Checks<'a> {
         machine: &'a Machine,
         closure: &'a Closure,
         here: Option<&'a str>,
+        links: &'a Links,
     ) -> Self {
         Self {
             folder,
@@ -196,6 +201,7 @@ impl<'a> Checks<'a> {
             misspelt: BTreeSet::new(),
             closure,
             here,
+            links,
             optional: BTreeMap::new(),
         }
     }
@@ -253,6 +259,39 @@ impl<'a> Checks<'a> {
 
     /// Every check, in order.
     pub fn run(&mut self) {
+        let before = self.found.list.len();
+        self.every_check();
+        self.place_in_use(before);
+    }
+
+    /// Moves what was found inside a linked action, which is not in this file, to the
+    /// `use` that names it, and drops the fixes that would edit it.
+    fn place_in_use(&mut self, from: usize) {
+        let inside = |at: &str| {
+            let steps = crate::diagnostic::steps(at);
+            let linked = steps.len() > 2
+                && steps[0] == "actions"
+                && self.links.actions.contains_key(&steps[1])
+                && self.spans.get(at).is_none();
+            linked.then(|| pointer(&pointer("/actions", &steps[1]), USE))
+        };
+        for d in &mut self.found.list[from..] {
+            if let Some(used) = d.pointer().and_then(inside) {
+                d.at = At::value(used);
+            }
+            d.fixes.retain(|fix| {
+                !fix.edits.iter().any(|edit| match edit {
+                    Edit::Set { at, .. }
+                    | Edit::Remove { at }
+                    | Edit::Rename { at, .. }
+                    | Edit::Replace { at, .. } => inside(at).is_some(),
+                    Edit::Dot(_) | Edit::SettingsText(_) => false,
+                })
+            });
+        }
+    }
+
+    fn every_check(&mut self) {
         if let (Some(name), Some(graph)) = (self.here, self.graph) {
             self.child(name, graph);
         }
@@ -268,10 +307,33 @@ impl<'a> Checks<'a> {
                 nodes.remove(stray);
             }
         }
+        // A linked action has the shape of the one it stands for; only what may be
+        // written beside `use` is this file's.
+        if let Some(actions) = pruned.get_mut("actions").and_then(Value::as_object_mut) {
+            let broken = self.links.broken.iter();
+            for id in self.links.actions.keys().chain(broken) {
+                let Some(used) = actions.get_mut(id) else {
+                    continue;
+                };
+                let mut shape = json!({"kind": "native", "function": USE, "effect": "pure"});
+                for key in ["retry", "priority"] {
+                    if let Some(value) = used.get(key) {
+                        shape[key] = value.clone();
+                    }
+                }
+                *used = shape;
+            }
+        }
+        for d in self.links.found.clone() {
+            self.push(d);
+        }
         let format = self.expected_format();
         settings::shape(&pruned, self.found, &mut self.broken, format);
         if !self.value.is_object() {
             return;
+        }
+        for id in &self.links.broken {
+            self.broken.add(&pointer("/actions", id));
         }
         self.format_agrees();
         self.input_schema();
@@ -575,6 +637,9 @@ impl<'a> Checks<'a> {
             return None;
         }
         let id = action;
+        if let Some(linked) = self.links.actions.get(id) {
+            return Some(linked.shared.outcomes.clone());
+        }
         let action = self.value.get("actions")?.get(id)?;
         if is_workflow_action(action) {
             // An action that closes a cycle is reported as such, not by its routes.
@@ -661,6 +726,37 @@ impl<'a> Checks<'a> {
         !unusable
     }
 
+    /// Each count of milliseconds of the action at `here` fits what the kernel holds.
+    fn durations(&mut self, here: &str) {
+        for (object, field) in [
+            ("retry", "backoffMs"),
+            ("retry", "maxBackoffMs"),
+            ("async", "timeoutMs"),
+            ("async", "leaseMs"),
+        ] {
+            let at = pointer(&pointer(here, object), field);
+            let ms = self.value.pointer(&at).and_then(Value::as_str);
+            let too_large = ms
+                .and_then(|ms| ms.parse::<u64>().ok())
+                .is_some_and(|ms| ms > i64::MAX as u64);
+            if too_large && !self.broken.touches(&at) {
+                let limit = json!(i64::MAX.to_string());
+                self.push(
+                    Diagnostic::new("settings.too-large", At::value(&at))
+                        .arg("value", Arg::Input(at.clone()))
+                        .arg("place", Arg::Place(at.clone()))
+                        .fix(
+                            Fix::review(vec![Edit::Set {
+                                at: at.clone(),
+                                value: limit.clone(),
+                            }])
+                            .arg("limit", Arg::Computed(limit)),
+                        ),
+                );
+            }
+        }
+    }
+
     fn action(&mut self, id: &str) {
         let here = pointer("/actions", id);
         if self.broken.within(&here) {
@@ -674,6 +770,27 @@ impl<'a> Checks<'a> {
         }
         if !crate::is_node_id(id) {
             self.push(Diagnostic::new("action.bad-name", At::key(&here)));
+        }
+        if let Some(linked) = self.links.actions.get(id) {
+            // Checked in its own folder, but for what depends on this one: the `retry`
+            // written here, and the outcomes this workflow's dialect keeps for itself. Its
+            // files join this workflow's.
+            self.durations(&here);
+            let outcomes: Vec<Value> = linked.shared.outcomes.iter().map(|o| json!(o)).collect();
+            self.outcome_list(&ACTION_OUTCOMES, &pointer(&here, "outcomes"), &outcomes);
+            // Its place in the package: the package, `actions`, the action.
+            let level = 2 + self.depth() + runspore_schema::nesting(&linked.shared.action);
+            if level > runspore_types::canonical::MAX_DEPTH {
+                let at = pointer(&here, USE);
+                self.push(
+                    Diagnostic::new("use.too-deep", At::value(&at)).arg("name", Arg::Input(at)),
+                );
+            }
+            let mut files = self.files.borrow_mut();
+            for file in linked.entries(id) {
+                files.insert((file.path.clone(), file.owner.clone()), file);
+            }
+            return;
         }
         if is_workflow_action(&raw) && !self.broken.touches(&pointer(&here, "kind")) {
             self.workflow_action(id, &raw);
@@ -709,33 +826,7 @@ impl<'a> Checks<'a> {
         }
         self.bundled_programs(id, &raw);
         self.runner(id, &raw);
-        for (object, field) in [
-            ("retry", "backoffMs"),
-            ("retry", "maxBackoffMs"),
-            ("async", "timeoutMs"),
-            ("async", "leaseMs"),
-        ] {
-            let at = pointer(&pointer(&here, object), field);
-            let ms = self.value.pointer(&at).and_then(Value::as_str);
-            let too_large = ms
-                .and_then(|ms| ms.parse::<u64>().ok())
-                .is_some_and(|ms| ms > i64::MAX as u64);
-            if too_large && !self.broken.touches(&at) {
-                let limit = json!(i64::MAX.to_string());
-                self.push(
-                    Diagnostic::new("settings.too-large", At::value(&at))
-                        .arg("value", Arg::Input(at.clone()))
-                        .arg("place", Arg::Place(at.clone()))
-                        .fix(
-                            Fix::review(vec![Edit::Set {
-                                at: at.clone(),
-                                value: limit.clone(),
-                            }])
-                            .arg("limit", Arg::Computed(limit)),
-                        ),
-                );
-            }
-        }
+        self.durations(&here);
         let argv_at = pointer(&here, "argv");
         let command = raw.get("kind").and_then(Value::as_str) == Some("command");
         if let (true, false, Some(Value::Array(argv))) =
@@ -1345,6 +1436,7 @@ impl<'a> Checks<'a> {
         if allowed.contains(&"outputSchemas") {
             self.output_schemas(graph, id, &entry);
         }
+        self.linked_step(id, &entry);
         self.params_for_child(id, &entry);
         for field in ["input", "params"] {
             if let Some(value) = entry.get(field) {
@@ -1518,7 +1610,8 @@ impl<'a> Checks<'a> {
                 let child = self
                     .value
                     .pointer(&pointer("/actions", action))
-                    .is_some_and(is_workflow_action);
+                    .is_some_and(is_workflow_action)
+                    && !self.links.actions.contains_key(action);
                 for outcome in &declared {
                     if arrows.iter().any(|e| &e.on == outcome) {
                         continue;
@@ -1759,9 +1852,88 @@ impl<'a> Checks<'a> {
         }
     }
 
+    /// A step that runs a linked action: for each outcome the signature gives a schema,
+    /// the step's own must fit it, and without one the step takes the signature's. Its
+    /// instructions may not sit where one of the action's files does.
+    fn linked_step(&mut self, id: &str, entry: &Value) {
+        let action = entry.get("action").and_then(Value::as_str);
+        let Some(linked) = action.and_then(|a| self.links.actions.get(a)) else {
+            return;
+        };
+        let here = pointer("/nodes", id);
+        let instructions = entry.get("instructions").and_then(Value::as_str);
+        if let Some(path) = instructions.and_then(normalize) {
+            // At one path, or one where the other needs a folder.
+            let clash = |file: &str| {
+                let under =
+                    |a: &str, b: &str| a.strip_prefix(b).is_some_and(|r| r.starts_with('/'));
+                file == path || under(file, &path) || under(&path, file)
+            };
+            let assets = linked
+                .shared
+                .files
+                .iter()
+                .filter(|f| f.kind == EntryKind::Asset);
+            if assets.map(|f| f.path.as_str()).any(clash) {
+                let at = pointer(&here, "instructions");
+                self.push(
+                    Diagnostic::new("use.file-clash", At::value(&at))
+                        .arg("path", Arg::Input(at.clone()))
+                        .arg("name", Arg::Input(pointer(&here, "action"))),
+                );
+            }
+        }
+        let schemas_at = pointer(&here, "outputSchemas");
+        if self.broken.touches(&schemas_at) {
+            return;
+        }
+        let mut own = match (self.schemas.get(id), entry.get("outputSchemas")) {
+            (Some(own), _) => own.clone(),
+            // Its own have problems, already reported.
+            (None, Some(_)) => return,
+            (None, None) => Map::new(),
+        };
+        for (outcome, promised) in &linked.shared.schemas {
+            let Some(written) = own.get(outcome) else {
+                // A workflow's schema may nest deeper than a step's place allows; the host
+                // holds its run to it all the same (spec/host.md §2, Child runs).
+                let level = runspore_schema::ROOT_LEVEL + self.depth();
+                if runspore_schema::check(promised, level).is_ok() {
+                    own.insert(outcome.clone(), promised.clone());
+                } else if !is_workflow_action(&linked.shared.action) {
+                    let action_at = pointer(&here, "action");
+                    self.push(
+                        Diagnostic::new("use.schema-too-deep", At::value(&action_at))
+                            .arg("name", Arg::Input(action_at.clone()))
+                            .arg("outcome", Arg::computed(outcome.clone())),
+                    );
+                }
+                continue;
+            };
+            let at = pointer(&schemas_at, outcome);
+            let wider = match fits(written, promised) {
+                Fit::Yes => continue,
+                Fit::No { value, error } => {
+                    format!("{value} fits it, and the action's refuses it: {error}")
+                }
+                Fit::Unknown => "spore cannot tell that it does".to_string(),
+            };
+            self.push(
+                Diagnostic::new("use.schema-wider", At::key(&at))
+                    .arg("outcome", Arg::Key(at.clone()))
+                    .arg("reason", Arg::Code(wider)),
+            );
+        }
+        if !own.is_empty() {
+            self.schemas.insert(id.to_string(), own);
+        }
+    }
+
     /// The schemas of a shared action's signature, with `declared` its outcomes: the
     /// value checked is `action.json`, not settings.
-    pub(crate) fn signature_schemas(&mut self, declared: &[&str]) {
+    /// Returns its output schemas in package form.
+    pub(crate) fn signature_schemas(&mut self, declared: &[&str]) -> Map<String, Value> {
+        let mut packaged = Map::new();
         self.found.phase(Phase::Settings);
         for field in ["inputSchema", "paramsSchema"] {
             let at = pointer("/signature", field);
@@ -1779,7 +1951,9 @@ impl<'a> Checks<'a> {
                 continue;
             }
             if declared.contains(&outcome.as_str()) {
-                self.load_schema(&at, schema, &SIGNATURE_SCHEMAS);
+                if let Some(schema) = self.load_schema(&at, schema, &SIGNATURE_SCHEMAS) {
+                    packaged.insert(outcome.clone(), schema);
+                }
             } else {
                 self.push(
                     Diagnostic::new("shared-action.unknown-outcome", At::key(&at))
@@ -1788,6 +1962,7 @@ impl<'a> Checks<'a> {
                 );
             }
         }
+        packaged
     }
 
     /// The schema at `at` of an `outputSchemas`, inline or from the file it names,
@@ -2312,6 +2487,10 @@ impl<'a> Checks<'a> {
     }
 
     fn has_schemas(&self, id: &str) -> bool {
+        // A linked action's are the step's too.
+        if self.schemas.get(id).is_some_and(|s| !s.is_empty()) {
+            return true;
+        }
         self.value
             .pointer(&pointer(&pointer("/nodes", id), "outputSchemas"))
             .is_some_and(|s| s.as_object().is_some_and(|m| !m.is_empty()))
@@ -2433,6 +2612,10 @@ impl<'a> Checks<'a> {
             self.push(refuse("file.fixed-name"));
             return None;
         }
+        if entry_path.starts_with(artifact::LINKED) {
+            self.push(refuse("file.linked-folder"));
+            return None;
+        }
         // A child's folder is the child's: the root's own files live outside it.
         if self.here.is_none() {
             let child = self.closure.children.keys().find(|c| {
@@ -2473,6 +2656,7 @@ impl<'a> Checks<'a> {
                     owner: key.1.clone(),
                     executable: crate::executable(&target),
                     bytes,
+                    step_path: None,
                 },
             );
         }
@@ -2814,7 +2998,10 @@ impl<'a> Checks<'a> {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        for action in actions.values_mut() {
+        for (id, action) in &mut actions {
+            if let Some(linked) = self.links.actions.get(id) {
+                *action = linked.shared.action.clone();
+            }
             let child = is_workflow_action(action);
             if let (Some(action), false) = (action.as_object_mut(), child) {
                 action.remove("assets");

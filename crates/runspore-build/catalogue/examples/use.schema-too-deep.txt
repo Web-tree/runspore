@@ -1,0 +1,9 @@
+── Schema too deep for this step ── use.schema-too-deep/workflows/inner/settings.json:4  use.schema-too-deep
+The schema that "step" promises for "ok" nests too deep for a step of a workflow inside another.
+
+  4 │   "nodes": {"step": {"action": "step"}}
+    │                                ^^^^^^
+
+To fix: make the schema in the action's folder flatter; a step there has two levels less than one of a workflow by itself.
+
+1 problem in use.schema-too-deep. Nothing was run.

@@ -1,0 +1,9 @@
+── Key beside "use" ────────────────── use.other-key/settings.json:3  use.other-key
+"effect" is not read beside "use".
+
+  3 │   "actions": {"lint": {"use": "lint", "effect": "pure"}},
+    │                                       ^^^^^^^^
+
+To fix: remove it; a shared action says itself what it does. Only "retry" and "priority" may stand there.
+
+1 problem in use.other-key. Nothing was run.

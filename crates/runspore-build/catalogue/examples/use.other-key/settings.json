@@ -1,0 +1,5 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {"lint": {"use": "lint", "effect": "pure"}},
+  "nodes": {"lint": {"action": "lint"}}
+}

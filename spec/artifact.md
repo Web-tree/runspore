@@ -1,4 +1,4 @@
-# Workflow artifacts `runspore.artifact/0.1`
+# Workflow artifacts `runspore.artifact/0.1` and `0.2`
 
 A build ([dot.md](dot.md) §5) turns a workflow folder into one immutable file, the
 **workflow artifact**: a WebAssembly component that holds the package and every file
@@ -55,7 +55,7 @@ The world imports nothing. An artifact exports exactly `runspore:artifact/reader
 
 | Field | Value |
 | --- | --- |
-| `format` | `runspore.artifact/0.1` |
+| `format` | `runspore.artifact/0.1`, or `runspore.artifact/0.2` when an entry has `as` (Linked actions, below) |
 | `dialect` | The DOT dialect the folder was written in: `runspore/0.2` |
 | `name` | The workflow name, the package's `name` |
 | `main` | `digest::package` of the canonical package bytes (kernel.md §1) |
@@ -70,6 +70,7 @@ An entry:
 | `kind` | `source`, `instructions` or `asset` |
 | `owner` | `{"node": "<node ID>"}` on `instructions`, `{"action": "<action ID>"}` on `asset`; absent on `source` |
 | `executable` | `true` when the source file had any execute bit; absent otherwise |
+| `as` | **Format 0.2**, on an `asset` of a linked action: the file's path in the step files. Absent, that is `path` |
 
 The kinds:
 
@@ -100,11 +101,24 @@ nodes, is an entry of each, with the same path and digest; its bytes are stored 
 The manifest bytes are canonical JSON (kernel.md §1), so the same folder always gives
 the same manifest.
 
+**Linked actions (format 0.2).** A shared action a workflow names with `use`
+([dot.md](dot.md) §4) is in the package like any other. Its files are entries under
+`.linked/<name>/`, `<name>` being the action's folder and the rest the path in it:
+`action.json` and its schema files as `source`, and its assets owned by the ID the
+workflow uses it by, each with `as`, its path in the action's folder. A step therefore
+finds a file where the action's author put it, and two actions may each have a `run.sh`.
+The workflow an action with a `workflow` binding runs is a child workflow: its entries
+are under `workflows/<name>/`, as a child's are, with the name it has in the package.
+
+An artifact that links nothing keeps format 0.1, byte for byte. A `spore` from before
+0.2 refuses a 0.2 artifact: `as` is a member it does not know (`artifact.invalid`).
+
 ## 3. Entry paths
 
 An entry path is valid when it is non-empty and relative, uses `/` as its only
 separator, and contains no backslash, NUL, empty segment, `.` or `..` segment. A path
-appears at most once per owner, and every entry at one path has the same digest. A
+appears at most once per owner, and every entry at one path has the same digest. An
+`as` is held to the same rules, and only an `asset` of a 0.2 manifest has one. A
 manifest that breaks any of these rules is `artifact.invalid-path`.
 
 The build only writes valid paths. A host still checks every path of an artifact it
@@ -134,7 +148,7 @@ A host loads an artifact before it validates or starts from it:
    component that does not export the `reader` interface, that traps, or that runs out
    of fuel or memory is `artifact.invalid`.
 2. Call `manifest()`. The bytes must be canonical JSON of the shape of §2;
-   `format` must be `runspore.artifact/0.1` and `dialect` `runspore/0.2`
+   `format` must be `runspore.artifact/0.1` or `0.2` and `dialect` `runspore/0.2`
    (`artifact.unsupported` otherwise). Every entry path must pass §3.
 3. Call `blob(main)` and check that `digest::package` of the bytes equals `main`
    (`artifact.digest-mismatch`; an absent blob is `artifact.invalid`).

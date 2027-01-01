@@ -19,6 +19,7 @@ pub mod diagnostic;
 mod dot;
 pub mod edit;
 pub mod fits;
+pub mod link;
 pub mod manifest;
 mod near;
 pub mod report;
@@ -232,6 +233,8 @@ pub struct File {
     pub owner: Option<Owner>,
     pub executable: bool,
     pub bytes: Vec<u8>,
+    /// A linked action's file: its path in the step files (spec/artifact.md §2, `as`).
+    pub step_path: Option<String>,
 }
 
 /// What a build produces: the package and the files sealed beside it.
@@ -266,7 +269,10 @@ impl Built {
             message: e.to_string(),
         })?;
         let manifest = Manifest {
-            format: artifact::FORMAT.to_string(),
+            format: match self.files.iter().any(|f| f.step_path.is_some()) {
+                true => artifact::FORMAT_0_2.to_string(),
+                false => artifact::FORMAT.to_string(),
+            },
             dialect: self.dialect.text().to_string(),
             name: self.package["name"]
                 .as_str()
@@ -282,6 +288,7 @@ impl Built {
                     kind: f.kind,
                     owner: f.owner.clone(),
                     executable: f.executable,
+                    step_path: f.step_path.clone(),
                 })
                 .collect(),
         };
@@ -480,18 +487,53 @@ pub struct Checked {
 /// is checked in its root's closure, so it may run the other children, and its package
 /// carries the children it reaches, as the child run's package does.
 pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
-    if let Some((root, name)) = closure::root_of(folder) {
-        return check_child(&root, &name, machine);
+    check_in(folder, machine, &link::Stack::new())
+}
+
+/// What the root folder and each of its children link.
+fn links_of(
+    root: &Path,
+    machine: &Machine,
+    stack: &link::Stack,
+) -> Result<BTreeMap<closure::Def, link::Links>, BuildError> {
+    let spore = link::spore_root(root);
+    let children = closure::children(root).into_iter().map(Some);
+    let mut links = BTreeMap::new();
+    for def in std::iter::once(None).chain(children) {
+        let folder = match &def {
+            None => root.to_path_buf(),
+            Some(name) => closure::child_folder(root, name),
+        };
+        let settings = std::fs::read_to_string(folder.join(SETTINGS_FILE)).unwrap_or_default();
+        // Settings that are not JSON link nothing; the folder's own check says so.
+        let value: Value = serde_json::from_str(&settings).unwrap_or_default();
+        let mut own = link::links(spore.as_deref(), &value, machine, stack)?;
+        own.keep_clear_of(&closure::children(root));
+        links.insert(def, own);
     }
-    let closure = closure::Closure::read(folder, &folder_name(folder));
-    let mut root = check_folder(folder, machine, &closure, None)?;
+    Ok(links)
+}
+
+/// [`check`], while the actions of `stack` are being linked.
+pub(crate) fn check_in(
+    folder: &Path,
+    machine: &Machine,
+    stack: &link::Stack,
+) -> Result<Checked, BuildError> {
+    if let Some((root, name)) = closure::root_of(folder) {
+        return check_child(&root, &name, machine, stack);
+    }
+    let links = links_of(folder, machine, stack)?;
+    let closure = closure::Closure::read(folder, &folder_name(folder), &links);
+    let mut root = check_folder(folder, machine, &closure, None, &links[&None])?;
     let mut packages = Map::new();
     let mut drafts = Map::new();
     let mut files: BTreeMap<(String, Option<Owner>), File> = BTreeMap::new();
     let mut every_child_built = true;
     for name in closure.children.keys() {
         let child_folder = closure::child_folder(folder, name);
-        let child = check_folder(&child_folder, machine, &closure, Some(name))?;
+        let own = &links[&Some(name.clone())];
+        let child = check_folder(&child_folder, machine, &closure, Some(name), own)?;
         let within = format!("{}/{name}", closure::WORKFLOWS_DIR);
         root.report.add_child(&within, child.report);
         if let Some(mut draft) = child.draft {
@@ -516,7 +558,16 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
             None => every_child_built = false,
         }
     }
-    if !closure.children.is_empty() {
+    // The workflows linked actions run join the children, whichever folder links them.
+    for linked in links.values().flat_map(|l| l.actions.values()) {
+        link::join(&mut packages, linked)?;
+        link::join(&mut drafts, linked)?;
+        for file in &linked.workflow_files {
+            let key = (file.path.clone(), file.owner.clone());
+            files.entry(key).or_insert_with(|| file.clone());
+        }
+    }
+    if !packages.is_empty() || !closure.children.is_empty() {
         if let Some(draft) = &mut root.draft {
             draft["workflows"] = Value::Object(drafts);
         }
@@ -546,13 +597,20 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
 
 /// Checks the child `name` of `root` alone: its own report, and its package with the
 /// children it reaches under `workflows`; no package when one of those does not build.
-fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, BuildError> {
-    let closure = closure::Closure::read(root, &folder_name(root));
+fn check_child(
+    root: &Path,
+    name: &str,
+    machine: &Machine,
+    stack: &link::Stack,
+) -> Result<Checked, BuildError> {
+    let links = links_of(root, machine, stack)?;
+    let closure = closure::Closure::read(root, &folder_name(root), &links);
     let mut checked = check_folder(
         &closure::child_folder(root, name),
         machine,
         &closure,
         Some(name),
+        &links[&Some(name.to_string())],
     )?;
     let Some(built) = &checked.built else {
         return Ok(checked);
@@ -561,12 +619,15 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
     let mut files = Vec::new();
     let mut every_one_built = true;
     let mut frontier = closure::calls(&built.package);
+    let mut reached = vec![name.to_string()];
     while let Some(next) = frontier.pop() {
         if packages.contains_key(&next) || next == name || !closure.children.contains_key(&next) {
             continue;
         }
         let folder = closure::child_folder(root, &next);
-        let sibling = check_folder(&folder, machine, &closure, Some(&next))?;
+        let own = &links[&Some(next.clone())];
+        let sibling = check_folder(&folder, machine, &closure, Some(&next), own)?;
+        reached.push(next.clone());
         // Its problems are the child's too: the child does not build without it. It
         // is shown beside the child's own folder, at `../<name>`.
         checked
@@ -594,6 +655,14 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
         checked.built = None;
         return Ok(checked);
     }
+    for linked in reached
+        .into_iter()
+        .filter_map(|name| links.get(&Some(name)))
+        .flat_map(|l| l.actions.values())
+    {
+        link::join(&mut packages, linked)?;
+        files.extend(linked.workflow_files.iter().cloned());
+    }
     if let (Some(built), false) = (&mut checked.built, packages.is_empty()) {
         built.package["workflows"] = Value::Object(packages);
         built.files.extend(files);
@@ -601,6 +670,9 @@ fn check_child(root: &Path, name: &str, machine: &Machine) -> Result<Checked, Bu
         built
             .files
             .sort_by(|a, b| (&a.path, &a.owner).cmp(&(&b.path, &b.owner)));
+        built
+            .files
+            .dedup_by(|a, b| (&a.path, &a.owner) == (&b.path, &b.owner));
     }
     Ok(checked)
 }
@@ -611,6 +683,7 @@ fn check_folder(
     machine: &Machine,
     closure: &closure::Closure,
     here: Option<&str>,
+    links: &link::Links,
 ) -> Result<Checked, BuildError> {
     let dot_path = folder.join(DOT_FILE);
     let settings_path = folder.join(SETTINGS_FILE);
@@ -619,7 +692,9 @@ fn check_folder(
     let own_name = folder_name(folder);
     let mut found = diagnostic::Found::default();
     found.phase(diagnostic::Phase::Dot);
+    // The checks and the report see each linked action as if it were written here.
     let parsed: Result<Value, serde_json::Error> = serde_json::from_str(&settings_text);
+    let parsed = parsed.map(|value| link::expand(&value, links));
     // A fix for a missing or unknown dialect writes the one the settings' format
     // names, else the newest.
     let preferred = parsed
@@ -665,6 +740,7 @@ fn check_folder(
                     machine,
                     closure,
                     here,
+                    links,
                 );
                 checks.run();
                 let package = graph.map(|g| checks.package(g));
@@ -698,6 +774,7 @@ fn check_folder(
                 owner: None,
                 executable: executable(path),
                 bytes: text.clone().into_bytes(),
+                step_path: None,
             };
             files.insert((name.to_string(), None), file);
         }

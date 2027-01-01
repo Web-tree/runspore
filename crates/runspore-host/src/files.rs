@@ -66,14 +66,14 @@ pub(crate) enum Scope<'a> {
 }
 
 impl Scope<'_> {
-    /// The part of an entry path that is the run's own, or `None` for an entry of
-    /// another workflow of the artifact.
-    fn own<'p>(&self, path: &'p str) -> Option<&'p str> {
-        let under = |name: &str| path.strip_prefix(&format!("workflows/{name}/")[..]);
+    /// Where the run's step files hold an entry, or `None` for an entry of another
+    /// workflow of the artifact.
+    fn own<'p>(&self, entry: &'p artifact::Entry) -> Option<&'p str> {
+        let under = |name: &str| entry.in_step_files(&format!("workflows/{name}/"));
         match self {
             Scope::Root(children) => match children.iter().any(|c| under(c).is_some()) {
                 true => None,
-                false => Some(path),
+                false => entry.in_step_files(""),
             },
             Scope::Child(name) => under(name),
         }
@@ -102,7 +102,7 @@ pub(crate) fn wanted(
     let mut instructions = None;
     let mut assets = BTreeSet::new();
     for entry in &manifest.entries {
-        let Some(path) = scope.own(&entry.path) else {
+        let Some(path) = scope.own(entry) else {
             continue;
         };
         let owned = match (&entry.kind, &entry.owner) {

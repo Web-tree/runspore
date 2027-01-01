@@ -1493,7 +1493,8 @@ was built from. Each visit of a step also gets a writable work folder.
 folder `S = <files_dir>/steps/<hex>/<N>/`, where `<hex>` is the hexadecimal part of
 `A`'s digest. `S` holds exactly the manifest entries owned by `N` (its `instructions`
 entry) and those owned by `N`'s action (its `asset` entries, bundled probe, watch and
-stop programs included), each once, at its entry path. It holds nothing of any other
+stop programs included), each once, at its entry path, or at its `as` when it has one
+(artifact.md §2, Linked actions). It holds nothing of any other
 node, so a step cannot quietly depend on a file it never declared. `S` exists, empty,
 for a node that declares no files.
 **0.2:** a child run of `A` (§2, Child runs), of the child `C`, takes the entries under

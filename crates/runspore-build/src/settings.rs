@@ -594,9 +594,28 @@ pub fn schema() -> &'static Value {
     })
 }
 
-/// The schema as the file `spec/settings.schema.json` holds it.
+/// The schema as the file `spec/settings.schema.json` holds it: an action is written out,
+/// as the types have it, or names a shared one with `use`, which the build links before
+/// it checks anything against the types (docs/design/c23 R1).
 pub fn schema_text() -> String {
-    let mut text = serde_json::to_string_pretty(schema()).expect("a schema serializes");
+    let mut schema = schema().clone();
+    let action = &schema["$defs"]["Action"]["properties"];
+    let linked = json!({
+        "type": "object",
+        "description": "A shared action, `actions/<name>/` of this spore.",
+        "required": [crate::link::USE],
+        "additionalProperties": false,
+        "properties": {
+            (crate::link::USE): {"type": "string", "minLength": 1,
+                    "description": "The action's name."},
+            "retry": action["retry"],
+            "priority": action["priority"],
+        },
+    });
+    schema["$defs"]["SharedAction"] = linked;
+    schema["properties"]["actions"]["additionalProperties"] =
+        json!({"anyOf": [{"$ref": "#/$defs/Action"}, {"$ref": "#/$defs/SharedAction"}]});
+    let mut text = serde_json::to_string_pretty(&schema).expect("a schema serializes");
     text.push('\n');
     text
 }

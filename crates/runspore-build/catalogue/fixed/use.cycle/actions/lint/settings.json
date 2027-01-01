@@ -1,0 +1,5 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {"lint": {"kind": "command", "argv": ["make", "lint"], "effect": "idempotent"}},
+  "nodes": {"lint": {"action": "lint"}}
+}

@@ -502,6 +502,31 @@
         "string"
       ]
     },
+    "SharedAction": {
+      "additionalProperties": false,
+      "description": "A shared action, `actions/<name>/` of this spore.",
+      "properties": {
+        "priority": {
+          "description": "Which ready step a worker or an actor takes first: a higher priority before a\nlower one, and among equals the one ready longest. Default 0.",
+          "format": "int32",
+          "maximum": 1000,
+          "minimum": -1000,
+          "type": "integer"
+        },
+        "retry": {
+          "$ref": "#/$defs/Retry"
+        },
+        "use": {
+          "description": "The action's name.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "use"
+      ],
+      "type": "object"
+    },
     "Signal": {
       "pattern": "^[A-Za-z0-9_.-]{1,64}$",
       "type": "string"
@@ -573,7 +598,14 @@
     },
     "actions": {
       "additionalProperties": {
-        "$ref": "#/$defs/Action"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Action"
+          },
+          {
+            "$ref": "#/$defs/SharedAction"
+          }
+        ]
       },
       "description": "Actions by ID: what a step runs.",
       "type": "object"

@@ -1,0 +1,5 @@
+digraph "measure.709e80c88487a241" {
+  dialect="runspore/0.2"; start=step;
+  step -> done;
+  done [kind=complete];
+}

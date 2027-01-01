@@ -1,0 +1,5 @@
+digraph "file.linked-folder" {
+  dialect="runspore/0.2"; start=step;
+  step -> done;
+  done [kind=complete];
+}

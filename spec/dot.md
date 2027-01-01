@@ -333,6 +333,49 @@ root's closure: it may run the root's other children, and its package carries th
 it reaches, with their files. A problem of a child it reaches is reported too, at that
 child's file (`<child>/../<other>/settings.json`), and the folder is not valid.
 
+**Shared actions.** An action may name one that has a folder of its own instead of
+saying what it does ([C23](../docs/design/c23-actions-as-a-deliverable.md) R1):
+
+```json
+"actions": {
+  "lint": {"use": "lint", "retry": {"maxAttempts": 1}}
+}
+```
+
+`use` is the name of a folder `actions/<name>/` of the spore the workflow is in: the
+nearest folder, from the workflow's own up, that holds `spore.toml` or is a `.spore/`.
+A child workflow is in the spore of its root.
+Beside it only `retry` and `priority` may stand, and each replaces the action's; an
+action with a `workflow` binding takes neither. The
+build **links** it: the package holds the action as if it had been written here, with the
+signature's `effect` and `outcomes`, and the artifact its files (artifact.md §2, Linked
+actions). Neither the kernel nor a run ever looks it up.
+
+- A step that runs it has the signature's `outputSchemas`, or its workflow's with a
+  `workflow` binding, and the `$outputSchemas` and `$resultSchema` markers read them. It may give its own for an
+  outcome, which must fit the signature's (schema.md §5).
+- An action with a `workflow` binding adds its workflow to the package's `workflows`, as
+  `<name>.<id>` ([spore.md](spore.md) R4), and each workflow that one runs as
+  `<name>.<id>.<its name>`; one that would pass 128 characters is its first 100, a `.`
+  and the first 16 hex digits of the SHA-256 of the whole and a NUL. It is not in the folder's `workflows/`, and rules W4 and W6
+  are checked where it is written.
+- The signature's `inputSchema` and `paramsSchema` are not checked against a step yet
+  (#380).
+
+| Rule | Code |
+| --- | --- |
+| `use` that is not a name; another key beside it; `retry` or `priority` for a workflow | `use.not-a-name`, `use.other-key`, `use.workflow-member` |
+| No such action; a workflow in no spore; an action of another spore, which needs #249 | `use.unknown-action`, `use.no-spore-root`, `use.missing-spore` |
+| An action with problems of its own; actions that run each other in a circle | `use.broken-action`, `use.cycle` |
+| A step's schema that does not fit the signature's; a signature's schema too deep for the step's place in the package | `use.schema-wider`, `use.schema-too-deep` |
+| A shared action, or its workflow, that nests too deep for its place in the package | `use.too-deep` |
+| A linked workflow named as a folder of `workflows/` | `use.name-clash` |
+| A file of the folder itself under `.linked/` | `file.linked-folder` |
+| A step's instructions at the path of one of the action's assets, or where one needs a folder | `use.file-clash` |
+
+A problem found with the linked action, such as an outcome without an arrow, is shown at
+the `use`. What is wrong inside the action is shown by `spore validate` on its folder.
+
 Two more rules cover a workflow action's neighbours:
 
 | Rule | Code |

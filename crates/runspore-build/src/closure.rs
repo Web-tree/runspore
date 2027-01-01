@@ -10,6 +10,7 @@ use runspore_types::model::{KIND_WORKFLOW, OUTCOME_EXHAUSTED, OUTCOME_FAILED, OU
 use serde_json::Value;
 
 use crate::diagnostic::Found;
+use crate::link::{self, Links};
 use crate::{dot, is_outcome, DOT_FILE, SETTINGS_FILE};
 
 /// The folder of a root workflow's children.
@@ -101,7 +102,7 @@ pub(crate) fn child_folder(root: &Path, name: &str) -> PathBuf {
 }
 
 /// What a folder's files say, read without checking them.
-fn summary(folder: &Path) -> Summary {
+fn summary(folder: &Path, links: Option<&Links>) -> Summary {
     let mut summary = Summary::default();
     if let Ok(text) = std::fs::read_to_string(folder.join(DOT_FILE)) {
         let mut scratch = Found::default();
@@ -113,6 +114,11 @@ fn summary(folder: &Path) -> Summary {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
+    let linked = |id: &str| links.is_some_and(|l| l.actions.contains_key(id));
+    let settings = match links {
+        Some(links) => link::expand(&settings, links),
+        None => settings,
+    };
     summary.outcomes = match settings.get("outcomes") {
         None => Some(vec![OUTCOME_OK.to_string()]),
         Some(Value::Array(list)) => {
@@ -135,7 +141,7 @@ fn summary(folder: &Path) -> Summary {
         .into_iter()
         .flatten()
     {
-        if action.get("kind").and_then(Value::as_str) == Some(KIND_WORKFLOW) {
+        if action.get("kind").and_then(Value::as_str) == Some(KIND_WORKFLOW) && !linked(id) {
             if let Some(name) = action.get("workflow").and_then(Value::as_str) {
                 summary.calls.push((id.clone(), name.to_string()));
             }
@@ -149,13 +155,16 @@ fn summary(folder: &Path) -> Summary {
 }
 
 impl Closure {
-    /// Reads the root folder and each of its children.
-    pub(crate) fn read(root: &Path, root_folder_name: &str) -> Self {
-        let root_summary = summary(root);
+    /// Reads the root folder and each of its children, with what each links.
+    pub(crate) fn read(root: &Path, root_folder_name: &str, links: &BTreeMap<Def, Links>) -> Self {
+        let root_summary = summary(root, links.get(&None));
         let names = children(root);
         let summaries: BTreeMap<String, Summary> = names
             .iter()
-            .map(|name| (name.clone(), summary(&child_folder(root, name))))
+            .map(|name| {
+                let links = links.get(&Some(name.clone()));
+                (name.clone(), summary(&child_folder(root, name), links))
+            })
             .collect();
         let mut closure = Closure {
             root: root_summary

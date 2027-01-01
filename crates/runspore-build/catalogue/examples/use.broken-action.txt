@@ -1,0 +1,9 @@
+── Shared action with problems ── use.broken-action/settings.json:3  use.broken-action
+The shared action "lint" has problems of its own.
+
+  3 │   "actions": {"lint": {"use": "lint"}},
+    │                               ^^^^^^
+
+To fix: run   spore validate actions/lint   and correct what it reports.
+
+1 problem in use.broken-action. Nothing was run.

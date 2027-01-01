@@ -1,0 +1,5 @@
+digraph "use.not-a-name" {
+  dialect="runspore/0.2"; start=lint;
+  lint -> done;
+  done [kind=complete];
+}

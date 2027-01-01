@@ -1,0 +1,5 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {"step": {"use": "measure"}},
+  "nodes": {"step": {"action": "step"}}
+}

@@ -97,6 +97,7 @@ fn build_writes_the_artifact_beside_the_folder_and_inspect_reads_it() {
         kind: EntryKind::Source,
         owner: None,
         executable: false,
+        step_path: None,
     };
     assert_eq!(
         (manifest.format.as_str(), manifest.dialect.as_str()),
@@ -341,6 +342,7 @@ fn an_artifact_with_an_unsafe_path_is_refused() {
             kind: EntryKind::Source,
             owner: None,
             executable: false,
+            step_path: None,
         }],
     };
     let bytes = runspore_build::encode_artifact(
