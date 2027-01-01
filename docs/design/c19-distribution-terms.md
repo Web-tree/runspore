@@ -8,6 +8,8 @@ No existing term changes meaning. Two wordings in other entries are narrowed: th
 
 ### L1. The reusable WebAssembly piece is a "Wasm action" (Max)
 
+**Superseded in part on 2027-01-01 by [C23](c23-actions-as-a-deliverable.md) (#384):** an action is now a signature plus a binding, so "action" alone no longer means only the binding in a settings file, and a Wasm action is one kind of action. A spore exports action folders of any kind. The rest of this section is kept as it was decided.
+
 **Decision.** A pure WebAssembly component that a spore exports for steps to call (input and node parameters in, outcome and output back, no process control) is a **Wasm action**. An action in a workflow's settings file names one. "Action" alone always means that binding; the component is always "Wasm action" in full, in docs, diagnostics and CLI output.
 
 The map's destination, its decisions and five ticket titles already say "WebAssembly action", so the name costs no renaming. GitHub Actions carries the same double meaning (a step `uses:` an action) without trouble.
