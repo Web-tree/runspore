@@ -94,14 +94,32 @@ pub(crate) fn spore_root(folder: &Path) -> Option<PathBuf> {
 /// The name a linked action's workflow has in the package (spec/spore.md R4): the
 /// export, and what tells its spore and version from any other.
 fn workflow_name(export: &str, source: &str, spore: &str, version: &str) -> String {
+    format!("{export}.{}", short_hash(&[source, spore, version]))
+}
+
+/// The first 16 hex digits of the SHA-256 of `parts`, each ended by a NUL.
+fn short_hash(parts: &[&str]) -> String {
     let mut hasher = Sha256::new();
-    for part in [source, spore, version] {
+    for part in parts {
         hasher.update(part.as_bytes());
         hasher.update([0]);
     }
     let digest = hasher.finalize();
-    let id: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    format!("{export}.{id}")
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The longest name of a workflow (kernel.md W02).
+const NAME_MAX: usize = 128;
+
+/// The name of a workflow that the linked workflow `name` runs: `<name>.<own>`, or, when
+/// that is too long, its start and a hash of the whole.
+fn nested_name(name: &str, own: &str) -> String {
+    let whole = format!("{name}.{own}");
+    if whole.len() <= NAME_MAX {
+        return whole;
+    }
+    // Names are ASCII (spec/dot.md §3, Names and limits).
+    format!("{}.{}", &whole[..100], short_hash(&[&whole]))
 }
 
 /// Finds and checks every shared action the settings `value` of `folder` name.
@@ -256,7 +274,7 @@ fn embed(built: Built, name: &str, workflows: &mut Map<String, Value>, files: &m
         Some(Value::Object(nested)) => nested,
         _ => Map::new(),
     };
-    let under = |own: &str| format!("{name}.{own}");
+    let under = |own: &str| nested_name(name, own);
     let rename = |package: &mut Value, to: &str| {
         package["name"] = json!(to);
         let actions = package.get_mut("actions").and_then(Value::as_object_mut);

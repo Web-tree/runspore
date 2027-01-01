@@ -355,7 +355,8 @@ actions). Neither the kernel nor a run ever looks it up.
   outcome, which must fit the signature's (schema.md §5).
 - An action with a `workflow` binding adds its workflow to the package's `workflows`, as
   `<name>.<id>` ([spore.md](spore.md) R4), and each workflow that one runs as
-  `<name>.<id>.<its name>`. It is not in the folder's `workflows/`, and rules W4 and W6
+  `<name>.<id>.<its name>`; one that would pass 128 characters is its first 100, a `.`
+  and the first 16 hex digits of the SHA-256 of the whole and a NUL. It is not in the folder's `workflows/`, and rules W4 and W6
   are checked where it is written.
 - The signature's `inputSchema` and `paramsSchema` are not checked against a step yet
   (#380).
@@ -365,7 +366,7 @@ actions). Neither the kernel nor a run ever looks it up.
 | `use` that is not a name; another key beside it; `retry` or `priority` for a workflow | `use.not-a-name`, `use.other-key`, `use.workflow-member` |
 | No such action; a workflow in no spore; an action of another spore, which needs #249 | `use.unknown-action`, `use.no-spore-root`, `use.missing-spore` |
 | An action with problems of its own; actions that run each other in a circle | `use.broken-action`, `use.cycle` |
-| A step's schema that does not fit the signature's | `use.schema-wider` |
+| A step's schema that does not fit the signature's; a signature's schema too deep for the step's place in the package | `use.schema-wider`, `use.schema-too-deep` |
 | A step's instructions at the path of one of the action's assets, or where one needs a folder | `use.file-clash` |
 
 A problem found with the linked action, such as an outcome without an arrow, is shown at

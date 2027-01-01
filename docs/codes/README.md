@@ -207,6 +207,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`use.no-spore-root`](use.no-spore-root.md) | problem | Workflow outside a spore |
 | [`use.not-a-name`](use.not-a-name.md) | problem | Shared action without a name |
 | [`use.other-key`](use.other-key.md) | problem | Key beside "use" |
+| [`use.schema-too-deep`](use.schema-too-deep.md) | problem | Schema too deep for this step |
 | [`use.schema-wider`](use.schema-wider.md) | problem | Schema wider than the action's |
 | [`use.unknown-action`](use.unknown-action.md) | problem | Unknown shared action |
 | [`use.workflow-member`](use.workflow-member.md) | problem | Key that a workflow does not take |

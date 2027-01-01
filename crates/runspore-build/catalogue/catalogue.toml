@@ -2096,3 +2096,12 @@ fix = '''remove it; the steps inside the workflow have their own.'''
 why = '''a workflow is run once for each time the step is reached, and what may be tried again is in its steps.'''
 args = { key = "key", name = "input" }
 example = "use.workflow-member"
+
+[[code]]
+code = "use.schema-too-deep"
+severity = "problem"
+title = '''Schema too deep for this step'''
+message = '''The schema that {name} promises for {outcome} nests too deep for a step of a workflow inside another.'''
+fix = '''make the schema in the action's folder flatter; a step there has two levels less than one of a workflow by itself.'''
+args = { name = "input", outcome = "computed" }
+example = "use.schema-too-deep"

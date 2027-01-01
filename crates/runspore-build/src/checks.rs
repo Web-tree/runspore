@@ -636,10 +636,10 @@ impl<'a> Checks<'a> {
         if self.broken.touches(&at) || self.broken.within(&pointer("/actions", action)) {
             return None;
         }
-        if let Some(linked) = self.links.actions.get(action) {
+        let id = action;
+        if let Some(linked) = self.links.actions.get(id) {
             return Some(linked.shared.outcomes.clone());
         }
-        let id = action;
         let action = self.value.get("actions")?.get(id)?;
         if is_workflow_action(action) {
             // An action that closes a cycle is reported as such, not by its routes.
@@ -726,6 +726,37 @@ impl<'a> Checks<'a> {
         !unusable
     }
 
+    /// Each count of milliseconds of the action at `here` fits what the kernel holds.
+    fn durations(&mut self, here: &str) {
+        for (object, field) in [
+            ("retry", "backoffMs"),
+            ("retry", "maxBackoffMs"),
+            ("async", "timeoutMs"),
+            ("async", "leaseMs"),
+        ] {
+            let at = pointer(&pointer(here, object), field);
+            let ms = self.value.pointer(&at).and_then(Value::as_str);
+            let too_large = ms
+                .and_then(|ms| ms.parse::<u64>().ok())
+                .is_some_and(|ms| ms > i64::MAX as u64);
+            if too_large && !self.broken.touches(&at) {
+                let limit = json!(i64::MAX.to_string());
+                self.push(
+                    Diagnostic::new("settings.too-large", At::value(&at))
+                        .arg("value", Arg::Input(at.clone()))
+                        .arg("place", Arg::Place(at.clone()))
+                        .fix(
+                            Fix::review(vec![Edit::Set {
+                                at: at.clone(),
+                                value: limit.clone(),
+                            }])
+                            .arg("limit", Arg::Computed(limit)),
+                        ),
+                );
+            }
+        }
+    }
+
     fn action(&mut self, id: &str) {
         let here = pointer("/actions", id);
         if self.broken.within(&here) {
@@ -741,7 +772,15 @@ impl<'a> Checks<'a> {
             self.push(Diagnostic::new("action.bad-name", At::key(&here)));
         }
         if let Some(linked) = self.links.actions.get(id) {
-            // Checked in its own folder; its files join this workflow's.
+            // Checked in its own folder, but for what depends on this one: the `retry`
+            // written here, and the outcomes this workflow's dialect keeps for itself. Its
+            // files join this workflow's.
+            self.durations(&here);
+            if !is_workflow_action(&raw) {
+                let outcomes: Vec<Value> =
+                    linked.shared.outcomes.iter().map(|o| json!(o)).collect();
+                self.outcome_list(&ACTION_OUTCOMES, &pointer(&here, "outcomes"), &outcomes);
+            }
             let mut files = self.files.borrow_mut();
             for file in linked.entries(id) {
                 files.insert((file.path.clone(), file.owner.clone()), file);
@@ -782,33 +821,7 @@ impl<'a> Checks<'a> {
         }
         self.bundled_programs(id, &raw);
         self.runner(id, &raw);
-        for (object, field) in [
-            ("retry", "backoffMs"),
-            ("retry", "maxBackoffMs"),
-            ("async", "timeoutMs"),
-            ("async", "leaseMs"),
-        ] {
-            let at = pointer(&pointer(&here, object), field);
-            let ms = self.value.pointer(&at).and_then(Value::as_str);
-            let too_large = ms
-                .and_then(|ms| ms.parse::<u64>().ok())
-                .is_some_and(|ms| ms > i64::MAX as u64);
-            if too_large && !self.broken.touches(&at) {
-                let limit = json!(i64::MAX.to_string());
-                self.push(
-                    Diagnostic::new("settings.too-large", At::value(&at))
-                        .arg("value", Arg::Input(at.clone()))
-                        .arg("place", Arg::Place(at.clone()))
-                        .fix(
-                            Fix::review(vec![Edit::Set {
-                                at: at.clone(),
-                                value: limit.clone(),
-                            }])
-                            .arg("limit", Arg::Computed(limit)),
-                        ),
-                );
-            }
-        }
+        self.durations(&here);
         let argv_at = pointer(&here, "argv");
         let command = raw.get("kind").and_then(Value::as_str) == Some("command");
         if let (true, false, Some(Value::Array(argv))) =
@@ -1880,9 +1893,15 @@ impl<'a> Checks<'a> {
                 // A workflow's schema may nest deeper than a step's place allows; the host
                 // holds its run to it all the same (spec/host.md §2, Child runs).
                 let level = runspore_schema::ROOT_LEVEL + self.depth();
-                let workflow = is_workflow_action(&linked.shared.action);
-                if !workflow || runspore_schema::check(promised, level).is_ok() {
+                if runspore_schema::check(promised, level).is_ok() {
                     own.insert(outcome.clone(), promised.clone());
+                } else if !is_workflow_action(&linked.shared.action) {
+                    let action_at = pointer(&here, "action");
+                    self.push(
+                        Diagnostic::new("use.schema-too-deep", At::value(&action_at))
+                            .arg("name", Arg::Input(action_at.clone()))
+                            .arg("outcome", Arg::computed(outcome.clone())),
+                    );
                 }
                 continue;
             };

@@ -409,3 +409,110 @@ fn instructions_and_a_linked_asset_cannot_need_one_path_as_file_and_folder() {
         assert_eq!(codes, ["use.file-clash"], "{instructions} and {asset}");
     }
 }
+
+#[test]
+fn a_retry_wait_written_beside_use_is_held_to_what_the_kernel_holds() {
+    let spore = Spore::new("wait");
+    spore.action(
+        "lint",
+        json!({"effect": "pure"}),
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    let retry = json!({"maxAttempts": 2, "backoffMs": "9223372036854775808"});
+    spore.workflow("workflows/w", json!({"use": "lint", "retry": retry}));
+    assert_eq!(
+        spore.check("workflows/w").report.codes(),
+        ["settings.too-large"]
+    );
+}
+
+/// `unmet` is an outcome like any other until dialect 0.3, which keeps it for itself.
+#[test]
+fn a_linked_action_s_outcomes_are_held_to_the_workflow_s_dialect() {
+    let spore = Spore::new("dialect");
+    let signature = json!({"effect": "pure", "outcomes": ["ok", "unmet"]});
+    spore.action(
+        "lint",
+        signature,
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    let dot = "digraph w {\n  dialect=\"runspore/0.3\"; start=work;\n  work -> done;\n  done [kind=complete];\n}\n";
+    spore.write("workflows/w/workflow.dot", dot);
+    let settings = json!({"format": "runspore.workflow/0.3", "actions": {"work": {"use": "lint"}},
+                          "nodes": {"work": {"action": "work"}}});
+    spore.write("workflows/w/settings.json", &settings.to_string());
+    let report = spore.check("workflows/w").report;
+    assert_eq!(
+        report.codes(),
+        ["action.reserved-outcome"],
+        "{}",
+        report.short()
+    );
+}
+
+#[test]
+fn long_names_stay_within_the_kernel_s_limit() {
+    let spore = Spore::new("names");
+    let (action, child) = ("a".repeat(64), "c".repeat(64));
+    spore.action(
+        &action,
+        json!({"effect": "pure"}),
+        json!({"kind": "workflow"}),
+    );
+    let inner = json!({"kind": "workflow", "workflow": child, "effect": "pure"});
+    spore.workflow(&format!("actions/{action}"), inner);
+    let run = json!({"kind": "command", "argv": ["true"], "effect": "pure"});
+    spore.workflow(&format!("actions/{action}/workflows/{child}"), run);
+    spore.workflow("workflows/w", json!({"use": action}));
+    let built = spore.built("workflows/w");
+    accepted(&built.package);
+    built.seal().unwrap();
+}
+
+/// Whatever a shared action and its use are, a build that succeeds gives a package the
+/// kernel takes: the one rule the cases above are examples of.
+#[test]
+fn the_kernel_takes_every_package_a_build_with_links_gives() {
+    let run = json!({"kind": "command", "argv": ["true"]});
+    let mut built = 0;
+    for (i, effect) in ["pure", "read-only", "idempotent", "unsafe"]
+        .iter()
+        .enumerate()
+    {
+        for (j, beside) in [
+            json!({}),
+            json!({"priority": -1000}),
+            json!({"retry": {"maxAttempts": 1}}),
+            json!({"retry": {"maxAttempts": 3, "backoffMs": "9223372036854775807"}}),
+            json!({"retry": {"maxAttempts": 0}}),
+            json!({"retry": {"backoffMs": "99999999999999999999"}}),
+        ]
+        .iter()
+        .enumerate()
+        {
+            for depth in [0, 10, 12, 13, 14] {
+                let mut schema = json!({"type": "integer"});
+                for _ in 0..depth {
+                    schema = json!({"type": "object", "properties": {"a": schema}});
+                }
+                let spore = Spore::new(&format!("every-{i}-{j}-{depth}"));
+                let signature = json!({"effect": effect, "outputSchemas": {"ok": schema}});
+                spore.action("lint", signature, run.clone());
+                let mut used = beside.clone();
+                used["use"] = json!("lint");
+                spore.workflow("workflows/w/workflows/inner", used.clone());
+                let child = json!({"kind": "workflow", "workflow": "inner", "effect": "unsafe"});
+                spore.workflow("workflows/w", child);
+                spore.workflow("workflows/alone", used);
+                for folder in ["workflows/w", "workflows/alone"] {
+                    if let Some(workflow) = spore.check(folder).built {
+                        accepted(&workflow.package);
+                        workflow.seal().unwrap();
+                        built += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(built > 100, "{built} built");
+}
