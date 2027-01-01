@@ -11,7 +11,7 @@ use runspore_types::artifact::{
 };
 use runspore_types::digest;
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::link::Located;
 use crate::manifest::{Dependency, Manifest, Source, ACTIONS_DIR, MANIFEST_FILE};
@@ -50,14 +50,38 @@ impl Allows {
         *self == Self::default()
     }
 
-    /// Adds what the actions of a package do, those of the workflows it carries included.
-    fn add_package(&mut self, package: &Value) {
-        for action in values(package.get("actions")) {
-            self.add_action(action);
+    /// Adds what the spore's own actions in a built workflow do, those of the workflows it
+    /// carries included. Another spore's are asked about with that spore.
+    fn add_workflow(&mut self, built: &Built) {
+        let mut add = |at: Option<&String>, package: &Value| {
+            let actions = package.get("actions").and_then(Value::as_object);
+            for (id, action) in actions.into_iter().flatten() {
+                if !built.foreign.contains(&(at.cloned(), id.clone())) {
+                    self.add_action(action);
+                }
+            }
+        };
+        add(None, &built.package);
+        let children = built.package.get("workflows").and_then(Value::as_object);
+        for (name, child) in children.into_iter().flatten() {
+            add(Some(name), child);
         }
-        for child in values(package.get("workflows")) {
-            self.add_package(child);
-        }
+    }
+
+    /// Whether `agreed`, as a lock has it, covers all of this.
+    pub fn within(&self, agreed: &crate::link::Allowed) -> bool {
+        self.by_kind().iter().all(|(kind, items)| {
+            let agreed = agreed.get(kind).map_or(&[][..], Vec::as_slice);
+            // Any program was agreed to, so each one was.
+            let any = kind == "programs" && agreed.iter().any(|a| a == ANY);
+            any || items.iter().all(|item| agreed.contains(item))
+        })
+    }
+
+    /// The lists that are not empty, by kind, as a lock has them.
+    pub fn by_kind(&self) -> crate::link::Allowed {
+        let value = serde_json::to_value(self).unwrap_or_default();
+        serde_json::from_value(value).unwrap_or_default()
     }
 
     fn add_action(&mut self, action: &Value) {
@@ -82,11 +106,6 @@ impl Allows {
             self.actors.insert(actor.unwrap_or_default().to_string());
         }
     }
-}
-
-fn values(object: Option<&Value>) -> impl Iterator<Item = &Value> {
-    let object = object.and_then(Value::as_object);
-    object.into_iter().flat_map(Map::values)
 }
 
 /// A spore with nothing wrong in it.
@@ -145,7 +164,7 @@ fn exports(
         let export = check(&folder.join(&within), machine)?;
         report.add_child(&within.display().to_string(), export.report);
         if let Some(built) = export.built {
-            allows.add_package(&built.package);
+            allows.add_workflow(&built);
             files.extend(built.files.iter().cloned());
             workflows.insert(name.clone(), built);
         }
@@ -159,7 +178,7 @@ fn exports(
             allows.add_action(&shared.action);
             files.extend(shared.files);
             if let Some(built) = shared.workflow {
-                allows.add_package(&built.package);
+                allows.add_workflow(&built);
                 files.extend(built.files);
             }
         }
@@ -348,4 +367,28 @@ pub fn unpack(artifact: &SporeArtifact, folder: &Path) -> std::io::Result<()> {
 pub fn stops(report: &Report, strict: bool) -> bool {
     let any = |severity| report.every().iter().any(|(_, r)| r.severity == severity);
     any(Severity::Problem) || (strict && any(Severity::Warning))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_agreed_to_covers_less_and_not_more() {
+        let wants = |programs: &[&str], folders: &[&str]| Allows {
+            programs: programs.iter().map(|p| p.to_string()).collect(),
+            folders: folders.iter().map(|f| f.to_string()).collect(),
+            ..Allows::default()
+        };
+        let agreed = wants(&["git", "sh"], &["."]).by_kind();
+        assert!(wants(&["sh"], &["."]).within(&agreed));
+        assert!(wants(&[], &[]).within(&agreed));
+        assert!(!wants(&["curl"], &[]).within(&agreed));
+        assert!(!wants(&[ANY], &[]).within(&agreed));
+        assert!(!wants(&[], &["/"]).within(&agreed));
+        // Any program covers each, and no folder.
+        let any = wants(&[ANY], &[]).by_kind();
+        assert!(wants(&["curl", "sh", ANY], &[]).within(&any));
+        assert!(!wants(&["sh"], &["."]).within(&any));
+    }
 }

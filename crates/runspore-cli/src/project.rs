@@ -155,13 +155,19 @@ fn of_dependency(name: &str, cwd: &Path) -> Result<Option<PathBuf>, Fail> {
     let Some(written) = written else {
         return Ok(None);
     };
-    let Some(path) = written.get("path").and_then(Value::as_str) else {
-        return Err(Fail::usage(
-            "install.missing",
-            format!("{key} is not installed: run `spore install`"),
-        ));
+    let root = match written.get("path").and_then(Value::as_str) {
+        Some(path) => spore.root.join(path),
+        None => {
+            let installed = crate::install::installed(cwd)?;
+            let mine = installed.get(&real(&spore.root));
+            let found = mine.and_then(|found| found.get(key));
+            let found = found.ok_or_else(|| {
+                let message = format!("{key} is not installed: run `spore install`");
+                Fail::usage("install.missing", message)
+            })?;
+            found.root.clone()
+        }
     };
-    let root = spore.root.join(path);
     let exports = runspore_build::link::exported(&root, WORKFLOWS);
     if !exports.iter().any(|e| e == workflow) {
         let known = match exports.is_empty() {
@@ -253,7 +259,7 @@ fn shared(cwd: &Path) -> Result<PathBuf, Fail> {
 }
 
 /// `$SPORE_HOME`, else `~/.spore`; none without a home folder.
-fn home(cwd: &Path) -> Option<PathBuf> {
+pub fn home(cwd: &Path) -> Option<PathBuf> {
     match std::env::var_os("SPORE_HOME").filter(|home| !home.is_empty()) {
         Some(home) => Some(absolute(cwd, Path::new(&home))),
         None => std::env::home_dir()
