@@ -32,6 +32,9 @@ pub struct Shared {
     pub outcomes: Vec<String>,
     /// The signature's `outputSchemas`, in package form.
     pub schemas: Map<String, Value>,
+    /// The signature's `inputSchema` and `paramsSchema`, in package form.
+    pub input_schema: Option<Value>,
+    pub params_schema: Option<Value>,
     /// Its files, by their paths in the action's folder.
     pub files: Vec<File>,
     /// The workflow a `workflow` binding runs.

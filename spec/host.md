@@ -1378,7 +1378,9 @@ folder, which is the same for every try, is where it can keep what it started: g
 **Checks.** `validate_workflow` and `start` refuse, with `action.invalid`, a `module`
 that is not a relative path, `grants` that are not lists of strings by the kinds
 above (`component.grant-unsupported` for another kind), and a `passToken` that is not a
-boolean. `start` of a package without
+boolean. `validate_artifact` also loads
+each runner, those of the child workflows the artifact carries included, as `start_artifact`
+loads its own. `start` of a package without
 an artifact refuses a `component` action with `component.no-artifact`; `start_artifact`
 loads each runner from the artifact and refuses one it does not hold
 (`component.module-missing`) or that is not a component of world `runner`, imports

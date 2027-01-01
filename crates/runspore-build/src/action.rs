@@ -193,6 +193,7 @@ pub(crate) fn check_in(
             executable: false,
             bytes: text.clone().into_bytes(),
             step_path: None,
+            origin: folder.join(ACTION_FILE),
         });
         shared.files.sort_by(|a, b| a.path.cmp(&b.path));
     }
@@ -433,7 +434,9 @@ fn binding(
     let shared = Shared {
         action,
         outcomes: declared.into_iter().map(String::from).collect(),
-        schemas: packaged,
+        schemas: packaged.output,
+        input_schema: packaged.input,
+        params_schema: packaged.params,
         files,
         workflow: None,
     };
@@ -555,10 +558,14 @@ fn workflow(
     let shared = checked.built.map(|built| Shared {
         action: json!({"kind": "workflow", "effect": effect.unwrap_or("unsafe")}),
         outcomes: crate::link::endings(&built.package),
+        // What the workflow promises: the host holds its run to the same schemas
+        // (spec/host.md §2, Child runs).
         schemas: match built.package.get("outputSchemas") {
             Some(Value::Object(schemas)) => schemas.clone(),
             _ => Map::new(),
         },
+        input_schema: built.package.get("inputSchema").cloned(),
+        params_schema: None,
         files: Vec::new(),
         workflow: Some(built),
     });

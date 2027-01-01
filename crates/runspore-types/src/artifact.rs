@@ -235,6 +235,120 @@ pub struct Artifact {
     pub package: Vec<u8>,
 }
 
+/// The manifest format of a spore artifact (spec/spore.md §5).
+pub const SPORE_FORMAT: &str = "runspore.spore-artifact/0.1";
+
+/// The manifest of a spore artifact: a whole spore, as its author wrote it, in one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SporeManifest {
+    pub format: String,
+    pub spore: SporeName,
+    pub exports: SporeExports,
+    /// Sorted by name.
+    pub dependencies: Vec<SporeDependency>,
+    /// Sorted by path, each path once.
+    pub entries: Vec<SporeEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SporeName {
+    pub name: String,
+    pub version: String,
+}
+
+/// Names, each list sorted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SporeExports {
+    pub workflows: Vec<String>,
+    pub actions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SporeDependency {
+    /// What the spore calls it.
+    pub key: String,
+    /// The spore's own name.
+    pub name: String,
+    pub requirement: String,
+    /// The registry's address.
+    pub registry: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SporeEntry {
+    /// From the spore root.
+    pub path: String,
+    pub digest: Digest,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub executable: bool,
+}
+
+impl SporeManifest {
+    /// Canonical JSON bytes, as `manifest()` returns them.
+    pub fn encode(&self) -> Vec<u8> {
+        canonical::encode(self).expect("a manifest is always in the canonical domain")
+    }
+
+    /// Reads `manifest()` bytes: canonical JSON of this shape and format, with valid
+    /// paths, each once.
+    pub fn decode(bytes: &[u8]) -> Result<Self, ArtifactError> {
+        // The format first: a workflow artifact has another shape.
+        #[derive(Deserialize)]
+        struct Head {
+            format: String,
+        }
+        let head: Head = serde_json::from_slice(bytes)
+            .map_err(|e| ArtifactError::invalid(format!("manifest: {e}")))?;
+        if head.format != SPORE_FORMAT {
+            return Err(ArtifactError::new(
+                "artifact.unsupported",
+                format!(
+                    "manifest format {:?}; a spore artifact has {SPORE_FORMAT}",
+                    head.format
+                ),
+            ));
+        }
+        let manifest: Self = canonical::decode(bytes)
+            .map_err(|e| ArtifactError::invalid(format!("manifest: {e}")))?;
+        let mut seen = BTreeSet::new();
+        for entry in &manifest.entries {
+            check_path(&entry.path)?;
+            if !seen.insert(&entry.path) {
+                return Err(ArtifactError::new(
+                    "artifact.invalid-path",
+                    format!("entry path {:?} appears twice", entry.path),
+                ));
+            }
+        }
+        // A file where another entry needs a folder could not be unpacked.
+        for path in &seen {
+            let above = path.match_indices('/').map(|(i, _)| path[..i].to_string());
+            if let Some(file) = above.into_iter().find(|folder| seen.contains(folder)) {
+                return Err(ArtifactError::new(
+                    "artifact.invalid-path",
+                    format!("entry path {file:?} is a file and a folder"),
+                ));
+            }
+        }
+        Ok(manifest)
+    }
+}
+
+/// A loaded spore artifact: every file checked against its digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SporeArtifact {
+    /// `digest::file` of the artifact file.
+    pub digest: Digest,
+    pub manifest: SporeManifest,
+    /// Each entry's bytes, by path.
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

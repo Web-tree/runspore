@@ -212,7 +212,7 @@ pub(crate) struct Read {
 }
 
 /// Reads and checks `text`, the manifest of the spore root `root`.
-pub(crate) fn read(text: &str, root: &Path) -> Read {
+pub(crate) fn read(text: &str, root: &Path, unpacked: bool) -> Read {
     let mut found = Found::default();
     let table = match DeTable::parse(text) {
         Ok(table) => table,
@@ -247,6 +247,7 @@ pub(crate) fn read(text: &str, root: &Path) -> Read {
         value: &value,
         spans: &spans,
         dates: &dates,
+        unpacked,
         found,
     };
     check.manifest();
@@ -387,6 +388,8 @@ struct Check<'a> {
     spans: &'a Spans,
     /// The values that are TOML dates or times, not strings.
     dates: &'a BTreeSet<String>,
+    /// Whether `root` was unpacked from a spore artifact, which holds no local spore.
+    unpacked: bool,
     found: Found,
 }
 
@@ -673,7 +676,7 @@ impl<'a> Check<'a> {
                 }
                 if let Some(path) = source.get("path").and_then(Value::as_str) {
                     let place = pointer(&at, "path");
-                    if !self.root.join(path).join(MANIFEST_FILE).is_file() {
+                    if !self.unpacked && !self.root.join(path).join(MANIFEST_FILE).is_file() {
                         self.found.push(
                             Diagnostic::new("manifest.no-such-spore", At::value(&place))
                                 .arg("path", Arg::Input(place.clone())),
@@ -757,7 +760,7 @@ mod tests {
     use super::*;
 
     fn codes(text: &str) -> Vec<&'static str> {
-        let read = read(text, Path::new("/nowhere"));
+        let read = read(text, Path::new("/nowhere"), false);
         read.found.list.iter().map(|d| d.code).collect()
     }
 
@@ -785,7 +788,7 @@ team = "https://github.com/acme/spores.git"
 slots = 2
 "#;
         assert_eq!(codes(text), [""; 0]);
-        let manifest = read(text, Path::new("/nowhere")).manifest.unwrap();
+        let manifest = read(text, Path::new("/nowhere"), false).manifest.unwrap();
         assert_eq!(manifest.spore.unwrap().name, "@acme/images");
         assert_eq!(
             manifest.dependencies["@acme/text"],
@@ -927,7 +930,7 @@ plain = "1"
             "extra = 1",
         ] {
             let text = format!("format = \"{FORMAT}\"\n{body}\n");
-            let read = read(&text, Path::new("/nowhere"));
+            let read = read(&text, Path::new("/nowhere"), false);
             let refused = read.found.list.iter().any(|d| shape.contains(&d.code));
             assert_eq!(
                 validator.is_valid(read.value.as_ref().unwrap()),
