@@ -218,6 +218,9 @@ is published.
 The release PR merges itself: each run puts GitHub's auto-merge on it, so it squash-merges
 as soon as its required checks pass, and every releasable change is released. To hold a
 release, turn auto-merge off on the PR; the next push to `main` turns it on again.
+If a run cannot turn auto-merge on for the release PR it opened or updated, its
+`release-please` job fails and its `release` job is skipped. If that run had also made a
+release, the release stays a draft: run `release.yml` by hand with its tag.
 
 ### The release workflow
 

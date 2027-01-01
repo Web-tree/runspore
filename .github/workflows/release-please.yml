@@ -16,13 +16,14 @@ jobs:
   # credentials come through AWS_ROLE, a secret of the release environment, which only
   # main may use; `secrets: inherit` is the only way an environment secret reaches it,
   # so the workflow is pinned to a commit. The release PR merges itself once its
-  # required checks pass, which releases every releasable change.
+  # required checks pass, which releases every releasable change. If auto-merge cannot be
+  # turned on, this job fails and `release` below is skipped.
   release-please:
     permissions:
       id-token: write
       checks: read
       pull-requests: read
-    uses: Web-tree/actions/.github/workflows/release-please.yml@cece6160ad54272e48173ef5fd95adae32705110 # v1.2.0
+    uses: Web-tree/actions/.github/workflows/release-please.yml@d8e2d4370536d5eba915faa5c4c0086f476f411a # v1.2.1
     with:
       auto-merge: true
       aws-region: eu-central-1
