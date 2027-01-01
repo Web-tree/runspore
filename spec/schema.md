@@ -140,7 +140,29 @@ one error per line. A run started with no input has the input `{}`, which fits a
 schema with no `required` names. Nothing is created for a refused start, so the same
 start can be sent again with corrected input.
 
-## 5. Errors
+## 5. One schema inside another
+
+Schema `A` **fits** schema `B` when every value that fits `A` fits `B`. A step that
+narrows an action's output, and a new version of a shared action, are held to this
+([C23](../docs/design/c23-actions-as-a-deliverable.md) R3, R5). `runspore_schema::fits`
+gives one of three answers and never guesses:
+
+- **Yes**, when the keywords prove it:
+  - `B` has no keyword but `description` and `title`; or
+  - `A` admits only values that can be listed (`const`, `enum`, `null`, `boolean`, or at
+    most 256 integers), and each fits `B`; or
+  - every branch of `A`'s `anyOf` fits `B`, or `A` fits one branch of `B`'s; or
+  - both have the same `type`, `A`'s bounds lie within `B`'s, its `items` fit `B`'s, every
+    name `B` requires is required by `A`, each property `B` names fits it, and, when `B`
+    has `"additionalProperties": false`, `A` has it too and names no property `B` does
+    not. A property `B` names and an open `A` does not may hold anything, so it fits only
+    when `B` allows anything there.
+- **No**, with a value that fits `A` and not `B`, and where it breaks.
+- **Unknown**, when neither is found, such as when only two branches of an `anyOf`
+  together cover `A`. Who asks decides what that means: for a published action it counts
+  as breaking.
+
+## 6. Errors
 
 | Code | Where | Cause |
 | --- | --- | --- |

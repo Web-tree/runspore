@@ -6,6 +6,10 @@
 //! checks schemas in `validate_workflow`, every result against its outcome's schema,
 //! and a run's input against the input schema when the run starts.
 
+mod subtype;
+
+pub use subtype::{fits, Fit};
+
 use std::collections::BTreeSet;
 use std::fmt;
 
