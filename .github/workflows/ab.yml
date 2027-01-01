@@ -1,0 +1,31 @@
+name: ab
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  ab:
+    strategy:
+      matrix:
+        order: ["0 1 2", "2 1 0"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v2-rust
+          shared-key: ab
+          save-if: false
+      - run: |
+          cargo test --workspace --locked --no-run
+          t() { local a=$(date +%s%N); shift 0; "$@" >/tmp/out 2>&1 || { tail -30 /tmp/out; echo "FAILED: $*"; }; echo $(( ($(date +%s%N)-a)/100000000 )); }
+          for o in ${{ matrix.order }}; do
+            c=(); for k in kernel trace types; do c+=(--config "profile.dev.package.runspore-$k.opt-level=$o"); done
+            cargo clean --workspace >/dev/null 2>&1 || cargo clean $(ls crates | sed 's/runspore-cli/runspore/;s/^/-p /')
+            b=$(t cargo test --workspace --locked --no-run "${c[@]}")
+            r=$(t cargo test --workspace --locked --no-fail-fast "${c[@]}")
+            touch crates/runspore-kernel/src/lib.rs
+            e=$(t cargo build -p runspore --locked "${c[@]}")
+            touch crates/runspore-kernel/src/lib.rs
+            u=$(t cargo test -p runspore-kernel --locked --no-run "${c[@]}")
+            echo "RESULT opt=$o compile=$b tests=$r edit-kernel-spore=$e edit-kernel-tests=$u (0.1s)"
+          done
