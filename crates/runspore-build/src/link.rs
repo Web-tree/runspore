@@ -246,6 +246,15 @@ fn link(
         let name = workflow_name(name, "", "", "");
         shared.action["workflow"] = json!(name);
         embed(built, &name, &mut workflows, &mut workflow_files);
+        // Two levels deeper than by itself: the package, its `workflows`.
+        let room = crate::canonical::MAX_DEPTH - runspore_schema::ENTRY_DEPTH;
+        if workflows
+            .values()
+            .any(|w| runspore_schema::nesting(w) > room)
+        {
+            found.push(named("use.workflow-too-deep"));
+            return Ok(None);
+        }
     }
     Ok(Some(Linked {
         shared,

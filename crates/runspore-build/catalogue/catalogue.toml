@@ -2105,3 +2105,21 @@ message = '''The schema that {name} promises for {outcome} nests too deep for a 
 fix = '''make the schema in the action's folder flatter; a step there has two levels less than one of a workflow by itself.'''
 args = { name = "input", outcome = "computed" }
 example = "use.schema-too-deep"
+
+[[code]]
+code = "use.workflow-too-deep"
+severity = "problem"
+title = '''Workflow too deep to be used'''
+message = '''{name} runs a workflow that nests too deep to be part of another.'''
+fix = '''make what nests in that workflow flatter, most likely a schema; inside another it has two levels less than by itself.'''
+args = { name = "input" }
+example = "use.workflow-too-deep"
+
+[[code]]
+code = "file.linked-folder"
+severity = "problem"
+title = '''File in the folder of shared actions'''
+message = '''{path} is in .linked/, where spore puts the files of shared actions.'''
+fix = '''move the file to another folder.'''
+args = { path = "input" }
+example = "file.linked-folder"

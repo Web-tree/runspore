@@ -2607,6 +2607,10 @@ impl<'a> Checks<'a> {
             self.push(refuse("file.fixed-name"));
             return None;
         }
+        if entry_path.starts_with(artifact::LINKED) {
+            self.push(refuse("file.linked-folder"));
+            return None;
+        }
         // A child's folder is the child's: the root's own files live outside it.
         if self.here.is_none() {
             let child = self.closure.children.keys().find(|c| {

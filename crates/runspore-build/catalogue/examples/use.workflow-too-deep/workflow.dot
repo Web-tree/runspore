@@ -1,0 +1,5 @@
+digraph "use.workflow-too-deep" {
+  dialect="runspore/0.2"; start=step;
+  step -> done;
+  done [kind=complete];
+}

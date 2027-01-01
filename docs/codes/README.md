@@ -99,6 +99,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`file.backslash`](file.backslash.md) | problem | Backslash in a path |
 | [`file.fixed-name`](file.fixed-name.md) | problem | Reference to workflow.dot or settings.json |
 | [`file.in-child-folder`](file.in-child-folder.md) | problem | File of the root inside a child workflow's folder |
+| [`file.linked-folder`](file.linked-folder.md) | problem | File in the folder of shared actions |
 | [`file.missing`](file.missing.md) | problem | File not found |
 | [`file.not-a-file`](file.not-a-file.md) | problem | Not a file |
 | [`file.outside`](file.outside.md) | problem | File outside the folder |
@@ -211,6 +212,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`use.schema-wider`](use.schema-wider.md) | problem | Schema wider than the action's |
 | [`use.unknown-action`](use.unknown-action.md) | problem | Unknown shared action |
 | [`use.workflow-member`](use.workflow-member.md) | problem | Key that a workflow does not take |
+| [`use.workflow-too-deep`](use.workflow-too-deep.md) | problem | Workflow too deep to be used |
 | [`workflow.bad-outcome`](workflow.bad-outcome.md) | problem | Workflow outcome that is not an outcome name |
 | [`workflow.child-name-mismatch`](workflow.child-name-mismatch.md) | problem | Child workflow named other than its folder |
 | [`workflow.cycle`](workflow.cycle.md) | problem | Workflow that runs itself |
