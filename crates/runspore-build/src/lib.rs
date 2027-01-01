@@ -329,53 +329,99 @@ pub struct CheckedManifest {
     pub workflows: Vec<String>,
 }
 
+/// Refuses `path` when it is there and, its symbolic links resolved, is not inside
+/// `folder`.
+fn stays_inside(folder: &Path, path: &Path) -> Result<(), BuildError> {
+    if path.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    let inside = match (folder.canonicalize(), path.canonicalize()) {
+        (Ok(folder), Ok(target)) => target.starts_with(folder),
+        _ => false,
+    };
+    if inside {
+        return Ok(());
+    }
+    Err(BuildError {
+        code: "manifest.outside",
+        file: path.to_path_buf(),
+        message: "a symbolic link leads out of the spore's folder; put the file itself here"
+            .to_string(),
+    })
+}
+
+/// [`stays_inside`] for every file a workflow folder is always read from, its child
+/// workflows' included. The files its settings name are held to the same rule by the
+/// build (spec/dot.md §4).
+fn workflow_stays_inside(folder: &Path, workflow: &Path) -> Result<(), BuildError> {
+    let children = closure::children(workflow).into_iter();
+    let children = children.map(|name| closure::child_folder(workflow, &name));
+    for dir in std::iter::once(workflow.to_path_buf()).chain(children) {
+        for file in [DOT_FILE, SETTINGS_FILE] {
+            stays_inside(folder, &dir.join(file))?;
+        }
+    }
+    Ok(())
+}
+
 /// Checks the author manifest `folder` holds (spec/spore.md §1 and §2); `None` when it
 /// holds none. The folders the manifest exports are not checked, only that they are
 /// there.
+///
+/// A spore is often someone else's, and a report quotes the lines it is about. So a
+/// manifest, or a file an exported workflow is read from, that a symbolic link leads out
+/// of `folder` is an error before anything of it is read into a report.
 pub fn check_manifest(folder: &Path) -> Option<Result<CheckedManifest, BuildError>> {
     let file = manifest_in(folder)?;
     let root = file.parent().unwrap_or(Path::new("")).to_path_buf();
-    Some(read_file(&folder.join(&file)).map(|text| {
-        let absolute = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
-        let read = manifest::read(&text, &absolute.join(&root));
-        let names = |at: &str| -> Vec<String> {
-            let list = read.value.as_ref().and_then(|v| v.pointer(at)?.as_array());
-            let names = list.into_iter().flatten().filter_map(|v| v.as_str());
-            let mut names: Vec<String> = names.map(String::from).collect();
-            names.sort();
-            names.dedup();
-            names
-        };
-        let workflows = names("/exports/workflows")
-            .into_iter()
-            .filter(|n| manifest::is_label(n, 64))
-            .filter(|n| {
-                let export = folder.join(&root).join(WORKFLOWS_DIR).join(n);
-                export.join(DOT_FILE).is_file()
-            })
-            .collect();
-        let name = read
-            .value
-            .as_ref()
-            .and_then(|v| v.pointer("/spore/name")?.as_str().map(String::from))
-            .unwrap_or_else(|| folder_name(folder));
-        let report = Report::new(
-            folder.display().to_string(),
-            name,
-            String::new(),
-            text,
-            read.value,
-            read.spans,
-            read.found.list,
-        )
-        .of_file(file.display().to_string());
-        CheckedManifest {
-            report,
-            manifest: read.manifest,
-            root,
-            workflows,
-        }
-    }))
+    Some(read_manifest(folder, &file, root))
+}
+
+fn read_manifest(folder: &Path, file: &Path, root: PathBuf) -> Result<CheckedManifest, BuildError> {
+    stays_inside(folder, &folder.join(file))?;
+    let text = read_file(&folder.join(file))?;
+    let absolute = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let read = manifest::read(&text, &absolute.join(&root));
+    let names = |at: &str| -> Vec<String> {
+        let list = read.value.as_ref().and_then(|v| v.pointer(at)?.as_array());
+        let names = list.into_iter().flatten().filter_map(|v| v.as_str());
+        let mut names: Vec<String> = names.map(String::from).collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let workflows = names("/exports/workflows")
+        .into_iter()
+        .filter(|n| manifest::is_label(n, 64))
+        .filter(|n| {
+            let export = folder.join(&root).join(WORKFLOWS_DIR).join(n);
+            export.join(DOT_FILE).is_file()
+        })
+        .collect();
+    let name = read
+        .value
+        .as_ref()
+        .and_then(|v| v.pointer("/spore/name")?.as_str().map(String::from))
+        .unwrap_or_else(|| folder_name(folder));
+    let report = Report::new(
+        folder.display().to_string(),
+        name,
+        String::new(),
+        text,
+        read.value,
+        read.spans,
+        read.found.list,
+    )
+    .of_file(file.display().to_string());
+    for name in &workflows {
+        workflow_stays_inside(folder, &folder.join(&root).join(WORKFLOWS_DIR).join(name))?;
+    }
+    Ok(CheckedManifest {
+        report,
+        manifest: read.manifest,
+        root,
+        workflows,
+    })
 }
 
 /// Whether the file has any execute bit, as git records it.

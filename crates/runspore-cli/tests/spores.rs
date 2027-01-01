@@ -95,3 +95,49 @@ fn fix_writes_the_safe_fixes_of_the_manifest_and_of_its_workflows() {
     let settings = read("images/workflows/thumbnails/settings.json");
     assert!(settings.contains("runspore.workflow/0.2"), "{settings}");
 }
+
+/// A spore is often someone else's, and a report quotes the lines it is about: a file
+/// that a link leads out of the folder is refused, and nothing of it is shown.
+#[test]
+fn a_link_out_of_the_spore_is_refused_and_its_target_is_never_shown() {
+    use std::os::unix::fs::symlink;
+    const SECRET: &str = "TOKEN=hunter2";
+    let refused = |dir: &Dir, entry: &str| {
+        for args in [vec!["validate", entry], vec!["validate", "--fix", entry]] {
+            let out = dir.run(&args);
+            assert_eq!(out.code(), Some(2), "{}{}", out.stdout, out.stderr);
+            assert!(out.stderr.contains("manifest.outside"), "{}", out.stderr);
+            assert!(!format!("{}{}", out.stdout, out.stderr).contains("hunter2"));
+        }
+        let secret = std::fs::read_to_string(dir.file("secret")).unwrap();
+        assert_eq!(secret, SECRET, "the target was written");
+    };
+    for linked in [
+        "spore.toml",
+        "workflows/thumbnails/workflow.dot",
+        "workflows/thumbnails/settings.json",
+    ] {
+        let name = format!("spore-link-{}", linked.replace(['/', '.'], "-"));
+        let dir = spore(&name, "images", MANIFEST, SETTINGS);
+        std::fs::write(dir.file("secret"), SECRET).unwrap();
+        let file = dir.file("images").join(linked);
+        std::fs::remove_file(&file).unwrap();
+        symlink(dir.file("secret"), &file).unwrap();
+        refused(&dir, "images");
+    }
+    // A linked folder leads out just as well.
+    let dir = spore("spore-link-folder", "images", MANIFEST, SETTINGS);
+    std::fs::write(dir.file("secret"), SECRET).unwrap();
+    let folder = dir.file("images/workflows/thumbnails");
+    std::fs::rename(&folder, dir.file("elsewhere")).unwrap();
+    std::fs::write(dir.file("elsewhere/settings.json"), SECRET).unwrap();
+    symlink(dir.file("elsewhere"), &folder).unwrap();
+    refused(&dir, "images");
+    // A link that stays inside is fine.
+    let dir = spore("spore-link-inside", "images", MANIFEST, SETTINGS);
+    let file = dir.file("images/workflows/thumbnails/settings.json");
+    std::fs::rename(&file, dir.file("images/shared.json")).unwrap();
+    symlink(dir.file("images/shared.json"), &file).unwrap();
+    let out = dir.run(&["validate", "images"]);
+    assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+}

@@ -75,6 +75,9 @@ Rules:
 - **M5.** An exported action's binding is not `native`. An exported workflow or action
   that needs a dev-dependency is an error.
 - **M6.** A folder holding both `spore.toml` and `.spore/` is refused (C22 R3).
+- **M7.** `spore.toml`, and every file an export is read from, is inside the folder once
+  symbolic links are resolved. One that is not is `manifest.outside`, and nothing of it
+  is shown: a report quotes the lines it is about, and a spore may be someone else's.
 
 `settings.json` of a workflow folder ([dot.md](dot.md) §4) is unchanged but for `use`
 (§2). `.spore/settings.json` is unchanged.
