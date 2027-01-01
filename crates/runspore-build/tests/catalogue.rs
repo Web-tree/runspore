@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use runspore_build::catalogue::{self, catalogue, internal};
-use runspore_build::{check, Applicability, Checked, Machine};
+use runspore_build::{check, example_report, Applicability, Checked, Machine, Report};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("catalogue")
@@ -28,8 +28,15 @@ fn checked(folder: &Path, name: &str) -> Checked {
     checked
 }
 
-fn codes(checked: &Checked) -> BTreeSet<String> {
-    checked.report.codes().into_iter().collect()
+/// The report of an example, a workflow's or a spore's.
+fn reported(folder: &Path, name: &str) -> Report {
+    let mut report = example_report(folder).expect("the folder reads");
+    report.set_folder(name);
+    report
+}
+
+fn codes(report: &Report) -> BTreeSet<String> {
+    report.codes().into_iter().collect()
 }
 
 /// Every file of a folder, by its path inside it.
@@ -206,12 +213,13 @@ fn examples(bless: bool) -> Vec<String> {
         some_also |= !entry.also.is_empty();
         let example = root().join("examples").join(name);
         assert!(
-            example.join("workflow.dot").is_file(),
+            example.join("workflow.dot").is_file()
+                || runspore_build::manifest_in(&example).is_some(),
             "{}: no example folder {}",
             entry.code,
             example.display()
         );
-        let wrong = checked(&example, name);
+        let wrong = reported(&example, name);
         let mut wanted: BTreeSet<String> = entry.also.iter().cloned().collect();
         wanted.insert(entry.code.clone());
         if codes(&wrong) != wanted {
@@ -225,17 +233,17 @@ fn examples(bless: bool) -> Vec<String> {
         let command = format!("spore validate --short {name}");
         compare(
             &root().join("examples").join(format!("{name}.txt")),
-            &wrong.report.text(&command),
+            &wrong.text(&command),
             &mut failures,
             bless,
         );
 
         // The first fix applied to the example gives the fixed folder.
-        let resolved = wrong.report.resolved();
+        let resolved = wrong.resolved();
         let fixed_dir = root().join("fixed").join(&entry.code);
         let mine = resolved.iter().find(|r| r.code == entry.code);
         if let Some(fix) = mine.and_then(|r| r.fixes.first()) {
-            let (dot, settings) = wrong.report.with_fix(fix).expect("the first fix applies");
+            let (dot, settings) = wrong.with_fix(fix).expect("the first fix applies");
             let originals = files(&example);
             let original = |p: &str| {
                 originals
@@ -246,7 +254,7 @@ fn examples(bless: bool) -> Vec<String> {
             };
             // By path, as `files` lists the fixed folder.
             let changed: Vec<(String, String)> =
-                [("settings.json", settings), ("workflow.dot", dot)]
+                [(wrong.settings_file(), settings), ("workflow.dot", dot)]
                     .into_iter()
                     .filter(|(p, text)| *text != original(p))
                     .map(|(p, t)| (p.to_string(), t))
@@ -280,7 +288,7 @@ fn examples(bless: bool) -> Vec<String> {
             continue;
         }
         let copy = Copy::new(&example, name, &overlay);
-        let fixed = checked(&copy.folder(name), name);
+        let fixed = reported(&copy.folder(name), name);
         if codes(&fixed).contains(&entry.code) {
             failures.push(format!(
                 "{}: the fixed folder still gives it: {:?}",
@@ -305,21 +313,22 @@ fn every_safe_fix_leaves_nothing_new() {
         .collect();
     for name in names {
         let example = root().join("examples").join(name);
-        let wrong = checked(&example, name);
-        let before = wrong.report.codes();
-        for r in wrong.report.resolved() {
+        let wrong = reported(&example, name);
+        let before = wrong.codes();
+        for r in wrong.resolved() {
             for fix in r
                 .fixes
                 .iter()
                 .filter(|f| f.applicability == Applicability::Safe)
             {
-                let (dot, settings) = wrong.report.with_fix(fix).expect("a safe fix applies");
-                let overlay = vec![
-                    ("workflow.dot".to_string(), dot.into_bytes()),
-                    ("settings.json".to_string(), settings.into_bytes()),
-                ];
+                let (dot, settings) = wrong.with_fix(fix).expect("a safe fix applies");
+                let mut overlay = vec![(wrong.settings_file().to_string(), settings.into_bytes())];
+                // A spore's report has no workflow.dot.
+                if !dot.is_empty() {
+                    overlay.push(("workflow.dot".to_string(), dot.into_bytes()));
+                }
                 let copy = Copy::new(&example, name, &overlay);
-                let after = checked(&copy.folder(name), name).report.codes();
+                let after = reported(&copy.folder(name), name).codes();
                 let mut left = before.clone();
                 if let Some(i) = left.iter().position(|c| *c == r.code) {
                     left.remove(i);
@@ -343,15 +352,11 @@ fn every_safe_fix_leaves_nothing_new() {
 fn no_example_makes_a_broken_message() {
     for entry in &catalogue().entries {
         let Some(name) = &entry.example else { continue };
-        let wrong = checked(&root().join("examples").join(name), name);
+        let wrong = reported(&root().join("examples").join(name), name);
         assert!(
-            !wrong
-                .report
-                .codes()
-                .iter()
-                .any(|c| c == "spore.broken-message"),
+            !wrong.codes().iter().any(|c| c == "spore.broken-message"),
             "{name}: {}",
-            wrong.report.short()
+            wrong.short()
         );
     }
 }
@@ -403,6 +408,12 @@ fn schema(bless: bool) -> Vec<String> {
     compare(
         &repo().join("spec/settings.schema.json"),
         &runspore_build::settings::schema_text(),
+        &mut failures,
+        bless,
+    );
+    compare(
+        &repo().join("spec/spore.schema.json"),
+        &runspore_build::manifest::schema_text(),
         &mut failures,
         bless,
     );

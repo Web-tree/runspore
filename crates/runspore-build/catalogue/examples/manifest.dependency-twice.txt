@@ -1,0 +1,9 @@
+── Dependency given twice ── manifest.dependency-twice/spore.toml:7  manifest.dependency-twice
+"@acme/text" is in [dependencies] as well.
+
+  7 │ "@acme/text" = "1.3"
+    │ ^^^^^^^^^^^^
+
+To fix: remove it here; the workflows you do not export can use [dependencies] too.
+
+1 problem in manifest.dependency-twice. Nothing was run.

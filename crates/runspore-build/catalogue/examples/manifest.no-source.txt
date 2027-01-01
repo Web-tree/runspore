@@ -1,0 +1,9 @@
+── Dependency from nowhere ── manifest.no-source/spore.toml:4  manifest.no-source
+"@acme/text" gives neither a version nor a path.
+
+  4 │ "@acme/text" = { }
+    │ ^^^^^^^^^^^^
+
+To fix: add   version = "1.2"   for a published spore, or   path = "…"   for one in this repository.
+
+1 problem in manifest.no-source. Nothing was run.

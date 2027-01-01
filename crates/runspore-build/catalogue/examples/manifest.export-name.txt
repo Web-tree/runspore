@@ -1,0 +1,10 @@
+── Folder and graph have different names ── manifest.export-name/spore.toml:8  manifest.export-name
+"thumbnails" is exported, and the graph in its workflow.dot is named "thumbs".
+
+  8 │ workflows = ["thumbnails"]
+    │              ^^^^^^^^^^^^
+
+To fix: give the graph the name of its folder.
+Why: others name the workflow by what is exported, and its runs are listed by the name of its graph.
+
+1 problem in @acme/images. Nothing was run.

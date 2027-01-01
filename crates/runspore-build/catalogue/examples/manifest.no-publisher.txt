@@ -1,0 +1,9 @@
+── Dependency without a publisher ── manifest.no-publisher/spore.toml:4  manifest.no-publisher
+"text" names a spore from a registry without its publisher.
+
+  4 │ text = "1.2"
+    │ ^^^^
+
+To fix: write the whole name, such as "@acme/text", or keep the short name and add   spore = "@acme/text"
+
+1 problem in manifest.no-publisher. Nothing was run.

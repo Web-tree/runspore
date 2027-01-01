@@ -1,0 +1,9 @@
+── Export name not allowed ── manifest.bad-export/spore.toml:8  manifest.bad-export
+"Thumb_nails" cannot be the name of an export.
+
+  8 │ workflows = ["Thumb_nails"]
+    │              ^^^^^^^^^^^^^
+
+To fix: use lower-case letters, digits and inner hyphens, at most 64 of them, and rename the folder to match.
+
+1 problem in @acme/images. Nothing was run.

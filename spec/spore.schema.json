@@ -1,0 +1,217 @@
+{
+  "$defs": {
+    "About": {
+      "additionalProperties": false,
+      "description": "What a spore is.",
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keywords": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "license": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "`@publisher/name`, or `name` for a spore that is never published.",
+          "type": "string"
+        },
+        "repository": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "default": null,
+          "description": "A SemVer version, needed to publish.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Dependency": {
+      "anyOf": [
+        {
+          "description": "A requirement on the official registry, such as `1.2`.",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Source"
+        }
+      ],
+      "description": "Where a dependency comes from: a version requirement, or a table."
+    },
+    "Exports": {
+      "additionalProperties": false,
+      "description": "What others may use: folder names, which are also the public names.",
+      "properties": {
+        "actions": {
+          "default": [],
+          "description": "Each a folder `actions/<name>/`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "workflows": {
+          "default": [],
+          "description": "Each a folder `workflows/<name>/`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "description": "A dependency written as a table.",
+      "properties": {
+        "path": {
+          "default": null,
+          "description": "The folder of a local spore, from this manifest's folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registry": {
+          "default": null,
+          "description": "An alias of `[registries]`; the official registry without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spore": {
+          "default": null,
+          "description": "The spore's own name, when the key is an alias.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "default": null,
+          "description": "A version requirement, as Cargo writes one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Worker": {
+      "additionalProperties": false,
+      "description": "`.spore/settings.json`'s worker settings (spec/cli.md, Project folder).",
+      "properties": {
+        "diskFloorMb": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "slots": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/Web-tree/runspore/main/spec/spore.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a spore is, what it exports and what it needs; or, without `[spore]`, what a\nproject needs.",
+  "properties": {
+    "dependencies": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Dependency"
+      },
+      "description": "What the exports need, by the name this spore uses for each.",
+      "type": "object"
+    },
+    "dev-dependencies": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Dependency"
+      },
+      "description": "What only workflows and actions that are not exported need.",
+      "type": "object"
+    },
+    "exports": {
+      "$ref": "#/$defs/Exports",
+      "description": "What others may use of it."
+    },
+    "format": {
+      "const": "runspore.spore/0.1",
+      "description": "The manifest format: `runspore.spore/0.1`.",
+      "type": "string"
+    },
+    "registries": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Registries by alias: each the `https` address of a Git repository.",
+      "type": "object"
+    },
+    "spore": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/About"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What this spore is. A project that only consumes spores leaves it out."
+    },
+    "worker": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Worker"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Worker settings, in a repository that is only a spore."
+    }
+  },
+  "required": [
+    "format"
+  ],
+  "title": "Runspore author manifest (spore.toml)",
+  "type": "object"
+}

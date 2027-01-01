@@ -1,0 +1,9 @@
+── Name not allowed ────────────────── manifest.bad-name/spore.toml:4  manifest.bad-name
+"Acme/Images" is not a spore name.
+
+  4 │ name = "Acme/Images"
+    │        ^^^^^^^^^^^^^
+
+To fix: write it as "@publisher/name", or "name" for a spore you do not publish; each part is lower-case letters, digits and inner hyphens, at most 39 of them.
+
+1 problem in Acme/Images. Nothing was run.

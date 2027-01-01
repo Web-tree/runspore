@@ -1,0 +1,9 @@
+── Not a registry address ── manifest.bad-registry/spore.toml:4  manifest.bad-registry
+"acme/spores" is not the address of a registry.
+
+  4 │ team = "acme/spores"
+    │        ^^^^^^^^^^^^^
+
+To fix: write the https address of its Git repository, such as "https://github.com/acme/spores.git".
+
+1 problem in manifest.bad-registry. Nothing was run.

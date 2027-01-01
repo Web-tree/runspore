@@ -1,0 +1,9 @@
+── Unknown key ────────────────── manifest.unknown-key/spore.toml:6  manifest.unknown-key
+There is no key "homepage" in this table.
+
+  6 │ homepage = "https://example.com"
+    │ ^^^^^^^^
+
+To fix: remove it; the keys allowed here are "name" | "version" | "description" | "license" | "repository" | "keywords".
+
+1 problem in @acme/images. Nothing was run.

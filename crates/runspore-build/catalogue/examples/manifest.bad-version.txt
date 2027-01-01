@@ -1,0 +1,10 @@
+── Not a version ────────────────── manifest.bad-version/spore.toml:5  manifest.bad-version
+"1.4" is not a version.
+
+  5 │ version = "1.4"
+    │           ^^^^^
+
+To fix: write three numbers, such as "1.4.0".
+Why: a version follows SemVer, so that an update that could break someone is told from one that cannot.
+
+1 problem in @acme/images. Nothing was run.

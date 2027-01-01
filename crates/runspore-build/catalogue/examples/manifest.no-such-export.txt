@@ -1,0 +1,9 @@
+── Nothing to export ────────────────── manifest.no-such-export/spore.toml:8  manifest.no-such-export
+"resize" is exported, and there is no file actions/resize/action.json.
+
+  8 │ actions = ["resize"]
+    │            ^^^^^^^^
+
+To fix: create it, or take the name out of the list.
+
+1 problem in @acme/images. Nothing was run.

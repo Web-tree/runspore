@@ -105,6 +105,30 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`input.marker-no-schemas`](input.marker-no-schemas.md) | problem | Marker on a step with no schemas |
 | [`input.marker-shape`](input.marker-shape.md) | problem | Marker written with something else |
 | [`input.marker-too-deep`](input.marker-too-deep.md) | problem | Marker copy nested too deep |
+| [`manifest.bad-dependency`](manifest.bad-dependency.md) | problem | Dependency name not allowed |
+| [`manifest.bad-export`](manifest.bad-export.md) | problem | Export name not allowed |
+| [`manifest.bad-name`](manifest.bad-name.md) | problem | Name not allowed |
+| [`manifest.bad-registry`](manifest.bad-registry.md) | problem | Not a registry address |
+| [`manifest.bad-requirement`](manifest.bad-requirement.md) | problem | Not a version requirement |
+| [`manifest.bad-version`](manifest.bad-version.md) | problem | Not a version |
+| [`manifest.dependency-twice`](manifest.dependency-twice.md) | problem | Dependency given twice |
+| [`manifest.export-name`](manifest.export-name.md) | problem | Folder and graph have different names |
+| [`manifest.export-twice`](manifest.export-twice.md) | problem | Exported twice |
+| [`manifest.no-format`](manifest.no-format.md) | problem | No format |
+| [`manifest.no-name`](manifest.no-name.md) | problem | No name |
+| [`manifest.no-publisher`](manifest.no-publisher.md) | problem | Dependency without a publisher |
+| [`manifest.no-source`](manifest.no-source.md) | problem | Dependency from nowhere |
+| [`manifest.no-spore`](manifest.no-spore.md) | problem | Exports without a spore |
+| [`manifest.no-such-export`](manifest.no-such-export.md) | problem | Nothing to export |
+| [`manifest.no-such-spore`](manifest.no-such-spore.md) | problem | No spore at this path |
+| [`manifest.not-toml`](manifest.not-toml.md) | problem | Not TOML |
+| [`manifest.two-roots`](manifest.two-roots.md) | problem | Two places for a spore |
+| [`manifest.typo-key`](manifest.typo-key.md) | problem | Unknown key |
+| [`manifest.unknown-format`](manifest.unknown-format.md) | problem | Unknown format |
+| [`manifest.unknown-key`](manifest.unknown-key.md) | problem | Unknown key |
+| [`manifest.unknown-registry`](manifest.unknown-registry.md) | problem | Unknown registry |
+| [`manifest.worker-in-project`](manifest.worker-in-project.md) | problem | Worker settings in the wrong file |
+| [`manifest.wrong-type`](manifest.wrong-type.md) | problem | Wrong type |
 | [`mapping.arrivals-not-gather`](mapping.arrivals-not-gather.md) | problem | arrivals read where no branches meet |
 | [`mapping.get-extra-key`](mapping.get-extra-key.md) | problem | "$get" with another key |
 | [`mapping.literal-extra-key`](mapping.literal-extra-key.md) | problem | "$literal" with another key |

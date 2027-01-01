@@ -60,6 +60,16 @@ impl Spans {
         scanner.spans
     }
 
+    /// Records where one part is, for a text another parser read (`spore.toml`). Parts
+    /// go in parents first.
+    pub(crate) fn insert(&mut self, pointer: &str, span: Span) {
+        if let Some((parent, _)) = pointer.rsplit_once('/') {
+            let siblings = self.children.entry(parent.to_string()).or_default();
+            siblings.push(pointer.to_string());
+        }
+        self.spans.insert(pointer.to_string(), span);
+    }
+
     pub fn get(&self, pointer: &str) -> Option<&Span> {
         self.spans.get(pointer)
     }

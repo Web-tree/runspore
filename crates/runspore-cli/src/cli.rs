@@ -829,6 +829,14 @@ struct Check {
 /// artifact is checked as `start` checks it, and any other file is refused as `start`
 /// refuses it.
 fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> {
+    // `spore.toml` names its folder, as `workflow.dot` does.
+    let workflow = match workflow.file_name() {
+        Some(name) if name == runspore_build::MANIFEST_FILE => match workflow.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        },
+        _ => workflow,
+    };
     let folder = match runspore_build::entry(workflow).map_err(build_fail)? {
         runspore_build::Entry::Folder(folder) => folder,
         runspore_build::Entry::Document(_) => {
@@ -841,44 +849,21 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
             );
         }
     };
-    let machine = machine();
-    let mut checked = runspore_build::check(&folder, &machine).map_err(build_fail)?;
-    let mut fixed = Vec::new();
-    let mut messages = String::new();
-    if options.fix {
-        // The root's files, then each child's, in its folder under the root's.
-        let reports = std::iter::once(&checked.report).chain(&checked.report.children);
-        let mut changed = false;
-        for report in reports {
-            let applied = report.apply(Applicability::Safe);
-            let dir = match report.within() {
-                Some(within) => folder.join(within),
-                None => folder.clone(),
-            };
-            for (path, content) in [
-                (runspore_build::DOT_FILE, &applied.dot),
-                (runspore_build::SETTINGS_FILE, &applied.settings),
-            ] {
-                if let Some(content) = content {
-                    let target = dir.join(path);
-                    std::fs::write(&target, content).map_err(|e| {
-                        Fail::internal("file.unwritable", format!("{}: {e}", target.display()))
-                    })?;
-                }
-            }
-            for (code, file, _) in &applied.changes {
-                fixed.push(json!({"code": code, "file": report.path_of(*file)}));
-            }
-            if !applied.changes.is_empty() {
-                messages.push_str(&applied.text(report));
-                changed = true;
-            }
+    let mut fixes = Fixes::default();
+    let (report, package) = match runspore_build::check_manifest(&folder) {
+        Some(checked) => {
+            let checked = checked.map_err(build_fail)?;
+            (
+                validate_spore(cli, &folder, checked, &options, &mut fixes)?,
+                None,
+            )
         }
-        if changed {
-            checked = runspore_build::check(&folder, &machine).map_err(build_fail)?;
-        }
-    }
-    let (report, package) = kernel_check(cli, &folder, checked)?;
+        None => validate_folder(cli, &folder, &options, &mut fixes)?,
+    };
+    let Fixes {
+        fixed,
+        mut messages,
+    } = fixes;
     let failed = report.problems() > 0 || (options.strict && report.warnings() > 0);
     let mut json = report.json();
     json["valid"] = json!(!failed);
@@ -905,6 +890,82 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
         stderr: messages,
         exit: if failed { 2 } else { 0 },
     })
+}
+
+/// What `validate --fix` changed: each fix for JSON, and all of them as text.
+#[derive(Default)]
+struct Fixes {
+    fixed: Vec<Value>,
+    messages: String,
+}
+
+impl Fixes {
+    /// Writes the safe fixes of `report` and of every report below it; whether it
+    /// changed a file.
+    fn write(&mut self, report: &Report) -> Result<bool, Fail> {
+        let mut changed = false;
+        for report in report.tree() {
+            let applied = report.apply(Applicability::Safe);
+            for (path, content) in [
+                (runspore_build::DOT_FILE, &applied.dot),
+                (report.settings_file(), &applied.settings),
+            ] {
+                if let Some(content) = content {
+                    let target = Path::new(&report.folder).join(path);
+                    std::fs::write(&target, content).map_err(|e| {
+                        Fail::internal("file.unwritable", format!("{}: {e}", target.display()))
+                    })?;
+                }
+            }
+            for (code, file, _) in &applied.changes {
+                self.fixed
+                    .push(json!({"code": code, "file": report.path_of(*file)}));
+            }
+            if !applied.changes.is_empty() {
+                self.messages.push_str(&applied.text(report));
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+}
+
+/// Checks a workflow folder, its children included, with the kernel's own checks.
+fn validate_folder(
+    cli: &Cli,
+    folder: &Path,
+    options: &Check,
+    fixes: &mut Fixes,
+) -> Result<(Report, Option<Vec<u8>>), Fail> {
+    let machine = machine();
+    let mut checked = runspore_build::check(folder, &machine).map_err(build_fail)?;
+    if options.fix && fixes.write(&checked.report)? {
+        checked = runspore_build::check(folder, &machine).map_err(build_fail)?;
+    }
+    kernel_check(cli, folder, checked)
+}
+
+/// Checks a spore: its author manifest, and each workflow it exports as a workflow
+/// folder is checked (spec/spore.md §1).
+fn validate_spore(
+    cli: &Cli,
+    folder: &Path,
+    mut checked: runspore_build::CheckedManifest,
+    options: &Check,
+    fixes: &mut Fixes,
+) -> Result<Report, Fail> {
+    if options.fix && fixes.write(&checked.report)? {
+        if let Some(again) = runspore_build::check_manifest(folder) {
+            checked = again.map_err(build_fail)?;
+        }
+    }
+    let mut report = checked.report;
+    for name in &checked.workflows {
+        let within = checked.root.join(runspore_build::WORKFLOWS_DIR).join(name);
+        let (child, _) = validate_folder(cli, &folder.join(&within), options, fixes)?;
+        report.add_child(&within.display().to_string(), child);
+    }
+    Ok(report)
 }
 
 /// The kernel's own checks of a folder the build accepted. A refusal means the build

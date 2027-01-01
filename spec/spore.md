@@ -1,7 +1,8 @@
 # Spores: manifest, lock, registry and installation
 
-**Status: specified on 2027-01-01, not built yet.** `spore` has none of the commands
-below until their tickets land: the manifest (#247), the spore artifact (#248), local
+**Status: specified on 2027-01-01.** Built so far: `spore validate` checks the author
+manifest (§1, §2) and the workflows it exports. `spore` has none of the other commands
+below until their tickets land: `action.json` (#247), the spore artifact (#248), local
 dependencies and the lock (#249), installing (#250), what a run records (#251), finding
 spore roots (#252), publishing (#253) and the official registry (#260).
 
@@ -57,6 +58,10 @@ team = "https://github.com/acme/spores.git"
 | `[registries]` | no | Registries by alias (§6) |
 | `[worker]` | no | In a repository that is only a spore: the worker settings of [cli.md](cli.md), §Project folder (`slots`, `diskFloorMb`). In a project folder they stay in `.spore/settings.json`, and `[worker]` is refused |
 
+The shape of `spore.toml` is the JSON Schema published at
+[spore.schema.json](spore.schema.json), generated from the build's own types. Every
+problem has a `manifest.*` code, with its page in `docs/codes/`.
+
 Rules:
 
 - **M1.** A field this version does not know is an error.
@@ -70,6 +75,9 @@ Rules:
 - **M5.** An exported action's binding is not `native`. An exported workflow or action
   that needs a dev-dependency is an error.
 - **M6.** A folder holding both `spore.toml` and `.spore/` is refused (C22 R3).
+- **M7.** `spore.toml`, and every file an export is read from, is inside the spore root
+  once symbolic links are resolved, and a project's `.spore/` is inside the project. One that is not is `manifest.outside`, and nothing of it
+  is shown: a report quotes the lines it is about, and a spore may be someone else's.
 
 `settings.json` of a workflow folder ([dot.md](dot.md) §4) is unchanged but for `use`
 (§2). `.spore/settings.json` is unchanged.

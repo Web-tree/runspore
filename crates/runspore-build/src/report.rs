@@ -24,6 +24,9 @@ pub struct Report {
     pub workflow: String,
     pub dot: String,
     pub settings: String,
+    /// The file `settings` is, inside the folder: `settings.json`, or the author
+    /// manifest of a spore.
+    settings_file: String,
     settings_value: Option<Value>,
     spans: Option<Spans>,
     /// Sorted: problems before warnings, then in the order the build checks.
@@ -90,6 +93,7 @@ impl Report {
             workflow,
             dot,
             settings,
+            settings_file: SETTINGS_FILE.to_string(),
             settings_value,
             spans,
             diagnostics,
@@ -100,9 +104,33 @@ impl Report {
         report
     }
 
+    /// This report with `file` as the file its settings are in.
+    pub(crate) fn of_file(mut self, file: impl Into<String>) -> Self {
+        self.settings_file = file.into();
+        self
+    }
+
+    /// The file `settings` is, inside the folder.
+    pub fn settings_file(&self) -> &str {
+        &self.settings_file
+    }
+
+    fn file_name(&self, file: File) -> &str {
+        match file {
+            File::Dot => DOT_FILE,
+            File::Settings => &self.settings_file,
+        }
+    }
+
+    /// This report and every one below it, parents first.
+    pub fn tree(&self) -> Vec<&Report> {
+        let below = self.children.iter().flat_map(Report::tree);
+        std::iter::once(self).chain(below).collect()
+    }
+
     /// Adds the report of the child workflow in `within`, a folder inside this one.
     pub fn add_child(&mut self, within: &str, mut child: Report) {
-        child.folder = format!("{}/{within}", self.folder.trim_end_matches('/'));
+        child.set_folder(format!("{}/{within}", self.folder.trim_end_matches('/')));
         child.within = Some(within.to_string());
         self.children.push(child);
     }
@@ -118,19 +146,20 @@ impl Report {
         let root = self.folder.trim_end_matches('/').to_string();
         for child in &mut self.children {
             let within = child.within.clone().unwrap_or_default();
-            child.folder = if root.is_empty() {
+            child.set_folder(if root.is_empty() {
                 within
             } else {
                 format!("{root}/{within}")
-            };
+            });
         }
     }
 
     /// Every diagnostic of this report and of its children's, each with the report it
     /// belongs to: problems before warnings, then this folder's before its children's.
     pub fn every(&self) -> Vec<(&Report, Resolved)> {
-        let mut all: Vec<(&Report, Resolved)> = std::iter::once(self)
-            .chain(&self.children)
+        let mut all: Vec<(&Report, Resolved)> = self
+            .tree()
+            .into_iter()
             .flat_map(|report| report.resolved().into_iter().map(move |r| (report, r)))
             .collect();
         all.sort_by_key(|(_, r)| r.severity);
@@ -416,7 +445,7 @@ impl Report {
                         (first == ON_INTERVENTION).then(|| quote(&first))
                     }),
             },
-            "file" => Some(file_name(file).to_string()),
+            "file" => Some(self.file_name(file).to_string()),
             "workflow" => Some(quote(&self.workflow)),
             _ => None,
         }
@@ -464,9 +493,9 @@ impl Report {
     pub fn path_of(&self, file: File) -> String {
         let folder = self.folder.trim_end_matches('/');
         if folder.is_empty() {
-            file_name(file).to_string()
+            self.file_name(file).to_string()
         } else {
-            format!("{folder}/{}", file_name(file))
+            format!("{folder}/{}", self.file_name(file))
         }
     }
 
@@ -800,13 +829,6 @@ struct Place {
     end: (usize, usize),
     mark: Option<(usize, usize)>,
     lines: Vec<usize>,
-}
-
-fn file_name(file: File) -> &'static str {
-    match file {
-        File::Dot => DOT_FILE,
-        File::Settings => SETTINGS_FILE,
-    }
 }
 
 fn quote(s: &str) -> String {

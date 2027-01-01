@@ -1,0 +1,9 @@
+── Exported twice ────────────────── manifest.export-twice/spore.toml:8  manifest.export-twice
+"thumbnails" is in this list twice.
+
+  8 │ workflows = ["thumbnails", "thumbnails"]
+    │                            ^^^^^^^^^^^^
+
+To fix: remove one of them.
+
+1 problem in @acme/images. Nothing was run.

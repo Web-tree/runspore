@@ -1,0 +1,9 @@
+── Unknown key ────────────────── manifest.typo-key/spore.toml:6  manifest.typo-key
+There is no key "licence" in this table.
+
+  6 │ licence = "MIT"
+    │ ^^^^^^^
+
+To fix: rename it to "license".
+
+1 problem in @acme/images. Nothing was run.

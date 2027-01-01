@@ -1,0 +1,9 @@
+── Dependency name not allowed ── manifest.bad-dependency/spore.toml:4  manifest.bad-dependency
+"Text Tools" cannot name a dependency.
+
+  4 │ "Text Tools" = { spore = "@acme/text", version = "1.2" }
+    │ ^^^^^^^^^^^^
+
+To fix: use the spore's own name, such as "@acme/text", or an alias of lower-case letters, digits and hyphens.
+
+1 problem in manifest.bad-dependency. Nothing was run.

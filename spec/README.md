@@ -80,7 +80,7 @@ approvals belong to the target architecture of a multi-user host (`docs/11`).
 - [cli.md](cli.md): the `spore` command surface and exit codes.
 - [dot.md](dot.md): workflow folders, the DOT dialect, settings and the build.
 - [schema.md](schema.md): output schemas: the JSON Schema subset and how data is checked.
-- [spore.md](spore.md): spores: the author manifest, the lock, registries and installation. Specified, not built yet.
+- [spore.md](spore.md): spores: the author manifest, the lock, registries and installation. Only the manifest checks are built.
 - [artifact.md](artifact.md): the workflow artifact, its manifest, and how a host loads it.
 - [release.md](release.md): release assets, the release key and signature, `install.sh`.
 

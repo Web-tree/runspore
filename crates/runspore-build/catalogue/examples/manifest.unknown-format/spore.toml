@@ -1,0 +1,5 @@
+format = "runspore.spore/9"
+
+[spore]
+name = "@acme/images"
+version = "1.4.0"

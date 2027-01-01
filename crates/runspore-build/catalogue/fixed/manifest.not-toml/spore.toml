@@ -1,0 +1,4 @@
+format = "runspore.spore/0.1"
+
+[spore]
+name = "images"

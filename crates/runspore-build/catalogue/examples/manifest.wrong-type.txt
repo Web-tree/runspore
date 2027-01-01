@@ -1,0 +1,9 @@
+── Wrong type ────────────────── manifest.wrong-type/spore.toml:5  manifest.wrong-type
+1 must be a string.
+
+  5 │ version = 1
+    │           ^
+
+To fix: write a string here.
+
+1 problem in @acme/images. Nothing was run.
