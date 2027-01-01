@@ -1,0 +1,9 @@
+── Shared action without a name ── use.not-a-name/settings.json:3  use.not-a-name
+1 is not the name of a shared action.
+
+  3 │   "actions": {"lint": {"use": 1}},
+    │                               ^
+
+To fix: write the name of a folder in actions/ of this spore, such as "use": "lint".
+
+1 problem in use.not-a-name. Nothing was run.

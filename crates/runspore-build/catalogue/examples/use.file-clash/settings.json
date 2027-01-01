@@ -1,0 +1,5 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {"lint": {"use": "lint"}},
+  "nodes": {"lint": {"action": "lint", "instructions": "notes.md"}}
+}

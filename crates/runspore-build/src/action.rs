@@ -10,12 +10,13 @@ use serde_json::{json, Map, Value};
 use crate::closure::Closure;
 use crate::diagnostic::{pointer, steps, Arg, At, Diagnostic, Edit, Fix, Found, Phase};
 use crate::dot::Dialect;
+use crate::link::{Links, Shared, Stack};
 use crate::manifest::ACTION_FILE;
 use crate::near::closest;
 use crate::report::Report;
 use crate::settings::Broken;
 use crate::spans::Spans;
-use crate::{canonical, checks, BuildError, Machine, DOT_FILE};
+use crate::{canonical, checks, BuildError, EntryKind, File, Machine, DOT_FILE};
 
 /// The format of this version.
 pub const FORMAT: &str = "runspore.action/0.1";
@@ -121,10 +122,24 @@ pub fn schema_text() -> String {
 pub struct CheckedAction {
     /// With a `workflow` binding, the workflow's report is below it.
     pub report: Report,
+    /// The action, ready to link, when nothing is wrong with it.
+    pub shared: Option<Shared>,
 }
 
 /// Checks the action folder `folder`, whose `action.json` is there.
 pub fn check(folder: &Path, machine: &Machine) -> Result<CheckedAction, BuildError> {
+    let here = folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf());
+    check_in(folder, machine, &vec![here])
+}
+
+/// [`check`], while the actions of `stack`, this one the last, are being linked.
+pub(crate) fn check_in(
+    folder: &Path,
+    machine: &Machine,
+    stack: &Stack,
+) -> Result<CheckedAction, BuildError> {
     crate::action_stays_inside(folder, folder)?;
     let text = crate::read_file(&folder.join(ACTION_FILE))?;
     let name = crate::folder_name(folder);
@@ -135,22 +150,24 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<CheckedAction, BuildErr
         .as_ref()
         .ok()
         .map(|_| Spans::scan(&text, canonical::MAX_DEPTH));
-    let mut workflow = None;
+    let (mut workflow, mut shared) = (None, None);
     match (&parsed, &spans) {
         (Ok(value), Some(spans)) => {
             if value.is_object() {
                 // What JSON allows and the package does not, such as a key given twice, is
                 // looked for in the file itself: the stand-in below cannot show it.
-                let closure = Closure::default();
+                let (closure, links) = (Closure::default(), Links::default());
                 let mut checks = checks::Checks::new(
                     folder, "", None, value, spans, &text, &mut found, machine, &closure, None,
+                    &links,
                 );
                 checks.canonical();
                 let broken = checks.broken;
                 shape(value, &mut found);
-                workflow = binding(
-                    folder, &name, value, spans, &text, machine, broken, &mut found,
+                let bound = binding(
+                    folder, &name, value, spans, &text, machine, broken, stack, &mut found,
                 )?;
+                (workflow, shared) = bound;
             } else {
                 found.push(
                     Diagnostic::new("settings.not-object", At::value(""))
@@ -168,6 +185,17 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<CheckedAction, BuildErr
             }
         }
     }
+    if let Some(shared) = &mut shared {
+        shared.files.push(File {
+            path: ACTION_FILE.to_string(),
+            kind: EntryKind::Source,
+            owner: None,
+            executable: false,
+            bytes: text.clone().into_bytes(),
+            step_path: None,
+        });
+        shared.files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
     let mut report = Report::new(
         folder.display().to_string(),
         name,
@@ -181,7 +209,8 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<CheckedAction, BuildErr
     if let Some(workflow) = workflow {
         report.add_child("", workflow);
     }
-    Ok(CheckedAction { report })
+    let shared = shared.filter(|_| report.problems() == 0);
+    Ok(CheckedAction { report, shared })
 }
 
 /// The file's own shape: its format, and its parts with their keys.
@@ -299,8 +328,8 @@ fn keys(value: &Value, at: &str, allowed: &[&str], found: &mut Found) {
     }
 }
 
-/// The binding with the signature it implements. Returns the report of the workflow a
-/// `workflow` binding runs.
+/// The binding with the signature it implements: the report of the workflow a `workflow`
+/// binding runs, and the action as a build links it.
 #[allow(clippy::too_many_arguments)]
 fn binding(
     folder: &Path,
@@ -310,23 +339,24 @@ fn binding(
     text: &str,
     machine: &Machine,
     broken: Broken,
+    stack: &Stack,
     found: &mut Found,
-) -> Result<Option<Report>, BuildError> {
+) -> Result<(Option<Report>, Option<Shared>), BuildError> {
     let empty = Map::new();
     let part = |at: &str| value.get(at).and_then(Value::as_object).unwrap_or(&empty);
     let (signature, bound) = (part("signature"), part("binding"));
     if bound.is_empty() && value.get("binding").is_none() {
-        return Ok(None);
+        return Ok((None, None));
     }
     if bound.get("kind").and_then(Value::as_str) == Some("workflow") {
-        return workflow(folder, value, machine, found);
+        return workflow(folder, value, machine, stack, found);
     }
     if bound.get("kind").and_then(Value::as_str) == Some("native") {
         found.push(
             Diagnostic::new("shared-action.native", At::value("/binding/kind"))
                 .arg("kind", Arg::Input("/binding/kind".into())),
         );
-        return Ok(None);
+        return Ok((None, None));
     }
     // The stand-in: the binding, with the signature's `effect` and `outcomes`.
     let mut action: Map<String, Value> = bound
@@ -342,12 +372,13 @@ fn binding(
     let settings = json!({"format": Dialect::NEWEST.format(), "actions": {name: action}});
     let stand_in = pointer("/actions", name);
     let places = stand_in_spans(&settings, spans, &stand_in);
-    let closure = Closure::default();
+    let (closure, links) = (Closure::default(), Links::default());
     let mut list = Found::default();
     let mut checks = checks::Checks::new(
-        folder, "", None, &settings, &places, text, &mut list, machine, &closure, None,
+        folder, "", None, &settings, &places, text, &mut list, machine, &closure, None, &links,
     );
     checks.run();
+    let mut files: Vec<File> = checks.files.take().into_values().collect();
     for mut d in list.list {
         // The folder's name is an export's to check (spec/spore.md M2).
         if d.code == "action.bad-name" {
@@ -378,6 +409,7 @@ fn binding(
         machine,
         &closure,
         None,
+        &links,
     );
     let declared: Vec<&str> = match signature.get("outcomes") {
         None => vec!["ok"],
@@ -389,11 +421,23 @@ fn binding(
             .collect(),
     };
     checks.broken = broken;
-    checks.signature_schemas(&declared);
+    let packaged = checks.signature_schemas(&declared);
+    files.extend(checks.files.take().into_values());
     for d in schemas.list {
         found.push(d);
     }
-    Ok(None)
+    let mut action = settings["actions"][name].clone();
+    if let Some(action) = action.as_object_mut() {
+        action.remove("assets");
+    }
+    let shared = Shared {
+        action,
+        outcomes: declared.into_iter().map(String::from).collect(),
+        schemas: packaged,
+        files,
+        workflow: None,
+    };
+    Ok((None, Some(shared)))
 }
 
 /// Where each part of the stand-in settings is in the text of `action.json`.
@@ -441,8 +485,9 @@ fn workflow(
     folder: &Path,
     value: &Value,
     machine: &Machine,
+    stack: &Stack,
     found: &mut Found,
-) -> Result<Option<Report>, BuildError> {
+) -> Result<(Option<Report>, Option<Shared>), BuildError> {
     // A signature's field in the binding is misplaced, which `shape` reports.
     let members = |part: &str| {
         let object = value.pointer(part).and_then(Value::as_object);
@@ -487,9 +532,9 @@ fn workflow(
             "shared-action.no-workflow",
             At::value("/binding/kind"),
         ));
-        return Ok(None);
+        return Ok((None, None));
     }
-    let checked = crate::check(folder, machine)?;
+    let checked = crate::check_in(folder, machine, stack)?;
     let held = checked.built.as_ref().and_then(|b| unsafe_in(&b.package));
     if let (Some(effect), Some(held)) = (effect, held) {
         if effect != "unsafe" {
@@ -507,7 +552,14 @@ fn workflow(
             );
         }
     }
-    Ok(Some(checked.report))
+    let shared = checked.built.map(|built| Shared {
+        action: json!({"kind": "workflow", "effect": effect.unwrap_or("unsafe")}),
+        outcomes: crate::link::endings(&built.package),
+        schemas: Map::new(),
+        files: Vec::new(),
+        workflow: Some(built),
+    });
+    Ok((Some(checked.report), shared))
 }
 
 /// The first `unsafe` action of a package or of a workflow it runs.

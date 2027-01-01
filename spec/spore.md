@@ -117,7 +117,7 @@ alias with `spore` naming the real one.
 - **R2.** In `settings.json`, an action names another with `"use"`. `"use": "lint"` is
   this spore's `actions/lint/`. In `"use": "<dependency>/<action>"` the last `/`
   separates the dependency key from the export. Only `retry` and `priority` may stand
-  beside `use`.
+  beside `use`. The first form is built ([dot.md](dot.md) §4, Shared actions).
 - **R3.** On the command line, a bare name is a workflow of the current spore (C22 L4).
   `<dependency>/<workflow>` is an exported workflow of a dependency of the current
   spore, when no such path exists. `@<publisher>/<name>/<workflow>` also names a spore
@@ -127,7 +127,8 @@ alias with `spore` naming the real one.
   `workflow` binding becomes an entry of the package's `workflows`, named
   `<export>.<id>`: `<id>` is the first 16 hex digits of the SHA-256 of its spore's
   source (L1), name and version, each ended by a NUL. Two spores, two versions, or one
-  name from two registries therefore never clash.
+  name from two registries therefore never clash. For an action of the spore being built
+  all three are empty, so a new version or another folder does not change its workflows.
 
 ## 3. Versions and resolution
 

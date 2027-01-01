@@ -200,6 +200,15 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`spore.broken-message`](spore.broken-message.md) | problem | spore made a broken message |
 | [`spore.missed-check`](spore.missed-check.md) | problem | spore missed a check |
 | [`spore.unworded-shape`](spore.unworded-shape.md) | problem | spore has no words for a shape problem |
+| [`use.broken-action`](use.broken-action.md) | problem | Shared action with problems |
+| [`use.cycle`](use.cycle.md) | problem | Shared actions in a circle |
+| [`use.file-clash`](use.file-clash.md) | problem | Two files at one place |
+| [`use.missing-spore`](use.missing-spore.md) | problem | Spore that is not here |
+| [`use.no-spore-root`](use.no-spore-root.md) | problem | Workflow outside a spore |
+| [`use.not-a-name`](use.not-a-name.md) | problem | Shared action without a name |
+| [`use.other-key`](use.other-key.md) | problem | Key beside "use" |
+| [`use.schema-wider`](use.schema-wider.md) | problem | Schema wider than the action's |
+| [`use.unknown-action`](use.unknown-action.md) | problem | Unknown shared action |
 | [`workflow.bad-outcome`](workflow.bad-outcome.md) | problem | Workflow outcome that is not an outcome name |
 | [`workflow.child-name-mismatch`](workflow.child-name-mismatch.md) | problem | Child workflow named other than its folder |
 | [`workflow.cycle`](workflow.cycle.md) | problem | Workflow that runs itself |

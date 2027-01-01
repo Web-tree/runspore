@@ -2000,3 +2000,89 @@ message = '''The schema for {outcome} is outside what spore checks, at {keyword}
 fix = '''use only the parts of JSON Schema that spec/schema.md lists.'''
 args = { outcome = "key", keyword = "computed", reason = "code" }
 example = "shared-action.schema-outside-subset"
+
+# ---------------------------------------------------------------------------
+# "use": shared actions a workflow links (docs/design/c23)
+# ---------------------------------------------------------------------------
+
+[[code]]
+code = "use.not-a-name"
+severity = "problem"
+title = '''Shared action without a name'''
+message = '''{name} is not the name of a shared action.'''
+fix = '''write the name of a folder in actions/ of this spore, such as "use": "lint".'''
+args = { name = "input" }
+example = "use.not-a-name"
+
+[[code]]
+code = "use.other-key"
+severity = "problem"
+title = '''Key beside "use"'''
+message = '''{key} is not read beside "use".'''
+fix = '''remove it; a shared action says itself what it does. Only "retry" and "priority" may stand there.'''
+args = { key = "key" }
+example = "use.other-key"
+
+[[code]]
+code = "use.unknown-action"
+severity = "problem"
+title = '''Unknown shared action'''
+message = '''There is no shared action {name} in this spore.'''
+fix = '''name a folder of actions/ that holds an action.json, or create it.'''
+args = { name = "input" }
+example = "use.unknown-action"
+
+[[code]]
+code = "use.missing-spore"
+severity = "problem"
+title = '''Spore that is not here'''
+message = '''{name} is an action of another spore, and that spore is not here.'''
+fix = '''copy the action into actions/ of this spore, and name it without a "/".'''
+args = { name = "input" }
+example = "use.missing-spore"
+
+[[code]]
+code = "use.no-spore-root"
+severity = "problem"
+title = '''Workflow outside a spore'''
+message = '''{name} names a shared action, and this workflow is in no spore.'''
+fix = '''put a spore.toml in the folder that holds actions/, or write the action out here.'''
+why = '''a shared action is looked up in actions/ of the spore the workflow is in.'''
+args = { name = "input" }
+example = "use.no-spore-root"
+
+[[code]]
+code = "use.broken-action"
+severity = "problem"
+title = '''Shared action with problems'''
+message = '''The shared action {name} has problems of its own.'''
+fix = '''run   spore validate {path}   and correct what it reports.'''
+args = { name = "input", path = "code" }
+example = "use.broken-action"
+
+[[code]]
+code = "use.cycle"
+severity = "problem"
+title = '''Shared actions in a circle'''
+message = '''{name} runs a workflow that leads back to a shared action already running.'''
+fix = '''take the action that closes the circle out of that workflow; spore validate on the action's own folder shows where it is.'''
+args = { name = "input" }
+example = "use.cycle"
+
+[[code]]
+code = "use.file-clash"
+severity = "problem"
+title = '''Two files at one place'''
+message = '''The instructions {path} have the path of a file of the shared action {name}.'''
+fix = '''rename the instructions file; a step finds both in one folder.'''
+args = { path = "input", name = "input" }
+example = "use.file-clash"
+
+[[code]]
+code = "use.schema-wider"
+severity = "problem"
+title = '''Schema wider than the action's'''
+message = '''The step's schema for {outcome} allows what the action's does not: {reason}.'''
+fix = '''allow no more than the action does, or leave the schema out; the step then has the action's.'''
+args = { outcome = "key", reason = "code" }
+example = "use.schema-wider"

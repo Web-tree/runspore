@@ -1,0 +1,302 @@
+//! Linking shared actions (docs/design/c23 R1, R2): an action a workflow's settings name
+//! with `use` is put into the package as if it had been written there, and its files are
+//! sealed with the workflow's own, so neither the kernel nor a run ever looks one up.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use runspore_types::artifact::{EntryKind, LINKED};
+use runspore_types::model::{KIND_WORKFLOW, OUTCOME_OK};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::diagnostic::{pointer, Arg, At, Diagnostic, Edit, Fix};
+use crate::manifest::{ACTIONS_DIR, ACTION_FILE, MANIFEST_FILE};
+use crate::near::closest;
+use crate::{action, BuildError, Built, File, Machine, SPORE_DIR, WORKFLOWS_DIR};
+
+/// The key that names a shared action.
+pub const USE: &str = "use";
+/// What may stand beside it: when a step runs, never what it does.
+const BESIDE: [&str; 2] = ["retry", "priority"];
+
+/// The actions whose workflows are being linked, outermost first: one met again is a
+/// cycle.
+pub(crate) type Stack = Vec<PathBuf>;
+
+/// A shared action, ready to link.
+#[derive(Debug, Clone)]
+pub struct Shared {
+    /// The action as `settings.json` would hold it, without its `assets`.
+    pub action: Value,
+    pub outcomes: Vec<String>,
+    /// The signature's `outputSchemas`, in package form.
+    pub schemas: Map<String, Value>,
+    /// Its files, by their paths in the action's folder.
+    pub files: Vec<File>,
+    /// The workflow a `workflow` binding runs.
+    pub workflow: Option<Built>,
+}
+
+/// What a workflow folder links.
+#[derive(Debug, Default)]
+pub(crate) struct Links {
+    /// Each linked action, by its ID in the settings.
+    pub actions: BTreeMap<String, Linked>,
+    /// What is wrong with the folder's `use`s.
+    pub found: Vec<Diagnostic>,
+    /// The IDs whose `use` names nothing that can be linked.
+    pub broken: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Linked {
+    pub shared: Shared,
+    /// The workflows it adds to the package, by name, and their files by entry path.
+    pub workflows: Map<String, Value>,
+    pub workflow_files: Vec<File>,
+    /// The name it is used by, which its files are sealed under.
+    name: String,
+}
+
+impl Linked {
+    /// The action's own files as entries of the workflow that links it: what a step gets
+    /// keeps its path in the action's folder, the rest is kept as source.
+    pub fn entries(&self, id: &str) -> Vec<File> {
+        let sealed = self.shared.files.iter().map(|file| {
+            let asset = file.kind == EntryKind::Asset;
+            File {
+                path: format!("{LINKED}{}/{}", self.name, file.path),
+                owner: asset.then(|| runspore_types::artifact::Owner::Action(id.to_string())),
+                step_path: asset.then(|| file.path.clone()),
+                ..file.clone()
+            }
+        });
+        sealed.collect()
+    }
+}
+
+/// Whether an action of the settings names a shared one.
+pub(crate) fn is_use(action: &Value) -> bool {
+    action.get(USE).is_some()
+}
+
+/// The spore root `folder` is in: the nearest folder, itself included, that holds
+/// `spore.toml`, or is a `.spore/`.
+pub(crate) fn spore_root(folder: &Path) -> Option<PathBuf> {
+    let folder = std::path::absolute(folder).ok()?;
+    let root = folder
+        .ancestors()
+        .find(|d| d.join(MANIFEST_FILE).is_file() || d.file_name() == Some(SPORE_DIR.as_ref()));
+    root.map(Path::to_path_buf)
+}
+
+/// The name a linked action's workflow has in the package (spec/spore.md R4): the
+/// export, and what tells its spore and version from any other.
+fn workflow_name(export: &str, source: &str, spore: &str, version: &str) -> String {
+    let mut hasher = Sha256::new();
+    for part in [source, spore, version] {
+        hasher.update(part.as_bytes());
+        hasher.update([0]);
+    }
+    let digest = hasher.finalize();
+    let id: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("{export}.{id}")
+}
+
+/// Finds and checks every shared action the settings `value` of `folder` name.
+pub(crate) fn links(
+    folder: &Path,
+    value: &Value,
+    machine: &Machine,
+    stack: &Stack,
+) -> Result<Links, BuildError> {
+    let mut links = Links::default();
+    let actions = value.get("actions").and_then(Value::as_object);
+    for (id, used) in actions.into_iter().flatten().filter(|(_, a)| is_use(a)) {
+        let here = pointer("/actions", id);
+        let before = links.found.len();
+        beside(used, &here, &mut links.found);
+        let linked = link(folder, used, &here, machine, stack, &mut links.found)?;
+        match linked {
+            Some(linked) if links.found.len() == before => {
+                links.actions.insert(id.clone(), linked);
+            }
+            _ => links.broken.push(id.clone()),
+        }
+    }
+    Ok(links)
+}
+
+/// Reports each key beside `use` that may not be there.
+fn beside(used: &Value, here: &str, found: &mut Vec<Diagnostic>) {
+    for key in used.as_object().into_iter().flat_map(Map::keys) {
+        if key != USE && !BESIDE.contains(&key.as_str()) {
+            let at = pointer(here, key);
+            found.push(
+                Diagnostic::new("use.other-key", At::key(&at))
+                    .arg("key", Arg::Key(at.clone()))
+                    .fix(Fix::review(vec![Edit::Remove { at: at.clone() }])),
+            );
+        }
+    }
+}
+
+fn link(
+    folder: &Path,
+    used: &Value,
+    here: &str,
+    machine: &Machine,
+    stack: &Stack,
+    found: &mut Vec<Diagnostic>,
+) -> Result<Option<Linked>, BuildError> {
+    let at = pointer(here, USE);
+    let named = |code: &'static str| {
+        Diagnostic::new(code, At::value(&at)).arg("name", Arg::Input(at.clone()))
+    };
+    let Some(name) = used.get(USE).and_then(Value::as_str) else {
+        found.push(named("use.not-a-name"));
+        return Ok(None);
+    };
+    if name.contains('/') {
+        found.push(named("use.missing-spore"));
+        return Ok(None);
+    }
+    let Some(root) = spore_root(folder) else {
+        found.push(named("use.no-spore-root"));
+        return Ok(None);
+    };
+    let actions = root.join(ACTIONS_DIR);
+    let target = actions.join(name);
+    if !crate::manifest::is_label(name, 64) || !target.join(ACTION_FILE).is_file() {
+        let known = actions_in(&actions);
+        let near = closest(name, known.iter().map(String::as_str));
+        let mut d = named("use.unknown-action");
+        if let Some(near) = near {
+            d = d.fix(Fix::review(vec![Edit::Set {
+                at: at.clone(),
+                value: json!(near),
+            }]));
+        }
+        found.push(d);
+        return Ok(None);
+    }
+    crate::action_stays_inside(&root, &target)?;
+    let real = target.canonicalize().unwrap_or(target.clone());
+    if stack.contains(&real) {
+        found.push(named("use.cycle"));
+        return Ok(None);
+    }
+    let mut deeper = stack.clone();
+    deeper.push(real);
+    let checked = action::check_in(&target, machine, &deeper)?;
+    let Some(mut shared) = checked.shared else {
+        // A circle is found at its far end; where it starts is where it is understood.
+        let circle = checked
+            .report
+            .codes()
+            .iter()
+            .any(|code| code == "use.cycle");
+        found.push(match circle {
+            true => named("use.cycle"),
+            false => {
+                let path = Arg::Code(format!("{ACTIONS_DIR}/{name}"));
+                named("use.broken-action").arg("path", path)
+            }
+        });
+        return Ok(None);
+    };
+    for key in BESIDE {
+        if let Some(value) = used.get(key) {
+            shared.action[key] = value.clone();
+        }
+    }
+    let (mut workflows, mut workflow_files) = (Map::new(), Vec::new());
+    if let Some(built) = shared.workflow.take() {
+        let name = workflow_name(name, "", "", "");
+        shared.action["workflow"] = json!(name);
+        embed(built, &name, &mut workflows, &mut workflow_files);
+    }
+    Ok(Some(Linked {
+        shared,
+        workflows,
+        workflow_files,
+        name: name.to_string(),
+    }))
+}
+
+/// The actions a spore has, by folder name.
+fn actions_in(folder: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut names: Vec<String> = entries
+        .filter(|e| e.path().join(ACTION_FILE).is_file())
+        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Adds a built workflow to a package's `workflows` as `name`, and each workflow it runs
+/// as `<name>.<its own name>`, with every reference between them renamed.
+fn embed(built: Built, name: &str, workflows: &mut Map<String, Value>, files: &mut Vec<File>) {
+    let mut package = built.package;
+    let nested = match package.as_object_mut().and_then(|p| p.remove("workflows")) {
+        Some(Value::Object(nested)) => nested,
+        _ => Map::new(),
+    };
+    let under = |own: &str| format!("{name}.{own}");
+    let rename = |package: &mut Value, to: &str| {
+        package["name"] = json!(to);
+        let actions = package.get_mut("actions").and_then(Value::as_object_mut);
+        for action in actions.into_iter().flat_map(Map::values_mut) {
+            if action.get("kind").and_then(Value::as_str) == Some(KIND_WORKFLOW) {
+                if let Some(run) = action.get("workflow").and_then(Value::as_str) {
+                    action["workflow"] = json!(under(run));
+                }
+            }
+        }
+    };
+    for file in built.files {
+        let child = nested.keys().find_map(|child| {
+            let rest = file
+                .path
+                .strip_prefix(&format!("{WORKFLOWS_DIR}/{child}/")[..])?;
+            Some((under(child), rest.to_string()))
+        });
+        let (owner, rest) = child.unwrap_or_else(|| (name.to_string(), file.path.clone()));
+        files.push(File {
+            path: format!("{WORKFLOWS_DIR}/{owner}/{rest}"),
+            ..file
+        });
+    }
+    for (child, mut inner) in nested {
+        rename(&mut inner, &under(&child));
+        workflows.insert(under(&child), inner);
+    }
+    rename(&mut package, name);
+    workflows.insert(name.to_string(), package);
+}
+
+/// The settings with each linked action in place of its `use`, for the checks: they see
+/// an action as if it were written there.
+pub(crate) fn expand(value: &Value, links: &Links) -> Value {
+    let mut value = value.clone();
+    for (id, linked) in &links.actions {
+        let mut action = linked.shared.action.clone();
+        // Written out, so a message can quote them; the package takes `action` itself.
+        action["outcomes"] = json!(linked.shared.outcomes);
+        value["actions"][id] = action;
+    }
+    value
+}
+
+/// The outcomes a linked workflow ends with, as its package says.
+pub(crate) fn endings(package: &Value) -> Vec<String> {
+    match package.get("outcomes").and_then(Value::as_array) {
+        Some(list) => list
+            .iter()
+            .filter_map(|o| o.as_str().map(String::from))
+            .collect(),
+        None => vec![OUTCOME_OK.to_string()],
+    }
+}

@@ -1,0 +1,5 @@
+{
+  "format": "runspore.action/0.1",
+  "signature": {},
+  "binding": {"kind": "command", "argv": ["make", "lint"]}
+}

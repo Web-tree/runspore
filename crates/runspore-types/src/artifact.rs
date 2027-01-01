@@ -9,8 +9,13 @@ use serde::{Deserialize, Serialize};
 use crate::canonical;
 use crate::digest::Digest;
 
-/// Manifest format of this version.
+/// The manifest format of an artifact that links no shared action.
 pub const FORMAT: &str = "runspore.artifact/0.1";
+/// The manifest format of an artifact that does: its entries may carry `as`.
+pub const FORMAT_0_2: &str = "runspore.artifact/0.2";
+/// Where a workflow's folder in the artifact holds the files of the shared actions it
+/// links: `.linked/<action>/<path in the action's folder>`.
+pub const LINKED: &str = ".linked/";
 /// The DOT dialects an artifact of this version is built from, oldest first.
 pub const DIALECTS: [&str; 2] = ["runspore/0.2", "runspore/0.3"];
 /// The dialect of a `runspore.workflow/0.2` package.
@@ -41,6 +46,23 @@ pub struct Entry {
     pub owner: Option<Owner>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub executable: bool,
+    /// 0.2, on a linked action's `asset`: its path in the step files, the one it has in
+    /// the action's own folder. Without it, `path`.
+    #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+    pub step_path: Option<String>,
+}
+
+impl Entry {
+    /// Where a step that gets this file finds it, for a workflow whose files are under
+    /// `prefix` in the artifact; `None` when the entry is not that workflow's.
+    pub fn in_step_files(&self, prefix: &str) -> Option<&str> {
+        let own = self.path.strip_prefix(prefix)?;
+        match &self.step_path {
+            None => Some(own),
+            // Under another prefix it is a file of a child workflow of this one.
+            Some(at) => own.starts_with(LINKED).then_some(at),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,11 +158,11 @@ impl Manifest {
     pub fn decode(bytes: &[u8]) -> Result<Self, ArtifactError> {
         let manifest: Self = canonical::decode(bytes)
             .map_err(|e| ArtifactError::invalid(format!("manifest: {e}")))?;
-        if manifest.format != FORMAT {
+        if manifest.format != FORMAT && manifest.format != FORMAT_0_2 {
             return Err(ArtifactError::new(
                 "artifact.unsupported",
                 format!(
-                    "manifest format {:?}; this version reads {FORMAT}",
+                    "manifest format {:?}; this version reads {FORMAT} and {FORMAT_0_2}",
                     manifest.format
                 ),
             ));
@@ -158,6 +180,15 @@ impl Manifest {
         let mut digests = BTreeMap::new();
         for entry in &manifest.entries {
             check_path(&entry.path)?;
+            if let Some(step_path) = &entry.step_path {
+                check_path(step_path)?;
+                if entry.kind != EntryKind::Asset || manifest.format != FORMAT_0_2 {
+                    return Err(ArtifactError::invalid(format!(
+                        "entry {:?}: only an asset of a {FORMAT_0_2} manifest has `as`",
+                        entry.path
+                    )));
+                }
+            }
             if !owned_paths.insert((entry.path.as_str(), &entry.owner)) {
                 return Err(ArtifactError::new(
                     "artifact.invalid-path",
@@ -225,6 +256,7 @@ mod tests {
             kind: EntryKind::Source,
             owner: None,
             executable: false,
+            step_path: None,
         }
     }
 
@@ -237,6 +269,7 @@ mod tests {
             kind: EntryKind::Asset,
             owner: Some(Owner::Action("a".into())),
             executable: true,
+            step_path: None,
         });
         let bytes = m.encode();
         assert!(String::from_utf8_lossy(&bytes).contains(r#""owner":{"action":"a"}"#));
@@ -277,6 +310,7 @@ mod tests {
             kind: EntryKind::Instructions,
             owner: Some(Owner::Node(node.into())),
             executable: false,
+            step_path: None,
         };
         let shared = manifest(vec![owned("a", "sha256:00"), owned("b", "sha256:00")]);
         assert!(Manifest::decode(&shared.encode()).is_ok());
@@ -305,6 +339,32 @@ mod tests {
             Manifest::decode(b"{}").unwrap_err().code,
             "artifact.invalid"
         );
+    }
+
+    #[test]
+    fn a_linked_asset_says_where_its_step_finds_it() {
+        let asset = Entry {
+            path: "workflows/c/.linked/lint/run.sh".into(),
+            digest: "sha256:00".into(),
+            kind: EntryKind::Asset,
+            owner: Some(Owner::Action("lint".into())),
+            executable: true,
+            step_path: Some("run.sh".into()),
+        };
+        assert_eq!(asset.in_step_files("workflows/c/"), Some("run.sh"));
+        assert_eq!(asset.in_step_files("workflows/d/"), None);
+        assert_eq!(asset.in_step_files(""), None, "a child's, not the root's");
+        let mut m = manifest(vec![asset.clone()]);
+        let code = |m: &Manifest| Manifest::decode(&m.encode()).map_err(|e| e.code);
+        assert_eq!(code(&m), Err("artifact.invalid"), "0.1 has no `as`");
+        m.format = FORMAT_0_2.into();
+        assert_eq!(code(&m), Ok(m.clone()));
+        m.entries[0].step_path = Some("../run.sh".into());
+        assert_eq!(code(&m), Err("artifact.invalid-path"));
+        let mut of_source = source("a");
+        of_source.step_path = Some("b".into());
+        m.entries = vec![of_source];
+        assert_eq!(code(&m), Err("artifact.invalid"));
     }
 
     #[test]

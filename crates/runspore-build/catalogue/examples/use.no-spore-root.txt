@@ -1,0 +1,10 @@
+── Workflow outside a spore ── use.no-spore-root/settings.json:3  use.no-spore-root
+"lint" names a shared action, and this workflow is in no spore.
+
+  3 │   "actions": {"lint": {"use": "lint"}},
+    │                               ^^^^^^
+
+To fix: put a spore.toml in the folder that holds actions/, or write the action out here.
+Why: a shared action is looked up in actions/ of the spore the workflow is in.
+
+1 problem in use.no-spore-root. Nothing was run.

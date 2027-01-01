@@ -327,10 +327,9 @@ pub(crate) fn check_runners_in(
             ));
         };
         let (manifest, bytes) = artifact;
-        let path = format!("{prefix}{}", spec.module);
         let entry = manifest.entries.iter().find(|e| {
             e.kind == EntryKind::Asset
-                && e.path == path
+                && e.in_step_files(prefix) == Some(&spec.module)
                 && e.owner == Some(Owner::Action(action_id.clone()))
         });
         let Some(entry) = entry else {

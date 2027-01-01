@@ -1,0 +1,326 @@
+//! Linking shared actions (docs/design/c23 R1, R2): the package holds each as if it were
+//! written in the settings, and its files are sealed with the workflow's.
+
+use std::path::{Path, PathBuf};
+
+use runspore_build::{check, Built, Checked, Machine};
+use runspore_types::artifact::{EntryKind, Manifest, Owner, FORMAT, FORMAT_0_2};
+use runspore_types::canonical;
+use runspore_types::digest;
+use runspore_types::model::{event_kind, CODEC_VERSION, SEMANTICS_VERSION_0_2};
+use runspore_types::reducer::{Envelope, Identity, Limits, TransitionRequest};
+use serde_json::{json, Value};
+
+/// A spore in a scratch folder, removed on drop.
+struct Spore(PathBuf);
+
+impl Spore {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("spore-links-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let spore = Self(root);
+        spore.write("spore.toml", "format = \"runspore.spore/0.1\"\n");
+        spore
+    }
+
+    fn write(&self, path: &str, text: &str) -> &Self {
+        let target = self.0.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, text).unwrap();
+        self
+    }
+
+    fn action(&self, name: &str, signature: Value, binding: Value) -> &Self {
+        let action = json!({"format": "runspore.action/0.1", "signature": signature,
+                            "binding": binding});
+        self.write(&format!("actions/{name}/action.json"), &action.to_string())
+    }
+
+    /// A workflow folder of one step, `work`, that runs the one action of `action`.
+    fn workflow(&self, folder: &str, action: Value) -> &Self {
+        self.workflow_with(folder, action, json!({}))
+    }
+
+    fn workflow_with(&self, folder: &str, action: Value, node: Value) -> &Self {
+        let name = Path::new(folder).file_name().unwrap().to_str().unwrap();
+        let mut node = node;
+        node["action"] = json!("work");
+        let dot = format!(
+            "digraph {name} {{\n  dialect=\"runspore/0.2\"; start=work;\n  work -> done;\n  \
+             done [kind=complete];\n}}\n"
+        );
+        let settings = json!({"format": "runspore.workflow/0.2", "actions": {"work": action},
+                              "nodes": {"work": node}});
+        self.write(&format!("{folder}/workflow.dot"), &dot);
+        self.write(&format!("{folder}/settings.json"), &settings.to_string())
+    }
+
+    fn check(&self, folder: &str) -> Checked {
+        check(&self.0.join(folder), &Machine::unchecked()).unwrap()
+    }
+
+    fn built(&self, folder: &str) -> Built {
+        let checked = self.check(folder);
+        let report = checked.report.short();
+        checked.built.unwrap_or_else(|| panic!("{report}"))
+    }
+}
+
+impl Drop for Spore {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The kernel accepts the package: the build missed nothing it checks.
+fn accepted(package: &Value) {
+    let graph = canonical::to_vec(package).unwrap();
+    let started = json!({"tenant": "default", "runId": "check", "input": {}});
+    let request = TransitionRequest {
+        identity: Identity {
+            package_digest: digest::package(&graph),
+            kernel_digest: "links".into(),
+            semantics_version: SEMANTICS_VERSION_0_2.into(),
+            codec_version: CODEC_VERSION.into(),
+        },
+        graph,
+        snapshot: None,
+        input_event: Envelope {
+            event_id: "e1".into(),
+            sequence: 1,
+            accepted_at_ms: 1_000,
+            kind: event_kind::RUN_STARTED.into(),
+            payload: canonical::to_vec(&started).unwrap(),
+        },
+        frozen_limits: Limits::default(),
+    };
+    if let Err(failure) = runspore_kernel::transition(&request) {
+        panic!("{}: {}", failure.code, failure.details);
+    }
+}
+
+#[test]
+fn a_linked_action_is_in_the_package_as_if_it_were_written_there() {
+    let spore = Spore::new("as-written");
+    let run = json!({"kind": "command", "argv": ["sh", "check.sh"], "timeoutMs": "5"});
+    let signature = json!({"effect": "idempotent", "outcomes": ["ok"]});
+    spore.action("lint", signature, run.clone());
+    spore.workflow("workflows/linked", json!({"use": "lint"}));
+    let mut written = run;
+    written["effect"] = json!("idempotent");
+    written["outcomes"] = json!(["ok"]);
+    spore.workflow("workflows/written", written);
+    let (linked, written) = (
+        spore.built("workflows/linked"),
+        spore.built("workflows/written"),
+    );
+    assert_eq!(linked.package["actions"], written.package["actions"]);
+    assert_eq!(linked.package["nodes"], written.package["nodes"]);
+    accepted(&linked.package);
+}
+
+#[test]
+fn retry_and_priority_beside_use_are_the_workflow_s() {
+    let spore = Spore::new("beside");
+    let binding = json!({"kind": "command", "argv": ["true"], "priority": 1,
+                         "retry": {"maxAttempts": 9}});
+    spore.action("lint", json!({"effect": "pure"}), binding);
+    spore.workflow(
+        "workflows/own",
+        json!({"use": "lint", "retry": {"maxAttempts": 2}}),
+    );
+    let action = spore.built("workflows/own").package["actions"]["work"].clone();
+    assert_eq!(action["retry"], json!({"maxAttempts": 2}));
+    assert_eq!(action["priority"], json!(1));
+}
+
+#[test]
+fn its_files_are_sealed_and_keep_their_paths_in_the_step_files() {
+    let spore = Spore::new("files");
+    let binding = json!({"kind": "command", "argv": ["sh"], "assets": ["bin/check.sh"]});
+    let signature = json!({"effect": "pure", "outputSchemas": {"ok": "schemas/ok.json"}});
+    spore.action("lint", signature, binding);
+    spore.write("actions/lint/bin/check.sh", "exit 0\n");
+    spore.write("actions/lint/schemas/ok.json", "{\"type\": \"string\"}");
+    spore.workflow("workflows/w", json!({"use": "lint"}));
+    let sealed = spore.built("workflows/w").seal().unwrap();
+    assert_eq!(sealed.manifest.format, FORMAT_0_2);
+    let manifest = Manifest::decode(&sealed.manifest.encode()).unwrap();
+    let paths: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            ".linked/lint/action.json",
+            ".linked/lint/bin/check.sh",
+            ".linked/lint/schemas/ok.json",
+            "settings.json",
+            "workflow.dot"
+        ]
+    );
+    let asset = &manifest.entries[1];
+    assert_eq!(
+        (asset.kind, &asset.owner),
+        (EntryKind::Asset, &Some(Owner::Action("work".into())))
+    );
+    assert_eq!(asset.in_step_files(""), Some("bin/check.sh"));
+    assert_eq!(
+        spore.built("workflows/w").seal().unwrap().bytes,
+        sealed.bytes
+    );
+
+    // A workflow that links nothing is sealed as before.
+    spore.workflow(
+        "workflows/plain",
+        json!({"kind": "command", "argv": ["sh"], "effect": "pure"}),
+    );
+    assert_eq!(
+        spore
+            .built("workflows/plain")
+            .seal()
+            .unwrap()
+            .manifest
+            .format,
+        FORMAT
+    );
+}
+
+#[test]
+fn a_step_gets_the_signature_s_schema_and_may_only_narrow_it() {
+    let spore = Spore::new("schemas");
+    let promised = json!({"type": "integer", "minimum": 0});
+    let signature = json!({"effect": "pure", "outputSchemas": {"ok": promised}});
+    spore.action(
+        "count",
+        signature,
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    spore.workflow("workflows/none", json!({"use": "count"}));
+    let node = |folder: &str| spore.built(folder).package["nodes"]["work"].clone();
+    assert_eq!(
+        node("workflows/none")["outputSchemas"],
+        json!({"ok": promised})
+    );
+
+    let schema = |s: Value| json!({"outputSchemas": {"ok": s}});
+    let narrower = json!({"type": "integer", "minimum": 0, "maximum": 9});
+    spore.workflow_with(
+        "workflows/less",
+        json!({"use": "count"}),
+        schema(narrower.clone()),
+    );
+    assert_eq!(
+        node("workflows/less")["outputSchemas"],
+        json!({"ok": narrower})
+    );
+
+    spore.workflow_with(
+        "workflows/more",
+        json!({"use": "count"}),
+        schema(json!({"type": "integer"})),
+    );
+    assert_eq!(
+        spore.check("workflows/more").report.codes(),
+        ["use.schema-wider"]
+    );
+}
+
+/// An action that runs a workflow, which uses another shared action and has a child of
+/// its own: all of it is in the package, every name resolves, and the kernel takes it.
+#[test]
+fn a_linked_workflow_brings_everything_it_runs() {
+    let spore = Spore::new("workflow");
+    spore.action(
+        "lint",
+        json!({"effect": "pure"}),
+        json!({"kind": "command", "argv": ["sh"], "assets": ["rules.txt"]}),
+    );
+    spore.write("actions/lint/rules.txt", "none\n");
+    spore.action(
+        "review",
+        json!({"effect": "idempotent"}),
+        json!({"kind": "workflow"}),
+    );
+    spore.workflow(
+        "actions/review",
+        json!({"kind": "workflow", "workflow": "inner",
+                                            "effect": "idempotent"}),
+    );
+    spore.workflow("actions/review/workflows/inner", json!({"use": "lint"}));
+    spore.workflow("workflows/release", json!({"use": "review"}));
+    let built = spore.built("workflows/release");
+    accepted(&built.package);
+    let workflows = built.package["workflows"].as_object().unwrap();
+    let names: Vec<&String> = workflows.keys().collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names[0].starts_with("review.") && *names[1] == format!("{}.inner", names[0]));
+    assert_eq!(
+        built.package["actions"]["work"]["workflow"],
+        json!(names[0])
+    );
+    assert_eq!(
+        workflows[names[0]]["actions"]["work"]["workflow"],
+        json!(names[1])
+    );
+    assert_eq!(workflows[names[1]]["name"], json!(names[1]));
+
+    let sealed = built.seal().unwrap();
+    let rules = sealed
+        .manifest
+        .entries
+        .iter()
+        .find(|e| e.path.ends_with("rules.txt"))
+        .unwrap();
+    assert_eq!(
+        rules.path,
+        format!("workflows/{}/.linked/lint/rules.txt", names[1])
+    );
+    assert_eq!(
+        rules.in_step_files(&format!("workflows/{}/", names[1])),
+        Some("rules.txt")
+    );
+    assert_eq!(rules.in_step_files(""), None);
+}
+
+#[test]
+fn an_unsafe_action_in_a_linked_workflow_counts_for_who_runs_it() {
+    let spore = Spore::new("unsafe");
+    spore.action(
+        "push",
+        json!({"effect": "unsafe"}),
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    spore.action(
+        "ship",
+        json!({"effect": "pure"}),
+        json!({"kind": "workflow"}),
+    );
+    spore.workflow("actions/ship", json!({"use": "push"}));
+    let found = runspore_build::action::check(&spore.0.join("actions/ship"), &Machine::unchecked());
+    assert_eq!(
+        found.unwrap().report.codes(),
+        ["shared-action.weaker-effect"]
+    );
+}
+
+/// What is wrong inside a linked action's fit is shown at the `use`, without a fix that
+/// would edit a file that is not this one.
+#[test]
+fn a_problem_with_a_linked_action_points_at_its_use() {
+    let spore = Spore::new("place");
+    let signature = json!({"effect": "pure", "outcomes": ["ok", "red"]});
+    spore.action(
+        "lint",
+        signature,
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    spore.workflow("workflows/w", json!({"use": "lint"}));
+    let report = spore.check("workflows/w").report;
+    assert_eq!(
+        report.codes(),
+        ["dot.missing-outcome-arrow"],
+        "{}",
+        report.short()
+    );
+    assert!(!report.short().contains("spore.broken-message"));
+    assert!(report.text("").contains("\"red\""), "{}", report.text(""));
+}

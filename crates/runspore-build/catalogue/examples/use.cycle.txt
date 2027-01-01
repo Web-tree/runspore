@@ -1,0 +1,9 @@
+── Shared actions in a circle ── use.cycle/settings.json:3  use.cycle
+"lint" runs a workflow that leads back to a shared action already running.
+
+  3 │   "actions": {"lint": {"use": "lint"}},
+    │                               ^^^^^^
+
+To fix: take the action that closes the circle out of that workflow; spore validate on the action's own folder shows where it is.
+
+1 problem in use.cycle. Nothing was run.
