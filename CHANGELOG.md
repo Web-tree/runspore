@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/Web-tree/runspore/compare/v0.19.0...v0.20.0) (2027-01-01)
+
+
+### Features
+
+* **249:** use local spores, and lock them ([#456](https://github.com/Web-tree/runspore/issues/456)) ([c46a6ce](https://github.com/Web-tree/runspore/commit/c46a6ce8496b547b480ec7205ed8de63bd0f113a))
+
 ## [0.19.0](https://github.com/Web-tree/runspore/compare/v0.18.0...v0.19.0) (2027-01-01)
 
 
