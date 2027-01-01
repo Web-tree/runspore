@@ -115,6 +115,11 @@ impl Report {
         &self.settings_file
     }
 
+    /// Whether this is the report of an `action.json`, whose one action is the folder's.
+    fn shared_action(&self) -> bool {
+        self.settings_file == crate::manifest::ACTION_FILE
+    }
+
     fn file_name(&self, file: File) -> &str {
         match file {
             File::Dot => DOT_FILE,
@@ -430,6 +435,8 @@ impl Report {
                 .flatten()
         };
         match name {
+            "action" if self.shared_action() => Some(quote(&self.workflow)),
+            "owner" if self.shared_action() => Some(format!("action {}", quote(&self.workflow))),
             "action" => under("actions").map(|a| quote(&a)),
             "step" => match &d.at {
                 At::Text { step, .. } => step.as_ref().map(|s| quote(s)),

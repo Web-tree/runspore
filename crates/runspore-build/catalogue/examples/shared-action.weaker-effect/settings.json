@@ -1,0 +1,5 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {"push": {"kind": "command", "argv": ["make", "push"], "effect": "unsafe"}},
+  "nodes": {"push": {"action": "push"}}
+}

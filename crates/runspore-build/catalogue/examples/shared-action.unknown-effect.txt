@@ -1,0 +1,9 @@
+── Unknown effect ────────────────── shared-action.unknown-effect/action.json:3  shared-action.unknown-effect
+"safe" is not an effect.
+
+  3 │   "signature": {"effect": "safe"},
+    │                           ^^^^^^
+
+To fix: use "pure", "read-only", "idempotent" or "unsafe".
+
+1 problem in shared-action.unknown-effect. Nothing was run.

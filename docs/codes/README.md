@@ -186,6 +186,17 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`settings.unknown-step`](settings.unknown-step.md) | problem | Unknown step |
 | [`settings.wrong-format`](settings.wrong-format.md) | problem | Wrong format |
 | [`settings.wrong-type`](settings.wrong-type.md) | problem | Wrong type |
+| [`shared-action.from-workflow`](shared-action.from-workflow.md) | problem | Key that comes from the workflow |
+| [`shared-action.misplaced`](shared-action.misplaced.md) | problem | Key in the wrong part |
+| [`shared-action.native`](shared-action.native.md) | problem | Native function in a shared action |
+| [`shared-action.no-format`](shared-action.no-format.md) | problem | No format |
+| [`shared-action.no-workflow`](shared-action.no-workflow.md) | problem | No workflow in the folder |
+| [`shared-action.schema-not-json`](shared-action.schema-not-json.md) | problem | Schema file that is not JSON |
+| [`shared-action.schema-outside-subset`](shared-action.schema-outside-subset.md) | problem | Schema outside what spore checks |
+| [`shared-action.unknown-effect`](shared-action.unknown-effect.md) | problem | Unknown effect |
+| [`shared-action.unknown-format`](shared-action.unknown-format.md) | problem | Unknown format |
+| [`shared-action.unknown-outcome`](shared-action.unknown-outcome.md) | problem | Schema for an outcome there is not |
+| [`shared-action.weaker-effect`](shared-action.weaker-effect.md) | problem | Effect weaker than the workflow's |
 | [`spore.broken-message`](spore.broken-message.md) | problem | spore made a broken message |
 | [`spore.missed-check`](spore.missed-check.md) | problem | spore missed a check |
 | [`spore.unworded-shape`](spore.unworded-shape.md) | problem | spore has no words for a shape problem |

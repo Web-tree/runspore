@@ -1,0 +1,9 @@
+── Effect weaker than the workflow's ── shared-action.weaker-effect/action.json:3  shared-action.weaker-effect
+The effect is "idempotent", and the workflow's action "push" is unsafe.
+
+  3 │   "signature": {"effect": "idempotent"},
+    │                           ^^^^^^^^^^^^
+
+To fix: make the effect "unsafe".
+
+1 problem in shared-action.weaker-effect. Nothing was run.

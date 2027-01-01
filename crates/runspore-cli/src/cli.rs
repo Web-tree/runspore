@@ -851,6 +851,9 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
     };
     let mut fixes = Fixes::default();
     let (report, package) = match runspore_build::check_manifest(&folder) {
+        None if runspore_build::is_action(&folder) => {
+            (validate_action(&folder, &options, &mut fixes)?, None)
+        }
         Some(checked) => {
             let checked = checked.map_err(build_fail)?;
             (
@@ -945,8 +948,8 @@ fn validate_folder(
     kernel_check(cli, folder, checked)
 }
 
-/// Checks a spore: its author manifest, and each workflow it exports as a workflow
-/// folder is checked (spec/spore.md §1).
+/// Checks a spore: its author manifest, and each workflow and action it exports
+/// (spec/spore.md §1).
 fn validate_spore(
     cli: &Cli,
     folder: &Path,
@@ -964,6 +967,26 @@ fn validate_spore(
         let within = checked.root.join(runspore_build::WORKFLOWS_DIR).join(name);
         let (child, _) = validate_folder(cli, &folder.join(&within), options, fixes)?;
         report.add_child(&within.display().to_string(), child);
+    }
+    for name in &checked.actions {
+        let actions = runspore_build::manifest::ACTIONS_DIR;
+        let within = checked.root.join(actions).join(name);
+        let child = validate_action(&folder.join(&within), options, fixes)?;
+        report.add_child(&within.display().to_string(), child);
+    }
+    Ok(report)
+}
+
+/// Checks an action folder, and the workflow it holds when that is its binding.
+fn validate_action(folder: &Path, options: &Check, fixes: &mut Fixes) -> Result<Report, Fail> {
+    let machine = machine();
+    let mut report = runspore_build::action::check(folder, &machine)
+        .map_err(build_fail)?
+        .report;
+    if options.fix && fixes.write(&report)? {
+        report = runspore_build::action::check(folder, &machine)
+            .map_err(build_fail)?
+            .report;
     }
     Ok(report)
 }

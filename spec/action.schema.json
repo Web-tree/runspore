@@ -1,0 +1,459 @@
+{
+  "$defs": {
+    "Actor": {
+      "description": "`[a-z0-9][a-z0-9.-]{0,63}`: an actor label.",
+      "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$",
+      "type": "string"
+    },
+    "Async": {
+      "additionalProperties": false,
+      "description": "An asynchronous action's bounds, and the programs that look after its holder.",
+      "properties": {
+        "channels": {
+          "description": "The result channels the action reports through, in order of preference.\nDefault `[\"store\"]`.",
+          "items": {
+            "$ref": "#/$defs/Channel"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "leaseMs": {
+          "$ref": "#/$defs/Positive",
+          "description": "How often the holder must renew, in milliseconds; smaller than `timeoutMs`.\nWithout it nobody renews."
+        },
+        "probe": {
+          "$ref": "#/$defs/Program",
+          "description": "The program that tells whether the holder is still alive: it prints\n`{\"holder\": \"alive\" | \"dead\" | \"unknown\"}`."
+        },
+        "stop": {
+          "$ref": "#/$defs/Program",
+          "description": "The program that stops the holder when its run is cancelled."
+        },
+        "timeoutMs": {
+          "$ref": "#/$defs/Positive",
+          "description": "How long one try may be held, in milliseconds, counted from its claim or\nstart. Default \"3600000\"."
+        },
+        "watch": {
+          "$ref": "#/$defs/Program",
+          "description": "The program that waits for the holder's result and prints it."
+        }
+      },
+      "type": "object"
+    },
+    "Channel": {
+      "description": "A result channel. `spore` offers `store`, through `spore step complete` and\n`spore step fail`; a list with none it offers is `action.no-result-channel`.",
+      "type": "string"
+    },
+    "CommandResult": {
+      "additionalProperties": false,
+      "description": "Two mappings over the roots `stdout` (the parsed stdout), `input`, `params`, `run`\nand `step`.",
+      "properties": {
+        "outcome": {
+          "description": "The outcome: a declared one."
+        },
+        "output": {
+          "description": "The output, checked against the step's `outputSchemas`."
+        }
+      },
+      "required": [
+        "outcome",
+        "output"
+      ],
+      "type": "object"
+    },
+    "Cwd": {
+      "additionalProperties": false,
+      "description": "A folder: a path relative to the run's base folder, or {\"fromInput\": \"<JSON Pointer>\"}, the one the step's input holds there.",
+      "properties": {
+        "fromInput": {
+          "pattern": "^(/([^~/]|~[01])*)*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fromInput"
+      ],
+      "type": [
+        "string",
+        "object"
+      ]
+    },
+    "Decimal": {
+      "description": "A count of milliseconds written as a string of digits, such as `\"500\"`.",
+      "pattern": "^(0|[1-9][0-9]{0,18})$",
+      "type": "string"
+    },
+    "Effect": {
+      "enum": [
+        "pure",
+        "read-only",
+        "idempotent",
+        "unsafe"
+      ],
+      "type": "string"
+    },
+    "FileRef": {
+      "description": "A path to a file inside the workflow folder.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "Grant": {
+      "description": "One thing a step runner is granted, as it is written.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "Grants": {
+      "additionalProperties": false,
+      "description": "What a step runner may do, by kind. Each list is optional, default empty.",
+      "properties": {
+        "folders": {
+          "description": "The folders it may read, with everything below them, written as sockets are;\n`$RUNSPORE_WORK_DIR` is the step's work folder.",
+          "items": {
+            "$ref": "#/$defs/Grant"
+          },
+          "type": "array"
+        },
+        "programs": {
+          "description": "The programs it may start, each as `argv[0]`: a bare name looked up on the\n`PATH`, an absolute path, or `./<path>`, a file of the folder bundled with the\naction.",
+          "items": {
+            "$ref": "#/$defs/Grant"
+          },
+          "type": "array"
+        },
+        "sockets": {
+          "description": "The Unix sockets it may send a request to: absolute, `~/<path>`, or relative to\nthe run's base folder.",
+          "items": {
+            "$ref": "#/$defs/Grant"
+          },
+          "type": "array"
+        },
+        "writeFolders": {
+          "description": "The folders it may write files into, with everything below them, written as\n`folders` are. Writing grants no reading.",
+          "items": {
+            "$ref": "#/$defs/Grant"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Kind": {
+      "enum": [
+        "command",
+        "native",
+        "external",
+        "component",
+        "workflow"
+      ],
+      "type": "string"
+    },
+    "Millis": {
+      "description": "Milliseconds: a whole number, or one written as a string of digits.",
+      "minimum": 0,
+      "pattern": "^(0|[1-9][0-9]{0,18})$",
+      "type": [
+        "integer",
+        "string"
+      ]
+    },
+    "Output": {
+      "enum": [
+        "text",
+        "json",
+        "result",
+        "none"
+      ],
+      "type": "string"
+    },
+    "Positive": {
+      "description": "A positive count of milliseconds written as a string of digits, such as `\"60000\"`.",
+      "pattern": "^[1-9][0-9]{0,18}$",
+      "type": "string"
+    },
+    "Program": {
+      "additionalProperties": false,
+      "description": "A program that looks after an async action's holder, named by how it is run.",
+      "minProperties": 1,
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/ProgramCommand",
+          "description": "Run as a command, with the holder handle on stdin."
+        },
+        "component": {
+          "additionalProperties": true,
+          "description": "Run as a component. No `spore` runs one yet: `action.component-unsupported`.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "ProgramCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "argv": {
+          "description": "The program and its arguments, as a command's `argv`. `./<path>` names a file\nof the folder, bundled with the action; a bare name is looked up when it runs.",
+          "items": {
+            "$ref": "#/$defs/Word"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "cwd": {
+          "$ref": "#/$defs/Cwd",
+          "description": "The folder to run in, as a command's `cwd`."
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra environment variables.",
+          "type": "object"
+        },
+        "timeoutMs": {
+          "$ref": "#/$defs/Positive",
+          "description": "How long it may run, in milliseconds. Default \"10000\" for a probe; for a\nwatch, until the try's deadline."
+        }
+      },
+      "required": [
+        "argv"
+      ],
+      "type": "object"
+    },
+    "Retry": {
+      "additionalProperties": false,
+      "properties": {
+        "backoffMs": {
+          "$ref": "#/$defs/Decimal",
+          "description": "The wait before the second try, doubled for each one after, in milliseconds."
+        },
+        "maxAttempts": {
+          "description": "Tries in all, the first included. Default 3 when the effect is `pure`,\n`read-only` or `idempotent`, so a try lost to a crash runs again; 1 when it is\n`unsafe`.",
+          "format": "uint32",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "maxBackoffMs": {
+          "$ref": "#/$defs/Decimal",
+          "description": "The longest wait between tries, in milliseconds. Default \"60000\"."
+        }
+      },
+      "type": "object"
+    },
+    "SchemaOrFile": {
+      "description": "A schema object, or the path of a JSON file holding one.",
+      "minLength": 1,
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "Word": {
+      "description": "One word of a command line: a string, or a mapping over input, params, run and step that gives a string before each try.",
+      "type": [
+        "string",
+        "object"
+      ]
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/Web-tree/runspore/main/spec/action.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A shared action: what callers check against, and how it runs.",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "binding": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "command"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "argv"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "native"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "function"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "component"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "module"
+            ]
+          }
+        }
+      ],
+      "description": "How the action runs.",
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/Actor",
+          "description": "`external`: which kind of actor does the step. A claim takes the step only\nwhen it names this label."
+        },
+        "argv": {
+          "description": "`command`: the program and its arguments. No shell: each item is one word, or\na mapping that gives one before each try.",
+          "items": {
+            "$ref": "#/$defs/Word"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "assets": {
+          "description": "Files of the folder the action uses, sealed into the workflow artifact.",
+          "items": {
+            "$ref": "#/$defs/FileRef"
+          },
+          "type": "array"
+        },
+        "async": {
+          "$ref": "#/$defs/Async",
+          "description": "`command`, `external`: an asynchronous action's bounds and its probe, watch\nand stop programs."
+        },
+        "cwd": {
+          "$ref": "#/$defs/Cwd",
+          "description": "`command`: the folder to run in, relative to the run's base folder, or the\none the step's input holds."
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "`command`: extra environment variables.",
+          "type": "object"
+        },
+        "exitOutcomes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "`command`: the outcome each exit code other than 0 ends with.",
+          "type": "object"
+        },
+        "function": {
+          "description": "`native`: the function the host registered under this name.",
+          "type": "string"
+        },
+        "grants": {
+          "$ref": "#/$defs/Grants",
+          "description": "`component`: what the step runner may do. A host call outside it fails the step."
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind"
+        },
+        "module": {
+          "$ref": "#/$defs/FileRef",
+          "description": "`component`: the step runner, a WebAssembly component of world\n`runspore:runner/runner@0.1.1` in the folder, sealed into the workflow artifact."
+        },
+        "output": {
+          "$ref": "#/$defs/Output",
+          "description": "`command`: how its output becomes the step's result. Default `text`."
+        },
+        "passToken": {
+          "description": "`component`: whether the programs the step runner starts get the attempt's\ntoken as `RUNSPORE_TOKEN`. Default true; with false the runner hands it on\nitself, such as in a file it writes.",
+          "type": "boolean"
+        },
+        "priority": {
+          "description": "Which ready step a worker or an actor takes first: a higher priority before a\nlower one, and among equals the one ready longest. Default 0.",
+          "format": "int32",
+          "maximum": 1000,
+          "minimum": -1000,
+          "type": "integer"
+        },
+        "result": {
+          "$ref": "#/$defs/CommandResult",
+          "description": "`command` with `\"output\": \"json\"`: the outcome and output, mapped from the\nparsed stdout on exit 0."
+        },
+        "retry": {
+          "$ref": "#/$defs/Retry"
+        },
+        "timeoutMs": {
+          "$ref": "#/$defs/Millis",
+          "description": "`command`: how long it may run, in milliseconds."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "format": {
+      "const": "runspore.action/0.1"
+    },
+    "signature": {
+      "additionalProperties": false,
+      "description": "What callers check against.",
+      "properties": {
+        "effect": {
+          "$ref": "#/$defs/Effect",
+          "description": "Whether a step may run again after a crash: `pure`, `read-only` and\n`idempotent` may, `unsafe` waits for a person."
+        },
+        "inputSchema": {
+          "$ref": "#/$defs/SchemaOrFile",
+          "description": "The input it accepts; any without one."
+        },
+        "outcomes": {
+          "description": "The outcomes a run of the action ends with. Default `[\"ok\"]`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "outputSchemas": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SchemaOrFile"
+          },
+          "description": "By outcome, the output it gives; any for an outcome with none.",
+          "type": "object"
+        },
+        "paramsSchema": {
+          "$ref": "#/$defs/SchemaOrFile",
+          "description": "The node parameters it accepts; any without one."
+        }
+      },
+      "required": [
+        "effect"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "format",
+    "signature",
+    "binding"
+  ],
+  "title": "Runspore action (action.json)",
+  "type": "object"
+}

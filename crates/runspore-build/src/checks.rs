@@ -81,6 +81,13 @@ const ENDING_SCHEMAS: SchemaCodes = SchemaCodes {
     level: runspore_schema::ENDING_LEVEL,
 };
 
+/// A shared action's schemas, which a step carries (`action.json`).
+const SIGNATURE_SCHEMAS: SchemaCodes = SchemaCodes {
+    not_json: "shared-action.schema-not-json",
+    outside: "shared-action.schema-outside-subset",
+    level: runspore_schema::ROOT_LEVEL,
+};
+
 /// The build-only marker a node's input or params uses for a copy of its schemas.
 const MARKER: &str = "$outputSchemas";
 /// The build-only marker for the schema of a result-mode answer built from them.
@@ -1749,6 +1756,31 @@ impl<'a> Checks<'a> {
         }
         if sound {
             self.schemas.insert(id.to_string(), packaged);
+        }
+    }
+
+    /// The schemas of a shared action's signature, with `declared` its outcomes: the
+    /// value checked is `action.json`, not settings.
+    pub(crate) fn signature_schemas(&mut self, declared: &[&str]) {
+        self.found.phase(Phase::Settings);
+        for field in ["inputSchema", "paramsSchema"] {
+            let at = pointer("/signature", field);
+            if let Some(schema) = self.value.pointer(&at).cloned() {
+                self.load_schema(&at, &schema, &SIGNATURE_SCHEMAS);
+            }
+        }
+        let schemas = self.value.pointer("/signature/outputSchemas");
+        for (outcome, schema) in schemas.and_then(Value::as_object).into_iter().flatten() {
+            let at = pointer("/signature/outputSchemas", outcome);
+            if declared.contains(&outcome.as_str()) {
+                self.load_schema(&at, schema, &SIGNATURE_SCHEMAS);
+            } else {
+                self.push(
+                    Diagnostic::new("shared-action.unknown-outcome", At::key(&at))
+                        .arg("outcome", Arg::Key(at.clone()))
+                        .arg("declared", Arg::computed(declared.to_vec())),
+                );
+            }
         }
     }
 

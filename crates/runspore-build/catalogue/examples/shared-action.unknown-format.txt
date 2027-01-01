@@ -1,0 +1,9 @@
+── Unknown format ────────────────── shared-action.unknown-format/action.json:2  shared-action.unknown-format
+action.json is written in format "runspore.action/9", which this spore does not know.
+
+  2 │   "format": "runspore.action/9",
+    │             ^^^^^^^^^^^^^^^^^^^
+
+To fix: change it to "runspore.action/0.1", or use a newer spore.
+
+1 problem in shared-action.unknown-format. Nothing was run.

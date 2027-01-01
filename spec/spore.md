@@ -1,8 +1,8 @@
 # Spores: manifest, lock, registry and installation
 
 **Status: specified on 2027-01-01.** Built so far: `spore validate` checks the author
-manifest (§1, §2) and the workflows it exports. `spore` has none of the other commands
-below until their tickets land: `action.json` (#247), the spore artifact (#248), local
+manifest (§1, §2) and the workflows and actions it exports. `spore` has none of the
+other commands below until their tickets land: the spore artifact (#248), local
 dependencies and the lock (#249), installing (#250), what a run records (#251), finding
 spore roots (#252), publishing (#253) and the official registry (#260).
 
@@ -81,6 +81,23 @@ Rules:
 
 `settings.json` of a workflow folder ([dot.md](dot.md) §4) is unchanged but for `use`
 (§2). `.spore/settings.json` is unchanged.
+
+### Actions
+
+`actions/<name>/action.json` holds a shared action: a signature and a binding
+([C23](../docs/design/c23-actions-as-a-deliverable.md) L1, R3, R4). Its shape is the
+JSON Schema [action.schema.json](action.schema.json), made from the settings' own, so a
+binding has the fields an action of its kind has in `settings.json`, and the same
+problems have the same codes. Files are named relative to the action's folder.
+
+- **X1.** `effect`, `outcomes`, `inputSchema`, `paramsSchema` and `outputSchemas` are the
+  signature's and are not written in the binding.
+- **X2.** With `"kind": "workflow"` the folder also holds `workflow.dot` and
+  `settings.json`. The signature then holds only `effect`, and the binding only `kind`.
+  The effect is `unsafe` when the workflow, or one it runs, has an `unsafe` action.
+- **X3.** `"kind": "native"` is refused.
+
+`spore validate actions/<name>` checks one action by itself.
 
 ## 2. Dependencies and references
 

@@ -276,6 +276,29 @@ impl Diagnostic {
         self
     }
 
+    /// Moves every JSON Pointer it holds, in its place, arguments and fixes, by `to`:
+    /// for checks that ran on a stand-in of the author's file.
+    pub(crate) fn move_pointers(&mut self, to: &dyn Fn(&str) -> String) {
+        if let At::Settings { pointer, .. } = &mut self.at {
+            *pointer = to(pointer);
+        }
+        let fix_args = self.fixes.iter_mut().flat_map(|f| &mut f.args);
+        for (_, arg) in self.args.iter_mut().chain(fix_args) {
+            if let Arg::Input(at) | Arg::Key(at) | Arg::Place(at) = arg {
+                *at = to(at);
+            }
+        }
+        for edit in self.fixes.iter_mut().flat_map(|f| &mut f.edits) {
+            match edit {
+                Edit::Set { at, .. }
+                | Edit::Remove { at }
+                | Edit::Rename { at, .. }
+                | Edit::Replace { at, .. } => *at = to(at),
+                Edit::Dot(_) | Edit::SettingsText(_) => {}
+            }
+        }
+    }
+
     /// The JSON Pointer the diagnostic points at, for a `settings.json` one.
     pub fn pointer(&self) -> Option<&str> {
         match &self.at {

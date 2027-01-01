@@ -1898,3 +1898,105 @@ title = '''Two places for a spore'''
 message = '''This folder holds both {file} and a .spore folder.'''
 fix = '''keep spore.toml when the repository is only a spore, and move what .spore holds beside it; else move spore.toml into .spore.'''
 example = "manifest.two-roots"
+
+# ---------------------------------------------------------------------------
+# action.json, a shared action (docs/design/c23). What an action in settings.json
+# can be wrong in has the codes above.
+# ---------------------------------------------------------------------------
+
+[[code]]
+code = "shared-action.no-format"
+severity = "problem"
+title = '''No format'''
+message = '''{file} does not say which action format it is written in.'''
+fix = '''add   "format": "runspore.action/0.1"'''
+example = "shared-action.no-format"
+
+[[code]]
+code = "shared-action.unknown-format"
+severity = "problem"
+title = '''Unknown format'''
+message = '''{file} is written in format {format}, which this spore does not know.'''
+fix = '''change it to "runspore.action/0.1", or use a newer spore.'''
+args = { format = "input" }
+example = "shared-action.unknown-format"
+
+[[code]]
+code = "shared-action.misplaced"
+severity = "problem"
+title = '''Key in the wrong part'''
+message = '''{key} is part of what callers rely on, not of how the action runs.'''
+fix = '''move it from "binding" to "signature".'''
+args = { key = "key" }
+example = "shared-action.misplaced"
+
+[[code]]
+code = "shared-action.native"
+severity = "problem"
+title = '''Native function in a shared action'''
+message = '''An action of kind {kind} cannot be shared.'''
+fix = '''bind it to a command, a component or a workflow.'''
+args = { kind = "input" }
+example = "shared-action.native"
+
+[[code]]
+code = "shared-action.from-workflow"
+severity = "problem"
+title = '''Key that comes from the workflow'''
+message = '''{key} is not written for an action that runs the workflow in its folder.'''
+fix = '''remove it; the workflow gives the action its outcomes and schemas.'''
+args = { key = "key" }
+example = "shared-action.from-workflow"
+
+[[code]]
+code = "shared-action.no-workflow"
+severity = "problem"
+title = '''No workflow in the folder'''
+message = '''{file} says the action runs a workflow, and there is no workflow.dot beside it.'''
+fix = '''put workflow.dot and settings.json in this folder.'''
+example = "shared-action.no-workflow"
+
+[[code]]
+code = "shared-action.unknown-effect"
+severity = "problem"
+title = '''Unknown effect'''
+message = '''{effect} is not an effect.'''
+fix = '''use "pure", "read-only", "idempotent" or "unsafe".'''
+args = { effect = "input" }
+example = "shared-action.unknown-effect"
+
+[[code]]
+code = "shared-action.weaker-effect"
+severity = "problem"
+title = '''Effect weaker than the workflow's'''
+message = '''The effect is {effect}, and the workflow's action {held} is unsafe.'''
+fix = '''make the effect "unsafe".'''
+args = { effect = "input", held = "computed" }
+example = "shared-action.weaker-effect"
+
+[[code]]
+code = "shared-action.unknown-outcome"
+severity = "problem"
+title = '''Schema for an outcome there is not'''
+message = '''There is a schema for {outcome}, and the action's outcomes are {declared}.'''
+fix = '''name one of its outcomes, or add this one to "outcomes".'''
+args = { outcome = "key", declared = "computed" }
+example = "shared-action.unknown-outcome"
+
+[[code]]
+code = "shared-action.schema-not-json"
+severity = "problem"
+title = '''Schema file that is not JSON'''
+message = '''The schema file {path} for {outcome} is not JSON that spore can read.'''
+fix = '''make it a JSON object, with whole numbers only.'''
+args = { path = "input", outcome = "key" }
+example = "shared-action.schema-not-json"
+
+[[code]]
+code = "shared-action.schema-outside-subset"
+severity = "problem"
+title = '''Schema outside what spore checks'''
+message = '''The schema for {outcome} is outside what spore checks, at {keyword}: {reason}.'''
+fix = '''use only the parts of JSON Schema that spec/schema.md lists.'''
+args = { outcome = "key", keyword = "computed", reason = "code" }
+example = "shared-action.schema-outside-subset"

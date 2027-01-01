@@ -1,0 +1,9 @@
+── Schema file that is not JSON ── shared-action.schema-not-json/action.json:3  shared-action.schema-not-json
+The schema file "schemas/input.json" for "inputSchema" is not JSON that spore can read.
+
+  3 │   "signature": {"effect": "idempotent", "inputSchema": "schemas/input.json"},
+    │                                                        ^^^^^^^^^^^^^^^^^^^^
+
+To fix: make it a JSON object, with whole numbers only.
+
+1 problem in shared-action.schema-not-json. Nothing was run.

@@ -1,0 +1,5 @@
+{
+  "format": "runspore.action/0.1",
+  "signature": {"effect": "idempotent", "outcomes": ["ok"]},
+  "binding": {"kind": "workflow"}
+}
