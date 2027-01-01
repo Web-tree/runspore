@@ -125,6 +125,7 @@ fn exports(
     machine: &Machine,
 ) -> Result<CheckedSpore, BuildError> {
     let root = folder.join(&checked.root);
+    let machine = &machine.clone().exporting();
     let mut report = checked.report;
     let (mut workflows, mut signatures) = (BTreeMap::new(), BTreeMap::new());
     let (mut allows, mut files) = (Allows::default(), Vec::new());
@@ -159,10 +160,16 @@ fn exports(
             spore: None,
         });
     };
+    let sources = manifest.dependencies.values().filter_map(|d| match d {
+        Dependency::Source(source) => source.path.as_ref(),
+        Dependency::Requirement(_) => None,
+    });
+    let locals: Vec<PathBuf> = sources.map(|path| real(&root.join(path))).collect();
     let mut held = BTreeMap::new();
     for file in files {
-        // A file is named from its own folder, which is in the spore.
-        if let Some(path) = inside(&root, &file.origin) {
+        // A local spore's files are its own release's, wherever it sits.
+        let local = locals.iter().any(|l| inside(l, &file.origin).is_some());
+        if let (Some(path), false) = (inside(&root, &file.origin), local) {
             held.insert(path, file);
         }
     }
@@ -191,7 +198,12 @@ fn exports(
     })
 }
 
-/// `path` from `root`, with `/` between its parts.
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// `path` from `root`, with `/` between its parts, both as they are written: a file
+/// reached through a link inside the spore keeps the path its author gave it.
 fn inside(root: &Path, path: &Path) -> Option<String> {
     let absolute = |p: &Path| std::path::absolute(p).ok();
     let path = absolute(path)?;

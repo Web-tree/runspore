@@ -103,7 +103,8 @@ the same manifest.
 
 **Linked actions (format 0.2).** A shared action a workflow names with `use`
 ([dot.md](dot.md) §4) is in the package like any other. Its files are entries under
-`.linked/<name>/`, `<name>` being the action's folder and the rest the path in it:
+`.linked/<name>/`, `<name>` being the action's folder, or `+<dependency>/<action>` for
+one of another spore, and the rest the path in it:
 `action.json` and its schema files as `source`, and its assets owned by the ID the
 workflow uses it by, each with `as`, its path in the action's folder. A step therefore
 finds a file where the action's author put it, and two actions may each have a `run.sh`.

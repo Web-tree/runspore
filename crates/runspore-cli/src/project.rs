@@ -128,6 +128,54 @@ fn local_paths(root: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The project's spore root: where its manifest and its lock are.
+pub fn spore_root(from: &Path) -> Result<Option<PathBuf>, Fail> {
+    let Some(project) = Spore::project(from) else {
+        return Ok(None);
+    };
+    project.one_root()?;
+    Ok(Some(project.root))
+}
+
+/// The folder of `<dependency>/<workflow>`, a workflow that a dependency of the current
+/// spore exports (spec/spore.md R3); `None` when what is before the last `/` names no
+/// dependency, so that it can only be a path.
+fn of_dependency(name: &str, cwd: &Path) -> Result<Option<PathBuf>, Fail> {
+    let Some((key, workflow)) = name.rsplit_once('/') else {
+        return Ok(None);
+    };
+    let Some(spore) = Spore::current(cwd) else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(spore.root.join(MANIFEST_FILE)).unwrap_or_default();
+    let manifest = runspore_build::manifest::value(&text).unwrap_or_default();
+    let written = ["dependencies", "dev-dependencies"]
+        .iter()
+        .find_map(|table| manifest.get(table)?.get(key));
+    let Some(written) = written else {
+        return Ok(None);
+    };
+    let Some(path) = written.get("path").and_then(Value::as_str) else {
+        return Err(Fail::usage(
+            "install.missing",
+            format!("{key} is not installed: run `spore install`"),
+        ));
+    };
+    let root = spore.root.join(path);
+    let exports = runspore_build::link::exported(&root, WORKFLOWS);
+    if !exports.iter().any(|e| e == workflow) {
+        let known = match exports.is_empty() {
+            true => "none".to_string(),
+            false => exports.join(", "),
+        };
+        return Err(Fail::usage(
+            "workflow.not-exported",
+            format!("{key} exports no workflow named {workflow}; it exports: {known}"),
+        ));
+    }
+    Ok(Some(root.join(WORKFLOWS).join(workflow)))
+}
+
 /// The project root at or above `from`: the folder that holds the project folder, or the
 /// top folder of a repository that is only a spore.
 pub fn find(from: &Path) -> Option<PathBuf> {
@@ -584,8 +632,12 @@ pub fn workflow(arg: &Path, cwd: &Path) -> Result<PathBuf, Fail> {
     let Some(name) = arg.to_str() else {
         return Ok(arg.to_path_buf());
     };
-    if name.is_empty() || name.contains('/') || cwd.join(arg).symlink_metadata().is_ok() {
+    if name.is_empty() || cwd.join(arg).symlink_metadata().is_ok() {
         return Ok(arg.to_path_buf());
+    }
+    if name.contains('/') {
+        let found = of_dependency(name, cwd)?;
+        return Ok(found.unwrap_or_else(|| arg.to_path_buf()));
     }
     let Some(spore) = Spore::current(cwd) else {
         return Err(Fail::usage(

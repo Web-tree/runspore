@@ -1,9 +1,9 @@
 ── Spore that is not here ── use.missing-spore/settings.json:3  use.missing-spore
-"@acme/checks/lint" is an action of another spore, and that spore is not here.
+"@acme/checks/lint" is an action of a spore that is not installed.
 
   3 │   "actions": {"lint": {"use": "@acme/checks/lint"}},
     │                               ^^^^^^^^^^^^^^^^^^^
 
-To fix: copy the action into actions/ of this spore, and name it without a "/".
+To fix: run   spore install   or give the dependency the path of a folder that holds its spore.toml.
 
 1 problem in use.missing-spore. Nothing was run.

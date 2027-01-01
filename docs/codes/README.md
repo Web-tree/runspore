@@ -208,11 +208,13 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`use.name-clash`](use.name-clash.md) | problem | Two workflows with one name |
 | [`use.no-spore-root`](use.no-spore-root.md) | problem | Workflow outside a spore |
 | [`use.not-a-name`](use.not-a-name.md) | problem | Shared action without a name |
+| [`use.not-exported`](use.not-exported.md) | problem | Action that is not exported |
 | [`use.other-key`](use.other-key.md) | problem | Key beside "use" |
 | [`use.schema-too-deep`](use.schema-too-deep.md) | problem | Schema too deep for this step |
 | [`use.schema-wider`](use.schema-wider.md) | problem | Schema wider than the action's |
 | [`use.too-deep`](use.too-deep.md) | problem | Shared action too deep for its place |
 | [`use.unknown-action`](use.unknown-action.md) | problem | Unknown shared action |
+| [`use.unknown-dependency`](use.unknown-dependency.md) | problem | Unknown dependency |
 | [`use.workflow-member`](use.workflow-member.md) | problem | Key that a workflow does not take |
 | [`workflow.bad-outcome`](workflow.bad-outcome.md) | problem | Workflow outcome that is not an outcome name |
 | [`workflow.child-name-mismatch`](workflow.child-name-mismatch.md) | problem | Child workflow named other than its folder |

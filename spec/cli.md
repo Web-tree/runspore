@@ -25,6 +25,7 @@ marked **0.2** below are new since 0.1.
 | Command | Does |
 | --- | --- |
 | `init` | **0.2.** Creates the project folder (§Project folder) |
+| `install [--locked]` | Resolves the project's dependencies and writes its `spore.lock` ([spore.md](spore.md) §4, §7). JSON: `{"lock", "changed", "spores": [{"name", "version", "source"}]}`. Opens no database |
 | `validate <workflow> [--short] [--strict] [--fix]` | Builds the workflow and checks it and its actions without touching the database. **0.2:** reports every problem of a folder at once (§Validation). Also takes a spore: a folder holding `spore.toml`, that file, or a project whose `.spore/` holds one; it checks the author manifest ([spore.md](spore.md) §1) and every workflow and action it exports. An action folder, one holding `action.json`, is checked by itself |
 | `explain [<code>]` | **0.2.** Prints the help page of a validation code, or lists every code (§Validation) |
 | `build <folder> [-o <file>] [--composed] [--strict]` | **0.2.** Builds a workflow folder (or its `workflow.dot`), checks it as `validate` does, and writes the workflow artifact to `<file>`, by default `<folder>.wasm` beside the folder. With `--composed`, the composed artifact (artifact.md §7), by default `<folder>-composed.wasm`. A spore, a folder whose author manifest it finds, is built whole into one spore artifact, by default `<name>-<version>.spore.wasm` in the current folder ([spore.md](spore.md) §5); its JSON is `{"artifact", "digest", "bytes", "spore", "exports", "allows"}` |
@@ -97,7 +98,9 @@ hold, or a run started without an artifact, exits 2 (`artifact.no-file`,
 existing path and contains no `/`. It names the folder under `workflows/` of the
 current spore, such as `.spore/workflows/` (§Project folder), whose
 `workflow.dot` has that graph id. No spore, or no folder with that graph id,
-is `workflow.not-found`; two folders with it are `workflow.ambiguous`. Both exit 2,
+is `workflow.not-found`; two folders with it are `workflow.ambiguous`. A name with a
+`/` that is no existing path, `<dependency>/<workflow>`, is a workflow that a dependency
+of the current spore exports ([spore.md](spore.md) R3). Both exit 2,
 and `workflow.not-found` lists the names that exist.
 
 **`workflows`.** Lists those names: every folder under `workflows/` of the current

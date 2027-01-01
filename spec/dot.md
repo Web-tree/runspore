@@ -344,7 +344,9 @@ saying what it does ([C23](../docs/design/c23-actions-as-a-deliverable.md) R1):
 
 `use` is the name of a folder `actions/<name>/` of the spore the workflow is in: the
 nearest folder, from the workflow's own up, that holds `spore.toml` or is a `.spore/`.
-A child workflow is in the spore of its root.
+A child workflow is in the spore of its root. An action of another spore is
+`"use": "<dependency>/<action>"`, with the key that this spore's `spore.toml` gives the
+dependency ([spore.md](spore.md) R2).
 Beside it only `retry` and `priority` may stand, and each replaces the action's; an
 action with a `workflow` binding takes neither. The
 build **links** it: the package holds the action as if it had been written here, with the
@@ -365,7 +367,8 @@ actions). Neither the kernel nor a run ever looks it up.
 | Rule | Code |
 | --- | --- |
 | `use` that is not a name; another key beside it; `retry` or `priority` for a workflow | `use.not-a-name`, `use.other-key`, `use.workflow-member` |
-| No such action; a workflow in no spore; an action of another spore, which needs #249 | `use.unknown-action`, `use.no-spore-root`, `use.missing-spore` |
+| No such action; a workflow in no spore | `use.unknown-action`, `use.no-spore-root` |
+| Of another spore: one that is no dependency, is not installed, or does not export it | `use.unknown-dependency`, `use.missing-spore`, `use.not-exported` |
 | An action with problems of its own; actions that run each other in a circle | `use.broken-action`, `use.cycle` |
 | A step's schema that does not fit the signature's; a signature's schema too deep for the step's place in the package | `use.schema-wider`, `use.schema-too-deep` |
 | A shared action, or its workflow, that nests too deep for its place in the package | `use.too-deep` |

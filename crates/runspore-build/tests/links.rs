@@ -575,3 +575,148 @@ fn a_child_uses_the_actions_of_its_workflow_s_spore() {
     );
     assert!(!package.to_string().contains("theirs"));
 }
+
+impl Spore {
+    /// A spore in `folder` of this one, which exports the actions of `exports`.
+    fn local(&self, folder: &str, name: &str, exports: &[&str], more: &str) -> &Self {
+        let manifest = format!(
+            "format = \"runspore.spore/0.1\"\n[spore]\nname = \"{name}\"\n[exports]\nactions = {exports:?}\n{more}"
+        );
+        self.write(&format!("{folder}/spore.toml"), &manifest)
+    }
+
+    fn in_folder(&self, folder: &str, name: &str, signature: Value, binding: Value) -> &Self {
+        let action = json!({"format": "runspore.action/0.1", "signature": signature,
+                            "binding": binding});
+        self.write(
+            &format!("{folder}/actions/{name}/action.json"),
+            &action.to_string(),
+        )
+    }
+
+    fn depends(&self, lines: &str) -> &Self {
+        self.write(
+            "spore.toml",
+            &format!("format = \"runspore.spore/0.1\"\n{lines}"),
+        )
+    }
+}
+
+#[test]
+fn an_action_of_a_local_spore_links_when_it_is_exported_and_depended_on() {
+    let spore = Spore::new("local");
+    let pure = json!({"effect": "pure"});
+    spore.local("checks", "checks", &["lint"], "");
+    spore.in_folder(
+        "checks",
+        "lint",
+        pure.clone(),
+        json!({"kind": "command", "argv": ["sh"], "assets": ["run.sh"]}),
+    );
+    spore.write("checks/actions/lint/run.sh", "theirs");
+    spore.in_folder(
+        "checks",
+        "private",
+        pure.clone(),
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    // Its own action of the same name, with a file of the same name.
+    spore.action(
+        "lint",
+        pure,
+        json!({"kind": "command", "argv": ["sh"], "assets": ["run.sh"]}),
+    );
+    spore.write("actions/lint/run.sh", "ours");
+    spore.workflow("workflows/w", json!({"use": "checks/lint"}));
+    let codes = |spore: &Spore| spore.check("workflows/w").report.codes();
+    assert_eq!(codes(&spore), ["use.unknown-dependency"]);
+
+    spore.depends("[dependencies]\nchecks = { path = \"checks\" }\n");
+    let sealed = spore.built("workflows/w").seal().unwrap();
+    let entry = |path: &str| {
+        sealed
+            .manifest
+            .entries
+            .iter()
+            .find(|e| e.path == path)
+            .cloned()
+    };
+    let script = entry(".linked/+checks/lint/run.sh").unwrap();
+    assert_eq!(script.in_step_files(""), Some("run.sh"));
+    assert_eq!(script.digest, digest::blob(b"theirs"));
+    assert_eq!(entry(".linked/lint/run.sh"), None);
+
+    spore.workflow("workflows/w", json!({"use": "checks/private"}));
+    assert_eq!(codes(&spore), ["use.not-exported"]);
+    spore.depends("[dependencies]\nchecks = \"1.0\"\n");
+    assert_eq!(codes(&spore), ["use.missing-spore"]);
+}
+
+/// Each spore owns its dependencies: one sees neither the project's nor what another has,
+/// and what it exports may not need what only its own development does.
+#[test]
+fn a_local_spore_sees_its_own_dependencies_only() {
+    let spore = Spore::new("own");
+    let (pure, run) = (
+        json!({"effect": "pure"}),
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    spore.depends("[dependencies]\nouter = { path = \"outer\" }\ninner = { path = \"inner\" }\n");
+    spore.local("inner", "inner", &["work"], "");
+    spore.in_folder("inner", "work", pure.clone(), run);
+    spore.in_folder("outer", "day", pure, json!({"kind": "workflow"}));
+    spore.workflow("outer/actions/day", json!({"use": "inner/work"}));
+    spore.workflow("workflows/w", json!({"use": "outer/day"}));
+    let codes = || spore.check("workflows/w").report.codes();
+    spore.local("outer", "outer", &["day"], "");
+    assert_eq!(codes(), ["use.broken-action"]);
+    let inner = "inner = { path = \"../inner\" }\n";
+    spore.local(
+        "outer",
+        "outer",
+        &["day"],
+        &format!("[dev-dependencies]\n{inner}"),
+    );
+    assert_eq!(codes(), ["use.broken-action"]);
+    spore.local(
+        "outer",
+        "outer",
+        &["day"],
+        &format!("[dependencies]\n{inner}"),
+    );
+    accepted(&spore.built("workflows/w").package);
+}
+
+/// Two spores that give themselves one name, each with an action that runs a workflow.
+#[test]
+fn workflows_of_two_spores_of_one_name_never_clash() {
+    let spore = Spore::new("twins");
+    spore.depends("[dependencies]\none = { path = \"one\" }\ntwo = { path = \"two\" }\n");
+    for (folder, argv) in [("one", "first"), ("two", "second")] {
+        spore.local(folder, "twin", &["work"], "");
+        spore.in_folder(
+            folder,
+            "work",
+            json!({"effect": "pure"}),
+            json!({"kind": "workflow"}),
+        );
+        let run = json!({"kind": "command", "argv": [argv], "effect": "pure"});
+        spore.workflow(&format!("{folder}/actions/work"), run);
+    }
+    let dot = "digraph w {\n  dialect=\"runspore/0.2\"; start=a;\n  a -> b -> done;\n  done [kind=complete];\n}\n";
+    spore.write("workflows/w/workflow.dot", dot);
+    let settings = json!({"format": "runspore.workflow/0.2",
+                          "actions": {"a": {"use": "one/work"}, "b": {"use": "two/work"}},
+                          "nodes": {"a": {"action": "a"}, "b": {"action": "b"}}});
+    spore.write("workflows/w/settings.json", &settings.to_string());
+    let package = spore.built("workflows/w").package;
+    accepted(&package);
+    let program = |step: &str| {
+        let workflow = package["actions"][step]["workflow"].as_str().unwrap();
+        package["workflows"][workflow]["actions"]["work"]["argv"][0].clone()
+    };
+    assert_eq!(
+        (program("a"), program("b")),
+        (json!("first"), json!("second"))
+    );
+}

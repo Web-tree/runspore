@@ -1,0 +1,10 @@
+── Unknown dependency ────────────────── use.unknown-dependency/settings.json:3  use.unknown-dependency
+"check/lint" is an action of "check", which is not a dependency of this spore.
+
+  3 │   "actions": {"lint": {"use": "check/lint"}},
+    │                               ^^^^^^^^^^^^
+
+To fix: add it to [dependencies] of spore.toml, or correct the name before the last "/". One in [dev-dependencies] serves only what is not exported.
+Why: each spore names what it needs itself, so that it works the same wherever it is used.
+
+1 problem in use.unknown-dependency. Nothing was run.

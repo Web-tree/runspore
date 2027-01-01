@@ -20,9 +20,109 @@ pub const USE: &str = "use";
 /// What may stand beside it: when a step runs, never what it does.
 const BESIDE: [&str; 2] = ["retry", "priority"];
 
-/// The actions whose workflows are being linked, outermost first: one met again is a
-/// cycle.
-pub(crate) type Stack = Vec<PathBuf>;
+/// Where a check is in what it links.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Stack {
+    /// The actions whose workflows are being linked, outermost first: one met again is a
+    /// cycle.
+    running: Vec<PathBuf>,
+    /// The spore root of the workflow or action the check began with: local spores are
+    /// told apart by their path from there.
+    base: Option<PathBuf>,
+}
+
+impl Stack {
+    pub fn at(folder: &Path) -> Self {
+        Self {
+            running: Vec::new(),
+            base: spore_root(folder),
+        }
+    }
+
+    pub fn with(&self, action: PathBuf) -> Self {
+        let mut deeper = self.clone();
+        deeper.running.push(action);
+        deeper
+    }
+}
+
+/// A spore another one depends on, and what tells it from any other (spec/spore.md L1).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Located {
+    /// Its spore root.
+    pub root: PathBuf,
+    pub source: String,
+    pub name: String,
+    pub version: String,
+}
+
+/// For a spore root, where each of its dependencies is, by the key its manifest has for
+/// it: what an installation found. A dependency with a `path` needs no entry.
+pub type Installed = BTreeMap<PathBuf, BTreeMap<String, Located>>;
+
+/// What a person agreed a spore may do, by kind (spec/spore.md §7).
+pub type Allowed = BTreeMap<String, Vec<String>>;
+
+/// What a dependency's key leads to.
+enum Dependency {
+    Unknown,
+    /// Only `[dev-dependencies]` has it, and what is checked is exported.
+    OnlyDev,
+    Missing,
+    Here(Located),
+}
+
+/// Finds the dependency `key` of the spore in `root`.
+fn dependency(root: &Path, key: &str, machine: &Machine, stack: &Stack) -> Dependency {
+    let text = std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap_or_default();
+    let manifest = crate::manifest::value(&text).unwrap_or_default();
+    let within = |table: &str| manifest.get(table).and_then(|t| t.get(key)).cloned();
+    let written = match (within("dependencies"), within("dev-dependencies")) {
+        (Some(source), _) => source,
+        (None, Some(_)) if machine.exporting => return Dependency::OnlyDev,
+        (None, Some(source)) => source,
+        (None, None) => return Dependency::Unknown,
+    };
+    if let Some(found) = machine.installed.get(root).and_then(|d| d.get(key)) {
+        return Dependency::Here(found.clone());
+    }
+    let Some(path) = written.get("path").and_then(Value::as_str) else {
+        return Dependency::Missing;
+    };
+    let folder = root.join(path);
+    let folder = folder.canonicalize().unwrap_or(folder);
+    let Ok(text) = std::fs::read_to_string(folder.join(MANIFEST_FILE)) else {
+        return Dependency::Missing;
+    };
+    let about = crate::manifest::value(&text).unwrap_or_default();
+    let about = |field: &str| {
+        let text = about.get("spore").and_then(|s| s.get(field)?.as_str());
+        text.unwrap_or_default().to_string()
+    };
+    let base = stack.base.as_deref().unwrap_or(root);
+    Dependency::Here(Located {
+        source: format!("path+{}", from(base, &folder)),
+        name: about("name"),
+        version: about("version"),
+        root: folder,
+    })
+}
+
+/// `to` as a path from the folder `base`, with `/` between its parts: `../images`.
+pub fn from(base: &Path, to: &Path) -> String {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let (base, to) = (real(base), real(to));
+    let shared = base.components().zip(to.components());
+    let shared = shared.take_while(|(a, b)| a == b).count();
+    let up = base.components().skip(shared).map(|_| "..".to_string());
+    let down = to.components().skip(shared);
+    let down = down.map(|c| c.as_os_str().to_string_lossy().into_owned());
+    let parts: Vec<String> = up.chain(down).collect();
+    match parts.is_empty() {
+        true => ".".to_string(),
+        false => parts.join("/"),
+    }
+}
 
 /// A shared action, ready to link.
 #[derive(Debug, Clone)]
@@ -221,13 +321,40 @@ fn link(
         found.push(named("use.not-a-name"));
         return Ok(None);
     };
-    if name.contains('/') {
-        found.push(named("use.missing-spore"));
-        return Ok(None);
-    }
-    let Some(root) = spore else {
+    let Some(mut root) = spore.map(Path::to_path_buf) else {
         found.push(named("use.no-spore-root"));
         return Ok(None);
+    };
+    // `<dependency>/<action>`: the last `/` parts them (spec/spore.md R2).
+    let (mut of, mut exporting) = (Located::default(), machine.exporting);
+    let (dependency_key, name) = match name.rsplit_once('/') {
+        Some((key, export)) => (Some(key), export),
+        None => (None, name),
+    };
+    if let Some(key) = dependency_key {
+        let located = match dependency(&root, key, machine, stack) {
+            Dependency::Here(located) => located,
+            Dependency::Unknown | Dependency::OnlyDev => {
+                let d = named("use.unknown-dependency").arg("dependency", Arg::computed(key));
+                found.push(d);
+                return Ok(None);
+            }
+            Dependency::Missing => {
+                found.push(named("use.missing-spore"));
+                return Ok(None);
+            }
+        };
+        let exports = exported(&located.root, ACTIONS_DIR);
+        if !exports.iter().any(|e| e == name) {
+            found.push(named("use.not-exported"));
+            return Ok(None);
+        }
+        // What a spore gives others may not need what only its own development does.
+        (root, of, exporting) = (located.root.clone(), located, true);
+    }
+    let machine = &Machine {
+        exporting,
+        ..machine.clone()
     };
     let actions = root.join(ACTIONS_DIR);
     let target = actions.join(name);
@@ -244,15 +371,13 @@ fn link(
         found.push(d);
         return Ok(None);
     }
-    crate::action_stays_inside(root, &target)?;
+    crate::action_stays_inside(&root, &target)?;
     let real = target.canonicalize().unwrap_or(target.clone());
-    if stack.contains(&real) {
+    if stack.running.contains(&real) {
         found.push(named("use.cycle"));
         return Ok(None);
     }
-    let mut deeper = stack.clone();
-    deeper.push(real);
-    let checked = action::check_in(&target, machine, &deeper)?;
+    let checked = action::check_in(&target, machine, &stack.with(real))?;
     let Some(mut shared) = checked.shared else {
         // A circle is found at its far end; where it starts is where it is understood.
         let circle = checked
@@ -263,7 +388,8 @@ fn link(
         found.push(match circle {
             true => named("use.cycle"),
             false => {
-                let path = Arg::Code(format!("{ACTIONS_DIR}/{name}"));
+                let folder = stack.base.as_deref().unwrap_or(&root);
+                let path = Arg::Code(from(folder, &target));
                 named("use.broken-action").arg("path", path)
             }
         });
@@ -288,7 +414,7 @@ fn link(
     }
     let (mut workflows, mut workflow_files) = (Map::new(), Vec::new());
     if let Some(built) = shared.workflow.take() {
-        let name = workflow_name(name, "", "", "");
+        let name = workflow_name(name, &of.source, &of.name, &of.version);
         shared.action["workflow"] = json!(name);
         embed(built, &name, &mut workflows, &mut workflow_files);
         // Two levels deeper than by itself: the package, its `workflows`.
@@ -305,8 +431,23 @@ fn link(
         shared,
         workflows,
         workflow_files,
-        name: name.to_string(),
+        // `+` is in no action's name, so a dependency's files never meet an own action's.
+        name: match dependency_key {
+            Some(key) => format!("+{key}/{name}"),
+            None => name.to_string(),
+        },
     }))
+}
+
+/// What the spore in `root` exports of `kind`: `workflows` or `actions`.
+pub fn exported(root: &Path, kind: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap_or_default();
+    let manifest = crate::manifest::value(&text).unwrap_or_default();
+    let names = manifest
+        .get("exports")
+        .and_then(|e| e.get(kind)?.as_array());
+    let names = names.into_iter().flatten().filter_map(Value::as_str);
+    names.map(String::from).collect()
 }
 
 /// The actions a spore has, by folder name.

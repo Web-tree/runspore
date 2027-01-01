@@ -20,6 +20,7 @@ mod dot;
 pub mod edit;
 pub mod fits;
 pub mod link;
+pub mod lock;
 pub mod manifest;
 mod near;
 pub mod report;
@@ -175,6 +176,10 @@ pub struct Machine {
     /// The folder was unpacked from a spore artifact, which holds only the files its
     /// exports name: no folder a path merely passes through, and no local spore.
     pub unpacked: bool,
+    /// What is checked is an export, which may not need a dev-dependency.
+    pub exporting: bool,
+    /// Where installed dependencies are.
+    pub installed: link::Installed,
 }
 
 #[derive(Debug, Clone)]
@@ -195,6 +200,8 @@ impl Machine {
             functions: Some(Vec::new()),
             host: None,
             unpacked: false,
+            exporting: false,
+            installed: link::Installed::new(),
         }
     }
 
@@ -213,6 +220,8 @@ impl Machine {
             functions: None,
             host: None,
             unpacked: false,
+            exporting: false,
+            installed: link::Installed::new(),
         }
     }
 
@@ -224,6 +233,16 @@ impl Machine {
             functions: Some(Vec::new()),
             host: Some(HostCapabilities::of(["command", "native"])),
             unpacked: false,
+            exporting: false,
+            installed: link::Installed::new(),
+        }
+    }
+
+    /// This machine, for an export.
+    pub fn exporting(self) -> Self {
+        Self {
+            exporting: true,
+            ..self
         }
     }
 
@@ -518,7 +537,7 @@ pub struct Checked {
 /// is checked in its root's closure, so it may run the other children, and its package
 /// carries the children it reaches, as the child run's package does.
 pub fn check(folder: &Path, machine: &Machine) -> Result<Checked, BuildError> {
-    check_in(folder, machine, &link::Stack::new())
+    check_in(folder, machine, &link::Stack::at(folder))
 }
 
 /// What the root folder and each of its children link.

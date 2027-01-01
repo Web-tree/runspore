@@ -1,1 +1,4 @@
 format = "runspore.spore/0.1"
+
+[dependencies]
+"@acme/checks" = "1.2"

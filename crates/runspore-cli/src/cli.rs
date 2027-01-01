@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
-use runspore_build::{Applicability, Machine, Report};
+use runspore_build::{lock, Applicability, Machine, Report};
 use runspore_host::needs::{Need, Needs};
 use runspore_host::{
     validate_artifact, ActivityRegistry, Engine, EngineConfig, HeldSlot, HostError, NativeRunner,
@@ -97,6 +97,12 @@ pub struct Cli {
 pub enum Command {
     /// Create the project folder `.spore/` at the repository root.
     Init,
+    /// Resolve the project's dependencies and write its `spore.lock`.
+    Install {
+        /// Fail instead of changing `spore.lock`.
+        #[arg(long)]
+        locked: bool,
+    },
     /// Build a workflow and check it and its actions without touching the database.
     /// Reports every problem at once.
     Validate {
@@ -444,6 +450,7 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
     }
     match &cli.command {
         Command::Init => return project::init(&cwd),
+        Command::Install { locked } => return install(&cwd, *locked),
         Command::Validate {
             workflow,
             short,
@@ -533,6 +540,7 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
     }
     match &cli.command {
         Command::Init
+        | Command::Install { .. }
         | Command::Validate { .. }
         | Command::Explain { .. }
         | Command::Capabilities
@@ -844,9 +852,10 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
     };
     let mut fixes = Fixes::default();
     let (report, package) = match runspore_build::check_manifest(&folder) {
-        None if runspore_build::is_action(&folder) => {
-            (validate_action(&folder, &options, &mut fixes)?, None)
-        }
+        None if runspore_build::is_action(&folder) => (
+            validate_action(&folder, &options, &mut fixes, &machine())?,
+            None,
+        ),
         Some(checked) => {
             let checked = checked.map_err(build_fail)?;
             (
@@ -854,7 +863,7 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
                 None,
             )
         }
-        None => validate_folder(cli, &folder, &options, &mut fixes)?,
+        None => validate_folder(cli, &folder, &options, &mut fixes, &machine())?,
     };
     let Fixes {
         fixed,
@@ -932,11 +941,11 @@ fn validate_folder(
     folder: &Path,
     options: &Check,
     fixes: &mut Fixes,
+    machine: &Machine,
 ) -> Result<(Report, Option<Vec<u8>>), Fail> {
-    let machine = machine();
-    let mut checked = runspore_build::check(folder, &machine).map_err(build_fail)?;
+    let mut checked = runspore_build::check(folder, machine).map_err(build_fail)?;
     if options.fix && fixes.write(&checked.report)? {
-        checked = runspore_build::check(folder, &machine).map_err(build_fail)?;
+        checked = runspore_build::check(folder, machine).map_err(build_fail)?;
     }
     kernel_check(cli, folder, checked)
 }
@@ -955,29 +964,34 @@ fn validate_spore(
             checked = again.map_err(build_fail)?;
         }
     }
+    let exporting = machine().exporting();
     let mut report = checked.report;
     for name in &checked.workflows {
         let within = checked.root.join(runspore_build::WORKFLOWS_DIR).join(name);
-        let (child, _) = validate_folder(cli, &folder.join(&within), options, fixes)?;
+        let (child, _) = validate_folder(cli, &folder.join(&within), options, fixes, &exporting)?;
         report.add_child(&within.display().to_string(), child);
     }
     for name in &checked.actions {
         let actions = runspore_build::manifest::ACTIONS_DIR;
         let within = checked.root.join(actions).join(name);
-        let child = validate_action(&folder.join(&within), options, fixes)?;
+        let child = validate_action(&folder.join(&within), options, fixes, &exporting)?;
         report.add_child(&within.display().to_string(), child);
     }
     Ok(report)
 }
 
 /// Checks an action folder, and the workflow it holds when that is its binding.
-fn validate_action(folder: &Path, options: &Check, fixes: &mut Fixes) -> Result<Report, Fail> {
-    let machine = machine();
-    let mut report = runspore_build::action::check(folder, &machine)
+fn validate_action(
+    folder: &Path,
+    options: &Check,
+    fixes: &mut Fixes,
+    machine: &Machine,
+) -> Result<Report, Fail> {
+    let mut report = runspore_build::action::check(folder, machine)
         .map_err(build_fail)?
         .report;
     if options.fix && fixes.write(&report)? {
-        report = runspore_build::action::check(folder, &machine)
+        report = runspore_build::action::check(folder, machine)
             .map_err(build_fail)?
             .report;
     }
@@ -1225,6 +1239,77 @@ fn build_spore(
             artifact.digest
         ),
     )
+}
+
+/// `install`: resolves the project `cwd` is in and writes its lock when that changes it
+/// (spec/spore.md §4, §7). Only local spores so far: none is fetched.
+fn install(cwd: &Path, locked: bool) -> Result<Output, Fail> {
+    let root = project::spore_root(cwd)?.ok_or_else(|| {
+        Fail::usage(
+            "project.not-found",
+            format!(
+                "no project at or above {}: run `spore init`, or add a {}",
+                cwd.display(),
+                runspore_build::MANIFEST_FILE
+            ),
+        )
+    })?;
+    let path = root.join(lock::LOCK_FILE);
+    let before = lock::Lock::read(&root).map_err(build_fail)?;
+    let manifest = root.join(runspore_build::MANIFEST_FILE).is_file();
+    let resolved = match manifest {
+        true => lock::resolve(&root).map_err(build_fail)?,
+        // A project without a manifest depends on nothing.
+        false => lock::Lock::default(),
+    };
+    // A project that depends on nothing needs no lock; one that has a lock keeps it true.
+    let changed = match &before {
+        Some(before) => before.spores != resolved.spores,
+        None => !resolved.spores.is_empty(),
+    };
+    if changed && locked {
+        return Err(Fail::usage(
+            "install.lock-outdated",
+            format!(
+                "{} does not match the manifests: run `spore install` without --locked, and commit it",
+                path.display()
+            ),
+        ));
+    }
+    if changed {
+        write_whole(&path, resolved.text().as_bytes())
+            .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", path.display())))?;
+    }
+    let spores: Vec<Value> = (resolved.spores.iter())
+        .map(|s| json!({"name": s.name, "version": s.version, "source": s.source}))
+        .collect();
+    let count = match spores.len() {
+        1 => "1 spore".to_string(),
+        n => format!("{n} spores"),
+    };
+    let text = match changed {
+        true => format!("locked {count} in {}", path.display()),
+        false => format!("{count}, nothing changed"),
+    };
+    done(
+        json!({"lock": path, "changed": changed, "spores": spores}),
+        text,
+    )
+}
+
+/// Replaces the file at `path`, whole or not at all: the bytes go to a new file beside
+/// it, which then takes its name.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let beside = path.with_file_name(format!(".{name}.{}", std::process::id()));
+    let written = std::fs::File::create(&beside)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&beside, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
 }
 
 /// `<folder><suffix>` next to the folder: a sibling, never inside it.

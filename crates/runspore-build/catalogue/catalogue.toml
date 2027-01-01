@@ -2036,8 +2036,8 @@ example = "use.unknown-action"
 code = "use.missing-spore"
 severity = "problem"
 title = '''Spore that is not here'''
-message = '''{name} is an action of another spore, and that spore is not here.'''
-fix = '''copy the action into actions/ of this spore, and name it without a "/".'''
+message = '''{name} is an action of a spore that is not installed.'''
+fix = '''run   spore install   or give the dependency the path of a folder that holds its spore.toml.'''
 args = { name = "input" }
 example = "use.missing-spore"
 
@@ -2132,3 +2132,22 @@ message = '''{name} brings a workflow named {brought}, and workflows/ has a fold
 fix = '''rename the folder in workflows/, and its graph.'''
 args = { name = "input", brought = "computed" }
 example = "use.name-clash"
+
+[[code]]
+code = "use.unknown-dependency"
+severity = "problem"
+title = '''Unknown dependency'''
+message = '''{name} is an action of {dependency}, which is not a dependency of this spore.'''
+fix = '''add it to [dependencies] of spore.toml, or correct the name before the last "/". One in [dev-dependencies] serves only what is not exported.'''
+why = '''each spore names what it needs itself, so that it works the same wherever it is used.'''
+args = { name = "input", dependency = "computed" }
+example = "use.unknown-dependency"
+
+[[code]]
+code = "use.not-exported"
+severity = "problem"
+title = '''Action that is not exported'''
+message = '''The spore that {name} names does not export that action.'''
+fix = '''use an action it exports, or add this one to "actions" under [exports] of its spore.toml.'''
+args = { name = "input" }
+example = "use.not-exported"
