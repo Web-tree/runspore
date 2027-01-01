@@ -49,6 +49,30 @@ pub(crate) struct Links {
     pub broken: Vec<String>,
 }
 
+impl Links {
+    /// Refuses an action whose workflow would take the name of one of `children`, the
+    /// folders in the root's `workflows/`: a package has one workflow by each name.
+    pub fn keep_clear_of(&mut self, children: &[String]) {
+        let taken = |linked: &Linked| {
+            let mut names = linked.workflows.keys();
+            names.find(|name| children.contains(name)).cloned()
+        };
+        let clashes: Vec<(String, String)> = (self.actions.iter())
+            .filter_map(|(id, linked)| Some((id.clone(), taken(linked)?)))
+            .collect();
+        for (id, workflow) in clashes {
+            self.actions.remove(&id);
+            let at = pointer(&pointer("/actions", &id), USE);
+            self.found.push(
+                Diagnostic::new("use.name-clash", At::value(&at))
+                    .arg("name", Arg::Input(at.clone()))
+                    .arg("brought", Arg::computed(workflow)),
+            );
+            self.broken.push(id);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Linked {
     pub shared: Shared,
@@ -252,7 +276,7 @@ fn link(
             .values()
             .any(|w| runspore_schema::nesting(w) > room)
         {
-            found.push(named("use.workflow-too-deep"));
+            found.push(named("use.too-deep"));
             return Ok(None);
         }
     }

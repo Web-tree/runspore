@@ -1,0 +1,5 @@
+digraph "use.name-clash" {
+  dialect="runspore/0.2"; start=step;
+  step -> own -> done;
+  done [kind=complete];
+}

@@ -205,14 +205,15 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`use.cycle`](use.cycle.md) | problem | Shared actions in a circle |
 | [`use.file-clash`](use.file-clash.md) | problem | Two files at one place |
 | [`use.missing-spore`](use.missing-spore.md) | problem | Spore that is not here |
+| [`use.name-clash`](use.name-clash.md) | problem | Two workflows with one name |
 | [`use.no-spore-root`](use.no-spore-root.md) | problem | Workflow outside a spore |
 | [`use.not-a-name`](use.not-a-name.md) | problem | Shared action without a name |
 | [`use.other-key`](use.other-key.md) | problem | Key beside "use" |
 | [`use.schema-too-deep`](use.schema-too-deep.md) | problem | Schema too deep for this step |
 | [`use.schema-wider`](use.schema-wider.md) | problem | Schema wider than the action's |
+| [`use.too-deep`](use.too-deep.md) | problem | Shared action too deep for its place |
 | [`use.unknown-action`](use.unknown-action.md) | problem | Unknown shared action |
 | [`use.workflow-member`](use.workflow-member.md) | problem | Key that a workflow does not take |
-| [`use.workflow-too-deep`](use.workflow-too-deep.md) | problem | Workflow too deep to be used |
 | [`workflow.bad-outcome`](workflow.bad-outcome.md) | problem | Workflow outcome that is not an outcome name |
 | [`workflow.child-name-mismatch`](workflow.child-name-mismatch.md) | problem | Child workflow named other than its folder |
 | [`workflow.cycle`](workflow.cycle.md) | problem | Workflow that runs itself |

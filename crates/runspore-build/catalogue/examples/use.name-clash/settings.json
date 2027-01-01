@@ -1,0 +1,8 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {
+    "step": {"use": "measure"},
+    "own": {"kind": "workflow", "workflow": "measure.709e80c88487a241", "effect": "pure"}
+  },
+  "nodes": {"step": {"action": "step"}, "own": {"action": "own"}}
+}

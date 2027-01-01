@@ -506,7 +506,9 @@ fn links_of(
         let settings = std::fs::read_to_string(folder.join(SETTINGS_FILE)).unwrap_or_default();
         // Settings that are not JSON link nothing; the folder's own check says so.
         let value: Value = serde_json::from_str(&settings).unwrap_or_default();
-        links.insert(def, link::links(&folder, &value, machine, stack)?);
+        let mut own = link::links(&folder, &value, machine, stack)?;
+        own.keep_clear_of(&closure::children(root));
+        links.insert(def, own);
     }
     Ok(links)
 }

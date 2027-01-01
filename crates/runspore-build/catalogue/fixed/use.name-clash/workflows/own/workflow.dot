@@ -1,4 +1,4 @@
-digraph "use.workflow-too-deep" {
+digraph "own" {
   dialect="runspore/0.2"; start=step;
   step -> done;
   done [kind=complete];

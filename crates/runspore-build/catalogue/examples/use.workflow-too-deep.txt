@@ -1,9 +1,0 @@
-── Workflow too deep to be used ── use.workflow-too-deep/settings.json:3  use.workflow-too-deep
-"measure" runs a workflow that nests too deep to be part of another.
-
-  3 │   "actions": {"step": {"use": "measure"}},
-    │                               ^^^^^^^^^
-
-To fix: make what nests in that workflow flatter, most likely a schema; inside another it has two levels less than by itself.
-
-1 problem in use.workflow-too-deep. Nothing was run.

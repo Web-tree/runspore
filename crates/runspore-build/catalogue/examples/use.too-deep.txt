@@ -1,0 +1,9 @@
+── Shared action too deep for its place ── use.too-deep/settings.json:3  use.too-deep
+The shared action "measure", or the workflow it runs, nests too deep to be part of this one.
+
+  3 │   "actions": {"step": {"use": "measure"}},
+    │                               ^^^^^^^^^
+
+To fix: make what nests in it flatter, most likely a schema or a mapping; inside another workflow it has fewer levels than by itself.
+
+1 problem in use.too-deep. Nothing was run.

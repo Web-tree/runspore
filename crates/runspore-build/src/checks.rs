@@ -776,10 +776,15 @@ impl<'a> Checks<'a> {
             // written here, and the outcomes this workflow's dialect keeps for itself. Its
             // files join this workflow's.
             self.durations(&here);
-            if !is_workflow_action(&raw) {
-                let outcomes: Vec<Value> =
-                    linked.shared.outcomes.iter().map(|o| json!(o)).collect();
-                self.outcome_list(&ACTION_OUTCOMES, &pointer(&here, "outcomes"), &outcomes);
+            let outcomes: Vec<Value> = linked.shared.outcomes.iter().map(|o| json!(o)).collect();
+            self.outcome_list(&ACTION_OUTCOMES, &pointer(&here, "outcomes"), &outcomes);
+            // Its place in the package: the package, `actions`, the action.
+            let level = 2 + self.depth() + runspore_schema::nesting(&linked.shared.action);
+            if level > runspore_types::canonical::MAX_DEPTH {
+                let at = pointer(&here, USE);
+                self.push(
+                    Diagnostic::new("use.too-deep", At::value(&at)).arg("name", Arg::Input(at)),
+                );
             }
             let mut files = self.files.borrow_mut();
             for file in linked.entries(id) {

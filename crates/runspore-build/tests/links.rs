@@ -516,3 +516,24 @@ fn the_kernel_takes_every_package_a_build_with_links_gives() {
     }
     assert!(built > 100, "{built} built");
 }
+
+#[test]
+fn what_a_command_maps_is_measured_where_it_lands() {
+    let spore = Spore::new("mapping");
+    for depth in 24..30 {
+        let mut nested = json!([]);
+        for _ in 1..depth {
+            nested = json!([nested]);
+        }
+        let result = json!({"outcome": {"$literal": "ok"}, "output": {"$literal": nested}});
+        let binding =
+            json!({"kind": "command", "argv": ["true"], "output": "json", "result": result});
+        spore.action("lint", json!({"effect": "pure"}), binding);
+        spore.workflow("workflows/w", json!({"use": "lint"}));
+        let checked = spore.check("workflows/w");
+        match checked.built {
+            Some(built) => drop(built.seal().unwrap()),
+            None => assert!(!checked.report.codes().is_empty()),
+        }
+    }
+}

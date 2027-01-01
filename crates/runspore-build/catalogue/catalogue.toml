@@ -2107,13 +2107,13 @@ args = { name = "input", outcome = "computed" }
 example = "use.schema-too-deep"
 
 [[code]]
-code = "use.workflow-too-deep"
+code = "use.too-deep"
 severity = "problem"
-title = '''Workflow too deep to be used'''
-message = '''{name} runs a workflow that nests too deep to be part of another.'''
-fix = '''make what nests in that workflow flatter, most likely a schema; inside another it has two levels less than by itself.'''
+title = '''Shared action too deep for its place'''
+message = '''The shared action {name}, or the workflow it runs, nests too deep to be part of this one.'''
+fix = '''make what nests in it flatter, most likely a schema or a mapping; inside another workflow it has fewer levels than by itself.'''
 args = { name = "input" }
-example = "use.workflow-too-deep"
+example = "use.too-deep"
 
 [[code]]
 code = "file.linked-folder"
@@ -2123,3 +2123,12 @@ message = '''{path} is in .linked/, where spore puts the files of shared actions
 fix = '''move the file to another folder.'''
 args = { path = "input" }
 example = "file.linked-folder"
+
+[[code]]
+code = "use.name-clash"
+severity = "problem"
+title = '''Two workflows with one name'''
+message = '''{name} brings a workflow named {brought}, and workflows/ has a folder of that name.'''
+fix = '''rename the folder in workflows/, and its graph.'''
+args = { name = "input", brought = "computed" }
+example = "use.name-clash"

@@ -367,7 +367,8 @@ actions). Neither the kernel nor a run ever looks it up.
 | No such action; a workflow in no spore; an action of another spore, which needs #249 | `use.unknown-action`, `use.no-spore-root`, `use.missing-spore` |
 | An action with problems of its own; actions that run each other in a circle | `use.broken-action`, `use.cycle` |
 | A step's schema that does not fit the signature's; a signature's schema too deep for the step's place in the package | `use.schema-wider`, `use.schema-too-deep` |
-| A linked workflow that nests too deep inside another package | `use.workflow-too-deep` |
+| A shared action, or its workflow, that nests too deep for its place in the package | `use.too-deep` |
+| A linked workflow named as a folder of `workflows/` | `use.name-clash` |
 | A file of the folder itself under `.linked/` | `file.linked-folder` |
 | A step's instructions at the path of one of the action's assets, or where one needs a folder | `use.file-clash` |
 
