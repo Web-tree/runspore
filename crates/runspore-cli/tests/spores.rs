@@ -515,8 +515,16 @@ fn a_spore_that_uses_another_is_built_and_inspected_without_it() {
         &action(r#"{"kind": "command", "argv": ["sh"], "assets": ["all.txt"]}"#),
     );
     write("rules/actions/lint/all.txt", "none");
+    // An action of its own beside them: only what it does is this spore's to ask for.
+    let manifest = manifest.replace("[\"day\"]", "[\"day\", \"own\"]");
+    write("spore.toml", &manifest);
+    write(
+        "actions/own/action.json",
+        &action(r#"{"kind": "command", "argv": ["git"]}"#),
+    );
     let out = dir.run(&["--json", "build", "images", "-o", "out.wasm"]);
     assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(out.json()["allows"], json!({"programs": ["git"]}));
 
     let seen = dir.run(&["--json", "inspect", "out.wasm"]);
     assert_eq!(seen.code(), Some(0), "{}{}", seen.stdout, seen.stderr);
@@ -531,6 +539,7 @@ fn a_spore_that_uses_another_is_built_and_inspected_without_it() {
             "actions/day/action.json",
             "actions/day/settings.json",
             "actions/day/workflow.dot",
+            "actions/own/action.json",
             "spore.toml",
             "workflows/thumbnails/settings.json",
             "workflows/thumbnails/workflow.dot",

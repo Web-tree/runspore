@@ -3,6 +3,7 @@
 //! `spec/cli.md`.
 
 mod cli;
+mod install;
 mod project;
 mod status;
 mod view;

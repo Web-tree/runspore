@@ -3,10 +3,11 @@
 **Status: specified on 2027-01-01.** Built so far: `spore validate` checks the author
 manifest (§1, §2) and the workflows and actions it exports, every command finds the
 spore and the project it is in ([cli.md](cli.md), Project folder), `spore build` makes a
-spore artifact (§5), a workflow links shared actions of its own spore and of local
-spores (§2), and `spore install` resolves those into `spore.lock` (§3, §4). Everything
-that needs a registry waits for its ticket: installing (#250), what a run records
-(#251), publishing (#253) and the official registry (#260).
+spore artifact (§5), a workflow links shared actions of its own spore, of local spores
+and of installed ones (§2), and `spore install` resolves, installs and locks what a
+project needs, asking first (§3, §4, §7). Left: `add`, `remove`, `update` and
+`cache clean` (§7), trying a workflow (§8), what a run records (#251), publishing (#253)
+and the official registry (#260).
 
 A **spore** is a versioned unit that provides workflows, actions, or both. This file
 says what an author writes (§1, §2), how versions are chosen (§3), what resolution
@@ -329,7 +330,7 @@ never uploads, pushes or merges.
 | --- | --- |
 | `spore add <spore>[@<requirement>] [--registry <alias>] [--as <alias>]` | Writes the dependency to `spore.toml`, creating the file when missing, then installs. Without a requirement, `^` of the newest version |
 | `spore remove <dependency>` | Takes it out and resolves again |
-| `spore install [--locked]` | Installs what the lock holds, resolving only what it lacks. With `--locked`, a lock that would change is `install.lock-outdated`. So far it resolves local spores only; a dependency without a `path` is `resolve.needs-registry` (#250) |
+| `spore install [--locked]` | Installs what the lock holds, resolving only what it lacks. With `--locked`, a lock that would change is `install.lock-outdated`. `--yes` agrees to what the spores want to do |
 | `spore update [<dependency>]` | Moves one dependency, or all, to the newest versions their requirements admit |
 | `spore cache clean` | Empties the spore cache |
 
@@ -366,8 +367,16 @@ Rules:
   completes it.
 - **I4.** Two installations at once are safe: the cache is addressed by digest, and the
   project's files are written under a file lock.
-- **I5.** `validate`, `build`, `start` and `run` never download. A dependency that is
-  not in the cache is `install.missing`, which names `spore install`.
+- **I5.** `validate`, `build`, `start` and `run` never download. An action of a spore that
+  is not in the cache is `use.missing-spore`, and a workflow of one `install.missing`;
+  both name `spore install`.
+- **I6.** Registries are read with `git`, and artifacts downloaded with `curl`, which must
+  be on the `PATH` (`install.no-git`, `install.no-curl`). Git asks nobody for a password,
+  runs no hook and checks links out as files. curl reads no `.curlrc`, follows at most 5
+  redirects, and only to `https`. Plain `http` is taken only from this computer.
+- **I7.** One installation at a time works on a cache.
+- **I8.** An artifact's own manifest says what it needs. An index entry that says
+  otherwise is refused, since versions were chosen by it.
 
 **What a spore may do** is the union over its exported actions and workflows and
 everything of the spore they use:
@@ -378,7 +387,11 @@ everything of the spore they use:
 | `sockets`, `folders`, `writeFolders` | What its step runners are granted |
 | `actors` | The labels of its `external` actions |
 
-Each spore is asked about by itself, dependencies included. A spore whose actions only
+Each spore is asked about by itself, dependencies included: a spore's list leaves out
+what the actions of other spores do. Names in it are shown with control characters
+escaped, since whoever published the spore chose them. All of it is known before the
+first question. What was agreed to for a spore holds for every version of it from that
+registry. A spore whose actions only
 compute has an empty list, and nothing is asked. A yes is written to the lock as
 `allows`. `--yes` answers yes. Without a terminal and without `--yes`, a list the lock
 does not already allow is `install.needs-consent`, and nothing changes. A consent is
@@ -388,6 +401,7 @@ not a sandbox: a program a person allows can do what that person can.
 
 ```text
 $SPORE_HOME/cache/spores/sha256/<hex>.wasm     # the spore cache
+$SPORE_HOME/cache/unpacked/sha256/<hex>/       # its files, for a build to link
 $SPORE_HOME/cache/registries/<key>/            # a clone of each registry used
 $SPORE_HOME/cache/staging/<random>/            # removed when the command ends
 ```
@@ -403,13 +417,13 @@ Everything under `cache/` may be deleted at any time. Nothing removes it on its 
 
 | What happens | Code | Cache afterwards |
 | --- | --- | --- |
-| A registry cannot be read | `install.registry-unreachable` | As it was |
+| A registry cannot be read, or an entry in it is wrong | `install.registry-unreachable`, `registry.invalid` | As it was |
 | No such spore in the named registry | `resolve.not-found`; it never names another registry as the fix | As it was |
-| No version meets the requirements | `resolve.conflict` | As it was |
+| No version meets the requirements, or none is found in 100,000 tries | `resolve.conflict`, `resolve.too-hard` | As it was |
 | An artifact cannot be fetched | `install.fetch-failed` | As it was |
 | Size or digest differs from the entry or the lock | `install.digest-mismatch` | As it was |
 | The artifact does not load, or is not what the entry says | `install.invalid-spore` | As it was |
-| The person says no | `install.refused` | As it was |
+| The person says no, or nobody is there to ask | `install.refused`, `install.needs-consent` | As it was |
 | The disk is full while staging | `install.disk-full` | As it was |
 | The disk is full in step 5 or 6 | `install.disk-full` | Some verified artifacts more |
 | Interrupted by a signal | exit 130. Once step 6 has begun to rename, it finishes first | As it was, or some verified artifacts more |

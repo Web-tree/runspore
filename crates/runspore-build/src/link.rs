@@ -2,7 +2,7 @@
 //! with `use` is put into the package as if it had been written there, and its files are
 //! sealed with the workflow's own, so neither the kernel nor a run ever looks one up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use runspore_types::artifact::{EntryKind, LINKED};
@@ -83,7 +83,10 @@ fn dependency(root: &Path, key: &str, machine: &Machine, stack: &Stack) -> Depen
         (None, Some(source)) => source,
         (None, None) => return Dependency::Unknown,
     };
-    if let Some(found) = machine.installed.get(root).and_then(|d| d.get(key)) {
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let installed = machine.installed.get(root);
+    let installed = installed.or_else(|| machine.installed.get(&real));
+    if let Some(found) = installed.and_then(|d| d.get(key)) {
         return Dependency::Here(found.clone());
     }
     let Some(path) = written.get("path").and_then(Value::as_str) else {
@@ -156,6 +159,16 @@ pub struct Shared {
     pub workflow: Option<Built>,
 }
 
+/// The actions of a package that are another spore's: the workflow of the package's
+/// `workflows` each is in, `None` for the package's own, and its ID there.
+pub type Foreign = BTreeSet<(Option<String>, String)>;
+
+/// `foreign` of a workflow, for a package that carries it as `name`.
+pub(crate) fn inside(name: &str, foreign: Foreign) -> Foreign {
+    let own = |(at, id): (Option<String>, String)| (at.or_else(|| Some(name.to_string())), id);
+    foreign.into_iter().map(own).collect()
+}
+
 /// What a workflow folder links.
 #[derive(Debug, Default)]
 pub(crate) struct Links {
@@ -168,6 +181,12 @@ pub(crate) struct Links {
 }
 
 impl Links {
+    /// The folder's own actions that are another spore's.
+    pub fn foreign(&self) -> Foreign {
+        let linked = self.actions.iter().filter(|(_, linked)| linked.of_another);
+        linked.map(|(id, _)| (None, id.clone())).collect()
+    }
+
     /// Refuses an action whose workflow would take the name of one of `children`, the
     /// folders in the root's `workflows/`: a package has one workflow by each name.
     pub fn keep_clear_of(&mut self, children: &[String]) {
@@ -213,6 +232,10 @@ pub(crate) struct Linked {
     /// The workflows it adds to the package, by name, and their files by entry path.
     pub workflows: Map<String, Value>,
     pub workflow_files: Vec<File>,
+    /// Which actions of those workflows are another spore's.
+    pub foreign: Foreign,
+    /// Whether the action itself is.
+    of_another: bool,
     /// The name it is used by, which its files are sealed under.
     name: String,
 }
@@ -428,10 +451,17 @@ fn link(
         shared.action[key] = value.clone();
     }
     let (mut workflows, mut workflow_files) = (Map::new(), Vec::new());
-    if let Some(built) = shared.workflow.take() {
+    let mut foreign = Foreign::new();
+    if let Some(mut built) = shared.workflow.take() {
+        foreign = std::mem::take(&mut built.foreign);
         let name = workflow_name(name, &of.source, &of.name, &of.version);
         shared.action["workflow"] = json!(name);
         embed(built, &name, &mut workflows, &mut workflow_files);
+        let carried = |(at, id): (Option<String>, String)| match at {
+            Some(own) => (Some(nested_name(&name, &own)), id),
+            None => (Some(name.clone()), id),
+        };
+        foreign = foreign.into_iter().map(carried).collect();
         // Two levels deeper than by itself: the package, its `workflows`.
         let room = crate::canonical::MAX_DEPTH - runspore_schema::ENTRY_DEPTH;
         if workflows
@@ -445,11 +475,20 @@ fn link(
     if dependency_key.is_some() {
         let files = shared.files.iter_mut().chain(&mut workflow_files);
         files.for_each(|file| file.foreign = true);
+        // All that a dependency's action runs is that spore's to answer for, or its own
+        // dependencies'.
+        for (name, package) in &workflows {
+            let ids = package.get("actions").and_then(Value::as_object);
+            let ids = ids.into_iter().flat_map(Map::keys);
+            foreign.extend(ids.map(|id| (Some(name.clone()), id.clone())));
+        }
     }
     Ok(Some(Linked {
         shared,
         workflows,
         workflow_files,
+        foreign,
+        of_another: dependency_key.is_some(),
         // `+` is in no action's name, so a dependency's files never meet an own action's.
         name: match dependency_key {
             Some(key) => format!("+{key}/{name}"),

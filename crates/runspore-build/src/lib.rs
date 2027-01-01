@@ -23,6 +23,7 @@ pub mod link;
 pub mod lock;
 pub mod manifest;
 mod near;
+pub mod registry;
 pub mod report;
 pub mod runner;
 pub mod settings;
@@ -285,6 +286,8 @@ pub struct Built {
     pub files: Vec<File>,
     /// The dialect `workflow.dot` was written in, recorded in the artifact.
     pub dialect: Dialect,
+    /// The actions that are another spore's.
+    pub foreign: link::Foreign,
     folder: PathBuf,
 }
 
@@ -582,6 +585,7 @@ pub(crate) fn check_in(
     let mut drafts = Map::new();
     let mut files: BTreeMap<(String, Option<Owner>), File> = BTreeMap::new();
     let mut every_child_built = true;
+    let mut foreign = link::Foreign::new();
     for name in closure.children.keys() {
         let child_folder = closure::child_folder(folder, name);
         let own = &links[&Some(name.clone())];
@@ -597,6 +601,7 @@ pub(crate) fn check_in(
         }
         match child.built {
             Some(built) => {
+                foreign.extend(link::inside(name, built.foreign));
                 packages.insert(name.clone(), built.package);
                 // The child's files, under its folder, each with the child's own owner:
                 // a child run takes the files of its own steps and actions from there.
@@ -612,6 +617,7 @@ pub(crate) fn check_in(
     }
     // The workflows linked actions run join the children, whichever folder links them.
     for linked in links.values().flat_map(|l| l.actions.values()) {
+        foreign.extend(linked.foreign.iter().cloned());
         link::join(&mut packages, linked)?;
         link::join(&mut drafts, linked)?;
         for file in &linked.workflow_files {
@@ -628,6 +634,7 @@ pub(crate) fn check_in(
         }
         if let Some(built) = &mut root.built {
             built.package["workflows"] = Value::Object(packages);
+            built.foreign.extend(foreign);
             // A file the root names itself is its entry already.
             let own: BTreeSet<String> = built
                 .files
@@ -836,6 +843,7 @@ fn check_folder(
             package,
             files: std::mem::take(&mut files).into_values().collect(),
             dialect,
+            foreign: links.foreign(),
             folder: folder.to_path_buf(),
         }
     });

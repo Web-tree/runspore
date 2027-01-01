@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use runspore_build::link::Located;
-use runspore_build::{lock, Applicability, Machine, Report};
+use runspore_build::{Applicability, Machine, Report};
 use runspore_host::needs::{Need, Needs};
 use runspore_host::{
     validate_artifact, ActivityRegistry, Engine, EngineConfig, HeldSlot, HostError, NativeRunner,
@@ -29,6 +29,7 @@ use runspore_wasmtime::{load_artifact, ArtifactReader, WasmtimeReducer};
 use serde_json::{json, Value};
 use tokio::signal::unix::{signal, Signal, SignalKind};
 
+use crate::install;
 use crate::status::{self, Shown};
 use crate::view::{Row, Tree};
 use crate::{project, view};
@@ -99,11 +100,14 @@ pub struct Cli {
 pub enum Command {
     /// Create the project folder `.spore/` at the repository root.
     Init,
-    /// Resolve the project's dependencies and write its `spore.lock`.
+    /// Install the spores the project depends on and write its `spore.lock`.
     Install {
         /// Fail instead of changing `spore.lock`.
         #[arg(long)]
         locked: bool,
+        /// Agree to what the spores want to do without being asked.
+        #[arg(long, short)]
+        yes: bool,
     },
     /// Build a workflow and check it and its actions without touching the database.
     /// Reports every problem at once.
@@ -452,7 +456,14 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
     }
     match &cli.command {
         Command::Init => return project::init(&cwd),
-        Command::Install { locked } => return install(&cwd, *locked),
+        Command::Install { locked, yes } => {
+            let options = install::Options {
+                locked: *locked,
+                yes: *yes,
+                json: cli.json,
+            };
+            return install::install(&cwd, &options);
+        }
         Command::Validate {
             workflow,
             short,
@@ -465,7 +476,7 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
                 fix: *fix,
             };
             let named = project::workflow(workflow, &cwd)?;
-            return validate(cli, &named.path, options, &machine_for(named.exported));
+            return validate(cli, &named.path, options, &machine_for(&named, &cwd)?);
         }
         Command::Explain { code } => return explain(code.as_deref()),
         Command::Capabilities => return capabilities(),
@@ -749,12 +760,23 @@ fn machine() -> Machine {
     Machine::here().offering(registry().capabilities())
 }
 
-/// [`machine`], for a workflow of the current spore or one another spore exports.
-fn machine_for(exported: bool) -> Machine {
-    match exported {
-        true => machine().exporting(),
-        false => machine(),
-    }
+/// [`machine`], with the spores that the project `folder` is in has installed.
+fn machine_in(folder: &Path) -> Result<Machine, Fail> {
+    let mut machine = machine();
+    // A workflow's own folder, or an artifact's, is where it is looked for from.
+    let from = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+    machine.installed = install::installed(&from)?;
+    Ok(machine)
+}
+
+/// [`machine_in`], for a workflow of the current spore or one another spore exports.
+///
+/// What another spore exports is used by the project `cwd` is in, which has the lock.
+fn machine_for(named: &project::Named, cwd: &Path) -> Result<Machine, Fail> {
+    Ok(match named.exported {
+        true => machine_in(cwd)?.exporting(),
+        false => machine_in(&named.path)?,
+    })
 }
 
 fn completions(shell: clap_complete::Shell) -> Result<Output, Fail> {
@@ -830,7 +852,8 @@ fn workflows(cwd: &Path) -> Result<Output, Fail> {
 /// `inputSchema`, read from its file when `settings.json` names one. Null when the
 /// workflow has none or does not build; `validate` reports what is wrong with it.
 fn input_schema(folder: &Path) -> Value {
-    Source::folder(folder, &machine())
+    machine_in(folder)
+        .and_then(|machine| Source::folder(folder, &machine))
         .ok()
         .and_then(|source| source.input_schema())
         .unwrap_or(Value::Null)
@@ -975,7 +998,7 @@ fn validate_spore(
             checked = again.map_err(build_fail)?;
         }
     }
-    let exporting = machine().exporting();
+    let exporting = machine_in(folder)?.exporting();
     let mut report = checked.report;
     for name in &checked.workflows {
         let within = checked.root.join(runspore_build::WORKFLOWS_DIR).join(name);
@@ -1144,7 +1167,7 @@ fn build(
     if runspore_build::manifest_in(&folder).is_some() {
         return build_spore(cli, &folder, output, composed, strict);
     }
-    let source = Source::folder(&folder, &machine())?;
+    let source = Source::folder(&folder, &machine_in(&folder)?)?;
     if let Some(report) = &source.report {
         if strict && report.warnings() > 0 {
             return Err(Fail::rejected(report));
@@ -1211,7 +1234,8 @@ fn build_spore(
             "--composed is for one workflow, which one host loads: build the workflow's folder",
         ));
     }
-    let checked = runspore_build::spore::check_spore(folder, &machine())
+    let machine = machine_in(folder)?;
+    let checked = runspore_build::spore::check_spore(folder, &machine)
         .expect("the folder has a manifest")
         .map_err(build_fail)?;
     let spore = match checked.spore {
@@ -1227,7 +1251,7 @@ fn build_spore(
     // What is written is what an installation will read: it is opened as one does, and
     // must say the same of itself and hold exports that run.
     let artifact = runspore_wasmtime::load_spore(&sealed.bytes)?;
-    let found = runspore_build::spore::dependencies(folder, &machine());
+    let found = runspore_build::spore::dependencies(folder, &machine);
     let opened = Opened::new(&artifact, &target, found)?;
     if opened.spore.allows != spore.allows || opened.spore.signatures != spore.signatures {
         return Err(Fail::internal(
@@ -1253,65 +1277,9 @@ fn build_spore(
     )
 }
 
-/// `install`: resolves the project `cwd` is in and writes its lock when that changes it
-/// (spec/spore.md §4, §7). Only local spores so far: none is fetched.
-fn install(cwd: &Path, locked: bool) -> Result<Output, Fail> {
-    let root = project::spore_root(cwd)?.ok_or_else(|| {
-        Fail::usage(
-            "project.not-found",
-            format!(
-                "no project at or above {}: run `spore init`, or add a {}",
-                cwd.display(),
-                runspore_build::MANIFEST_FILE
-            ),
-        )
-    })?;
-    let path = root.join(lock::LOCK_FILE);
-    let before = lock::Lock::read(&root).map_err(build_fail)?;
-    let manifest = root.join(runspore_build::MANIFEST_FILE).is_file();
-    let resolved = match manifest {
-        true => lock::resolve(&root).map_err(build_fail)?,
-        // A project without a manifest depends on nothing.
-        false => lock::Lock::default(),
-    };
-    // A project that depends on nothing needs no lock; one that has a lock keeps it true.
-    let changed = match &before {
-        Some(before) => before.spores != resolved.spores,
-        None => !resolved.spores.is_empty(),
-    };
-    if changed && locked {
-        return Err(Fail::usage(
-            "install.lock-outdated",
-            format!(
-                "{} does not match the manifests: run `spore install` without --locked, and commit it",
-                path.display()
-            ),
-        ));
-    }
-    if changed {
-        write_whole(&path, resolved.text().as_bytes())
-            .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", path.display())))?;
-    }
-    let spores: Vec<Value> = (resolved.spores.iter())
-        .map(|s| json!({"name": s.name, "version": s.version, "source": s.source}))
-        .collect();
-    let count = match spores.len() {
-        1 => "1 spore".to_string(),
-        n => format!("{n} spores"),
-    };
-    let text = match changed {
-        true => format!("locked {count} in {}", path.display()),
-        false => format!("{count}, nothing changed"),
-    };
-    done(
-        json!({"lock": path, "changed": changed, "spores": spores}),
-        text,
-    )
-}
-
 /// Replaces the file at `path`, whole or not at all: the bytes go to a new file beside
 /// it, which then takes its name.
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let beside = path.with_file_name(format!(".{name}.{}", std::process::id()));
@@ -1724,7 +1692,7 @@ struct StartRequest {
 impl StartRequest {
     fn read(command: &'static str, args: &StartArgs, cwd: &Path) -> Result<Self, Fail> {
         let named = project::workflow(&args.workflow, cwd)?;
-        let source = Source::read(&named.path, &machine_for(named.exported))?;
+        let source = Source::read(&named.path, &machine_for(&named, cwd)?)?;
         let input = match (&args.input, &args.input_file) {
             (Some(text), _) => parse_json("--input", text)?,
             (None, Some(path)) => {
@@ -2553,7 +2521,7 @@ fn disposition(d: &Disposition) -> &'static str {
     }
 }
 
-fn build_fail(e: runspore_build::BuildError) -> Fail {
+pub fn build_fail(e: runspore_build::BuildError) -> Fail {
     Fail::usage(e.code, e.to_string())
 }
 

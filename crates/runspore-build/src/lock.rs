@@ -4,10 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use semver::{Version, VersionReq};
 use serde::Deserialize;
 
 use crate::link::{self, Allowed};
-use crate::manifest::{self, Dependency, Manifest, MANIFEST_FILE};
+use crate::manifest::{self, Dependency, Manifest, Source, MANIFEST_FILE};
+use crate::registry::{Chosen, Entry, Needs, Wanted};
+use crate::spore::OFFICIAL_REGISTRY;
 use crate::BuildError;
 
 pub const LOCK_FILE: &str = "spore.lock";
@@ -123,49 +126,229 @@ impl Lock {
     }
 }
 
-/// A spore of the graph, by its spore root.
-#[derive(Debug)]
-struct Node {
+/// A local spore of the graph, or the project itself.
+#[derive(Debug, Clone)]
+pub struct Local {
     locked: Locked,
     /// The spore roots its dependencies lead to.
     leads: BTreeSet<PathBuf>,
+    /// What it needs from a registry, by the key it has for each.
+    pub needs: BTreeMap<String, Wanted>,
 }
 
-/// Resolves the project whose spore root is `root`: each local spore its manifest leads
-/// to, by any number of steps. A dependency from a registry is refused here.
-pub fn resolve(root: &Path) -> Result<Lock, BuildError> {
+/// The project and every local spore it leads to, by spore root.
+#[derive(Debug, Clone)]
+pub struct Locals {
+    pub root: PathBuf,
+    pub spores: BTreeMap<PathBuf, Local>,
+}
+
+/// Finds the local spores of the project whose spore root is `root`: each one its
+/// manifest leads to, by any number of steps.
+pub fn locals(root: &Path) -> Result<Locals, BuildError> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let mut nodes: BTreeMap<PathBuf, Node> = BTreeMap::new();
-    visit(&root, &root, &mut vec![root.clone()], &mut nodes)?;
-    nodes.remove(&root);
-    let named = |node: &Node| match &node.locked.version {
-        Some(version) => format!("{} {version}", node.locked.name),
-        None => node.locked.name.clone(),
-    };
-    let mut count: BTreeMap<String, usize> = BTreeMap::new();
-    for node in nodes.values() {
-        *count.entry(named(node)).or_default() += 1;
+    let mut spores = BTreeMap::new();
+    if root.join(MANIFEST_FILE).is_file() {
+        visit(&root, &root, &mut vec![root.clone()], &mut spores)?;
     }
-    let mut spores = Vec::new();
-    for node in nodes.values() {
-        let mut locked = node.locked.clone();
-        locked.dependencies = node
-            .leads
-            .iter()
-            .filter_map(|to| nodes.get(to))
-            .map(|to| match named(to) {
-                name if count[&name] > 1 => format!("{name} ({})", to.locked.source),
-                name => name,
+    Ok(Locals { root, spores })
+}
+
+/// What the spore unpacked in `root` needs. It was checked when it was installed, and
+/// holds no local spore.
+pub fn locals_unpacked(root: &Path) -> Result<Local, BuildError> {
+    let file = root.join(MANIFEST_FILE);
+    let read = manifest::read(&crate::read_file(&file)?, root, true);
+    let Some(manifest) = read.manifest else {
+        return Err(refuse(
+            "resolve.broken-manifest",
+            &file,
+            "it has problems".into(),
+        ));
+    };
+    let needs = manifest
+        .dependencies
+        .iter()
+        .filter_map(|(key, dependency)| {
+            let wanted = published(&manifest, key, dependency, "")?;
+            Some((key.clone(), wanted))
+        });
+    Ok(Local {
+        locked: Locked::default(),
+        leads: BTreeSet::new(),
+        needs: needs.collect(),
+    })
+}
+
+/// What `dependency` needs from a registry: nothing when it has no version.
+fn published(manifest: &Manifest, key: &str, dependency: &Dependency, by: &str) -> Option<Wanted> {
+    let source = match dependency {
+        Dependency::Source(source) => source.clone(),
+        Dependency::Requirement(version) => Source {
+            version: Some(version.clone()),
+            ..Source::default()
+        },
+    };
+    let registry = source.registry.as_ref();
+    let registry = registry.and_then(|alias| manifest.registries.get(alias));
+    Some(Wanted {
+        origin: (
+            registry.map_or(OFFICIAL_REGISTRY.to_string(), String::clone),
+            source.spore.unwrap_or_else(|| key.to_string()),
+        ),
+        requirement: source.version?,
+        by: by.to_string(),
+    })
+}
+
+impl Locals {
+    /// All that is needed from registries, the project's own first.
+    pub fn wanted(&self) -> Vec<Wanted> {
+        let first = self.spores.get(&self.root).into_iter();
+        let rest = self.spores.iter().filter(|(root, _)| **root != self.root);
+        let all = first.chain(rest.map(|(_, local)| local));
+        all.flat_map(|local| local.needs.values().cloned())
+            .collect()
+    }
+
+    /// The lock of these and of `taken`, what was chosen from registries.
+    pub fn lock(&self, taken: &[Locked]) -> Lock {
+        let locals = self.spores.iter().filter(|(root, _)| **root != self.root);
+        let mut count: BTreeMap<String, usize> = BTreeMap::new();
+        let all = locals.clone().map(|(_, local)| &local.locked).chain(taken);
+        for spore in all {
+            *count.entry(spore.title()).or_default() += 1;
+        }
+        // Chosen spores name each other by title; two alike need their source too.
+        let exact = |spore: &Locked| match count[&spore.title()] > 1 {
+            true => format!("{} ({})", spore.title(), spore.source),
+            false => spore.title(),
+        };
+        let mut spores: Vec<Locked> = locals
+            .map(|(_, local)| {
+                let leads = local.leads.iter().filter(|to| **to != self.root);
+                let leads = leads.filter_map(|to| Some(exact(&self.spores.get(to)?.locked)));
+                let needs = local.needs.values();
+                let needs = needs.filter_map(|wanted| Some(exact(serving(taken, wanted)?)));
+                let mut names: Vec<String> = leads.chain(needs).collect();
+                names.sort();
+                names.dedup();
+                Locked {
+                    dependencies: names,
+                    ..local.locked.clone()
+                }
             })
             .collect();
-        locked.dependencies.sort();
-        spores.push(locked);
+        for spore in taken {
+            let mut spore = spore.clone();
+            for name in &mut spore.dependencies {
+                // `<title> (<source>)` as it was given; the source only when it tells.
+                let title = name.split(" (").next().unwrap_or_default().to_string();
+                if count.get(&title).copied().unwrap_or_default() <= 1 {
+                    *name = title;
+                }
+            }
+            spores.push(spore);
+        }
+        spores.sort();
+        spores.dedup();
+        Lock {
+            format: FORMAT.to_string(),
+            spores,
+        }
     }
-    spores.sort();
-    Ok(Lock {
-        format: FORMAT.to_string(),
-        spores,
-    })
+}
+
+/// The spore of `taken` that serves `wanted`: of those that match, the highest version.
+pub fn serving<'a>(taken: &'a [Locked], wanted: &Wanted) -> Option<&'a Locked> {
+    let requirement = VersionReq::parse(&wanted.requirement).ok()?;
+    let source = format!("registry+{}", wanted.origin.0);
+    let version = |spore: &Locked| Version::parse(spore.version.as_ref()?).ok();
+    taken
+        .iter()
+        .filter(|spore| spore.name == wanted.origin.1 && spore.source == source)
+        .filter(|spore| version(spore).is_some_and(|v| requirement.matches(&v)))
+        .max_by_key(|spore| version(spore))
+}
+
+/// Versions chosen from registries, as the lock has them. What a person agreed to is
+/// added once it is asked.
+pub fn taken(chosen: &Chosen) -> Vec<Locked> {
+    let plain: Vec<Locked> = chosen
+        .values()
+        .zip(chosen.keys())
+        .map(|(entry, ((registry, _), _))| Locked {
+            name: entry.name.clone(),
+            version: Some(entry.version.to_string()),
+            source: format!("registry+{registry}"),
+            digest: Some(entry.artifact.digest.clone()),
+            ..Locked::default()
+        })
+        .collect();
+    let named = |needs: &Needs, by: &Entry| {
+        let wanted = Wanted {
+            origin: (needs.registry.clone(), needs.name.clone()),
+            requirement: needs.requirement.clone(),
+            by: by.name.clone(),
+        };
+        let found = serving(&plain, &wanted)?;
+        Some(format!("{} ({})", found.title(), found.source))
+    };
+    let mut taken = plain.clone();
+    for (spore, entry) in taken.iter_mut().zip(chosen.values()) {
+        let names = entry.dependencies.iter();
+        spore.dependencies = names.filter_map(|needs| named(needs, entry)).collect();
+        spore.dependencies.sort();
+        spore.dependencies.dedup();
+    }
+    taken
+}
+
+impl Locked {
+    /// `<name> <version>`, or the name of a spore with no version.
+    pub fn title(&self) -> String {
+        match &self.version {
+            Some(version) => format!("{} {version}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+impl Lock {
+    /// The spores that come from registries.
+    pub fn taken(&self) -> Vec<Locked> {
+        let taken = self.spores.iter().filter(|spore| !spore.is_local());
+        taken.cloned().collect()
+    }
+
+    /// Whether what it took from registries still is all that `locals` need, and no more:
+    /// then nothing has to be chosen.
+    pub fn covers(&self, locals: &Locals) -> bool {
+        let taken = self.taken();
+        let mut reached = BTreeSet::new();
+        let mut next = Vec::new();
+        for wanted in locals.wanted() {
+            match serving(&taken, &wanted) {
+                Some(spore) => next.push(spore),
+                None => return false,
+            }
+        }
+        while let Some(spore) = next.pop() {
+            if !reached.insert((&spore.name, &spore.version, &spore.source)) {
+                continue;
+            }
+            for name in &spore.dependencies {
+                let mut found = taken.iter().filter(|s| {
+                    s.title() == *name || format!("{} ({})", s.title(), s.source) == *name
+                });
+                match found.next() {
+                    Some(spore) => next.push(spore),
+                    None => return false,
+                }
+            }
+        }
+        reached.len() == taken.len()
+    }
 }
 
 /// Adds the spore in `at` and what it leads to. `path` is how the project leads here,
@@ -174,13 +357,13 @@ fn visit(
     base: &Path,
     at: &Path,
     path: &mut Vec<PathBuf>,
-    nodes: &mut BTreeMap<PathBuf, Node>,
+    nodes: &mut BTreeMap<PathBuf, Local>,
 ) -> Result<(), BuildError> {
     let file = at.join(MANIFEST_FILE);
     let manifest = read(at)?;
     let about = manifest.spore.as_ref();
     let folder = at.file_name().map(|n| n.to_string_lossy().into_owned());
-    let mut node = Node {
+    let mut node = Local {
         locked: Locked {
             // A spore that gives itself no name has its folder's.
             name: about.map_or_else(|| folder.unwrap_or_default(), |a| a.name.clone()),
@@ -189,6 +372,11 @@ fn visit(
             ..Locked::default()
         },
         leads: BTreeSet::new(),
+        needs: BTreeMap::new(),
+    };
+    let by = match at == base {
+        true => "the project".to_string(),
+        false => node.locked.title(),
     };
     for (key, dependency) in manifest
         .dependencies
@@ -200,11 +388,10 @@ fn visit(
             Dependency::Requirement(_) => None,
         };
         let Some(local) = local else {
-            return Err(refuse(
-                "resolve.needs-registry",
-                &file,
-                format!("{key:?} comes from a registry, which this spore cannot install from yet; give it a path"),
-            ));
+            if let Some(wanted) = published(&manifest, key, dependency, &by) {
+                node.needs.insert(key.clone(), wanted);
+            }
+            continue;
         };
         let to = at.join(local);
         let to = to
@@ -288,7 +475,7 @@ mod tests {
         }
 
         fn resolve(&self) -> Result<Lock, BuildError> {
-            resolve(&self.0)
+            Ok(locals(&self.0)?.lock(&[]))
         }
     }
 
@@ -382,8 +569,6 @@ source = "path+spores/text"
         assert_eq!(code(&itself).code, "resolve.cycle");
         let broken = Folder::new("broken", &[("", &needs(&["a"])), ("a", "nonsense = 1\n")]);
         assert_eq!(code(&broken).code, "resolve.broken-manifest");
-        let published = Folder::new("published", &[("", "[dependencies]\n\"@a/b\" = \"1\"\n")]);
-        assert_eq!(code(&published).code, "resolve.needs-registry");
     }
 
     #[test]
@@ -401,5 +586,63 @@ source = "path+spores/text"
             std::fs::write(folder.0.join(LOCK_FILE), text).unwrap();
             assert_eq!(Lock::read(&folder.0).unwrap_err().code, code, "{text}");
         }
+    }
+
+    fn entry(name: &str, version: &str, needs: &[(&str, &str)]) -> Entry {
+        let needs = needs.iter().map(|(name, requirement)| {
+            serde_json::json!({"key": name, "name": name, "requirement": requirement, "registry": "r"})
+        });
+        serde_json::from_value(serde_json::json!({
+            "format": "f", "name": name, "version": version,
+            "artifact": {"url": "x", "digest": format!("sha256:{version}"), "bytes": 1},
+            "dependencies": needs.collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    /// The lock of a project that needs published spores, and when it still is enough.
+    #[test]
+    fn published_spores_are_locked_with_what_they_need() {
+        let registry = "[registries]\nr = \"https://example.com/r\"\n";
+        let project = |version: &str| {
+            format!(
+                "[dependencies]\n\"@a/images\" = {{ version = \"{version}\", registry = \"r\" }}\nlocal = {{ path = \"local\" }}\n{registry}"
+            )
+        };
+        let local = format!("[dependencies]\nt = {{ spore = \"@a/text\", version = \"1\", registry = \"r\" }}\n{registry}");
+        let folder = Folder::new("published", &[("", &project("1")), ("local", &local)]);
+        let found = locals(&folder.0).unwrap();
+        let wanted = found.wanted();
+        assert_eq!(wanted[0].by, "the project");
+        assert_eq!(wanted[1].by, "local");
+        let origin = |name: &str| ("https://example.com/r".to_string(), name.to_string());
+        let mut images = entry("@a/images", "1.4.0", &[("@a/text", "^1.2")]);
+        images.dependencies[0].registry = "https://example.com/r".into();
+        let text = entry("@a/text", "1.2.3", &[]);
+        let chosen = Chosen::from([
+            ((origin("@a/images"), images.version.clone()), images),
+            ((origin("@a/text"), text.version.clone()), text),
+        ]);
+        let lock = found.lock(&taken(&chosen));
+        let named: Vec<(String, &[String])> = (lock.spores.iter())
+            .map(|s| (s.title(), s.dependencies.as_slice()))
+            .collect();
+        let text_only = ["@a/text 1.2.3".to_string()];
+        assert_eq!(
+            named,
+            [
+                ("@a/images 1.4.0".to_string(), &text_only[..]),
+                ("@a/text 1.2.3".to_string(), &[][..]),
+                ("local".to_string(), &text_only[..]),
+            ]
+        );
+        std::fs::write(folder.0.join(LOCK_FILE), lock.text()).unwrap();
+        let lock = Lock::read(&folder.0).unwrap().unwrap();
+        assert!(lock.covers(&found));
+        // Another requirement, or a dependency taken out, and it is not enough or too much.
+        folder.write("", &project("2"));
+        assert!(!lock.covers(&locals(&folder.0).unwrap()));
+        folder.write("", registry);
+        assert!(!lock.covers(&locals(&folder.0).unwrap()));
     }
 }
