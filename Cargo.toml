@@ -52,11 +52,11 @@ debug = false
 # Two tests put tens of thousands of generated traces through these crates. Overflow
 # checks and debug assertions stay on.
 [profile.dev.package.runspore-kernel]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.runspore-trace]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.runspore-types]
-opt-level = 2
+opt-level = 1
 
 [profile.release]
 opt-level = "s"
