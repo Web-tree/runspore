@@ -124,7 +124,7 @@ A path in an author manifest names a folder that holds a `spore.toml`, and is re
 
 ## Left to later tickets
 
-- The manifest ticket (#242):
+- The manifest ticket (#242), settled by [C24](c24-distribution-formats.md):
   - the line that lists a local spore;
   - the full name of another spore's workflow on the command line (L4);
   - where worker settings sit in a spore-only repository, which has no `.spore/settings.json` (R3), and whether they move into the author manifest;
