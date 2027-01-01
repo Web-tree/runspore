@@ -169,6 +169,31 @@ pub fn is_spore_name(s: &str) -> bool {
     }
 }
 
+/// Whether `address` is the `https` address of a repository: a host, an optional port
+/// and a path. Credentials, a query and a fragment have no place in a committed file.
+pub fn is_registry(address: &str) -> bool {
+    let Some((authority, path)) = address
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let label = |l: &str| {
+        !l.is_empty()
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    host.split('.').all(label)
+        && port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0))
+        && !path.trim_matches('/').is_empty()
+        && !path.contains(|c: char| c.is_whitespace() || c.is_control() || "?#\\".contains(c))
+}
+
 /// A manifest as read: its value, where each part is, and what is wrong with it.
 pub(crate) struct Read {
     pub value: Option<Value>,
@@ -198,7 +223,8 @@ pub(crate) fn read(text: &str, root: &Path) -> Read {
         }
     };
     let mut spans = Spans::default();
-    let value = object(table.get_ref(), "", &mut spans);
+    let mut dates = BTreeSet::new();
+    let value = object(table.get_ref(), "", &mut spans, &mut dates);
     let first_line = text.lines().next().unwrap_or_default().len();
     spans.insert(
         "",
@@ -212,6 +238,7 @@ pub(crate) fn read(text: &str, root: &Path) -> Read {
         root,
         value: &value,
         spans: &spans,
+        dates: &dates,
         found,
     };
     check.manifest();
@@ -229,7 +256,9 @@ pub(crate) fn read(text: &str, root: &Path) -> Read {
     }
 }
 
-fn object(table: &DeTable<'_>, at: &str, spans: &mut Spans) -> Value {
+/// A table as JSON. TOML's dates and times become strings, which they are not: `dates`
+/// keeps where they are.
+fn object(table: &DeTable<'_>, at: &str, spans: &mut Spans, dates: &mut BTreeSet<String>) -> Value {
     let mut map = Map::new();
     for (key, value) in table.iter() {
         let child = pointer(at, key.get_ref());
@@ -240,12 +269,20 @@ fn object(table: &DeTable<'_>, at: &str, spans: &mut Spans) -> Value {
                 value: value.span(),
             },
         );
-        map.insert(key.get_ref().to_string(), json_of(value, &child, spans));
+        map.insert(
+            key.get_ref().to_string(),
+            json_of(value, &child, spans, dates),
+        );
     }
     Value::Object(map)
 }
 
-fn json_of(value: &Spanned<DeValue<'_>>, at: &str, spans: &mut Spans) -> Value {
+fn json_of(
+    value: &Spanned<DeValue<'_>>,
+    at: &str,
+    spans: &mut Spans,
+    dates: &mut BTreeSet<String>,
+) -> Value {
     match value.get_ref() {
         DeValue::String(s) => json!(s.as_ref()),
         DeValue::Integer(n) => match i64::from_str_radix(n.as_str(), n.radix()) {
@@ -254,7 +291,10 @@ fn json_of(value: &Spanned<DeValue<'_>>, at: &str, spans: &mut Spans) -> Value {
         },
         DeValue::Float(f) => json!(f.as_str().parse::<f64>().unwrap_or_default()),
         DeValue::Boolean(b) => json!(b),
-        DeValue::Datetime(d) => json!(d.to_string()),
+        DeValue::Datetime(d) => {
+            dates.insert(at.to_string());
+            json!(d.to_string())
+        }
         DeValue::Array(items) => Value::Array(
             items
                 .iter()
@@ -268,11 +308,11 @@ fn json_of(value: &Spanned<DeValue<'_>>, at: &str, spans: &mut Spans) -> Value {
                             value: item.span(),
                         },
                     );
-                    json_of(item, &child, spans)
+                    json_of(item, &child, spans, dates)
                 })
                 .collect(),
         ),
-        DeValue::Table(table) => object(table, at, spans),
+        DeValue::Table(table) => object(table, at, spans, dates),
     }
 }
 
@@ -336,6 +376,8 @@ struct Check<'a> {
     root: &'a Path,
     value: &'a Value,
     spans: &'a Spans,
+    /// The values that are TOML dates or times, not strings.
+    dates: &'a BTreeSet<String>,
     found: Found,
 }
 
@@ -345,7 +387,14 @@ impl<'a> Check<'a> {
     }
 
     fn text_at(&self, at: &str) -> Option<&'a str> {
-        self.get(at)?.as_str()
+        let text = self.get(at)?.as_str()?;
+        (!self.dates.contains(at)).then_some(text)
+    }
+
+    /// Whether the value at `at`, or an item of the list there, is a date or a time.
+    fn dated(&self, at: &str) -> bool {
+        let inside = format!("{at}/");
+        self.dates.contains(at) || self.dates.iter().any(|d| d.starts_with(&inside))
     }
 
     /// The keys of the table at `at`, none when it is absent or not a table.
@@ -414,7 +463,8 @@ impl<'a> Check<'a> {
         let Some(value) = self.get(at) else {
             return false;
         };
-        if kind.holds(value) {
+        let dated = matches!(kind, Kind::Text | Kind::Texts) && self.dated(at);
+        if kind.holds(value) && !dated {
             return true;
         }
         self.wrong_type(at, kind.words());
@@ -573,8 +623,7 @@ impl<'a> Check<'a> {
                 continue;
             }
             let address = self.text_at(&at).unwrap_or_default();
-            let host = address.strip_prefix("https://").unwrap_or_default();
-            if host.is_empty() || host.starts_with('/') || address.contains(char::is_whitespace) {
+            if !is_registry(address) {
                 self.found.push(
                     Diagnostic::new("manifest.bad-registry", At::value(&at))
                         .arg("address", Arg::Input(at.clone())),
@@ -587,7 +636,7 @@ impl<'a> Check<'a> {
         let at = pointer(table, key);
         let Some(value) = self.get(&at) else { return };
         let (name, name_at) = match value {
-            Value::String(_) => {
+            Value::String(_) if !self.dates.contains(&at) => {
                 self.requirement(&at);
                 (key, None)
             }
@@ -772,6 +821,51 @@ plain = "1"
                 "manifest.wrong-type",
             ]
         );
+    }
+
+    #[test]
+    fn a_date_is_not_a_string() {
+        let head = format!("format = \"{FORMAT}\"\n");
+        for body in [
+            "[spore]\nname = \"demo\"\ndescription = 2027-01-01\n",
+            "[spore]\nname = \"demo\"\nversion = 10:30:00\n",
+            "[spore]\nname = \"demo\"\nkeywords = [\"a\", 2027-01-01]\n",
+            "[dependencies]\n\"@a/b\" = 2027-01-01\n",
+            "[registries]\nteam = 2027-01-01T10:30:00Z\n",
+        ] {
+            assert_eq!(
+                codes(&format!("{head}{body}")),
+                ["manifest.wrong-type"],
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_registry_address_names_a_host_and_a_repository() {
+        for good in [
+            "https://github.com/acme/spores.git",
+            "https://git.example.com:8443/spores",
+            "https://localhost/spores",
+        ] {
+            assert!(is_registry(good), "{good}");
+        }
+        for bad in [
+            "https://#repo",
+            "https:///repo",
+            "https://github.com",
+            "https://github.com/",
+            "https://:443/repo",
+            "https://host:port/repo",
+            "https://-a.com/repo",
+            "https://user:token@github.com/acme/spores",
+            "https://github.com/acme/spores?ref=x",
+            "http://github.com/acme/spores",
+            "git@github.com:acme/spores.git",
+            "https://github.com/acme spores",
+        ] {
+            assert!(!is_registry(bad), "{bad}");
+        }
     }
 
     #[test]
