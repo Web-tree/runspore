@@ -119,7 +119,7 @@ Two versions are on one **track** when `^` of the lower admits the higher.
 - **V3.** When no version meets the requirements on a track, resolution fails with
   `resolve.conflict`. The error names each requirement and who asks for it.
 - **V4.** A version the lock holds is kept while it still meets every requirement. Only
-  `spore update` moves it.
+  `spore update` moves one that does.
 - **V5.** A withdrawn version (§6) is never chosen anew. One the lock holds stays.
 - **V6.** A pre-release is chosen only when a requirement names one of the same
   version.
@@ -289,7 +289,10 @@ never uploads, pushes or merges.
 All but `cache clean` do these steps, in this order:
 
 1. **Resolve** (§3), from a fresh copy of each registry the graph names. A lock that
-   already covers the graph is used as it is, and nothing is resolved.
+   already covers the graph is used as it is, and nothing is resolved. `spore update`
+   always resolves: without a name it starts as if there were no lock, and with one it
+   lets go of that dependency's locked version and keeps the others, moving one only
+   when the new version's requirements need it (V4).
 2. **Download** every artifact the cache lacks into a staging folder. Its address and
    size come from its version's index entry, in the registry the lock names as its
    source; its digest must be the lock's. When the cache lacks nothing and nothing was
