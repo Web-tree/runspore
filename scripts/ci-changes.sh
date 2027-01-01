@@ -34,7 +34,7 @@ classify() {
 		test=true install=true
 		;;
 	# Read by the tests.
-	docs/codes/* | docs/validation.md | spec/settings.schema.json | examples/* | \
+	docs/codes/* | docs/validation.md | spec/*.schema.json | examples/* | \
 		conformance/traces/* | release-please-config.json | .release-please-manifest.json)
 		test=true
 		;;
