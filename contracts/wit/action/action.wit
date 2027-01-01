@@ -1,0 +1,33 @@
+package runspore:action@0.1.0;
+
+/// What a Wasm action does: it computes an answer from a step's input and node
+/// parameters. It imports nothing, so it can reach no file, network, clock or random
+/// source, and the same call always gives the same answer. A proposal until the host
+/// runs it (#254); the design is docs/design/c25-wasm-action-contract.md.
+interface compute {
+  /// How the step ended.
+  record answer {
+    /// One of the outcomes the action's signature lists.
+    outcome: string,
+    /// Canonical-domain JSON that fits the outcome's output schema, at most 64 KiB.
+    output: string,
+  }
+
+  /// The step could not be done.
+  record failure {
+    /// `[a-z0-9][a-z0-9.-]{0,63}`; another is reported as `component.failed`.
+    code: string,
+    message: string,
+    /// Whether another try could help. The same call gives the same answer, so this is
+    /// for an action whose author knows better, and is rarely true.
+    retryable: bool,
+  }
+
+  /// `input` is the node's evaluated input and `params` its evaluated parameters, each
+  /// canonical JSON; `params` is `{}` when the node has none.
+  run: func(input: string, params: string) -> result<answer, failure>;
+}
+
+world action {
+  export compute;
+}
