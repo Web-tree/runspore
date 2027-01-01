@@ -784,7 +784,7 @@ fn capabilities() -> Result<Output, Fail> {
 /// by name. It reads no database. A workflow is listed when its name can be read,
 /// whether or not it validates.
 fn workflows(cwd: &Path) -> Result<Output, Fail> {
-    let found = project::workflows(cwd);
+    let found = project::workflows(cwd)?;
     let text = if found.is_empty() {
         "no workflows in a project folder (.spore/workflows/) here\n".to_string()
     } else {
@@ -1076,7 +1076,7 @@ fn old_place_text(db: &Path, shared: Option<&Path>) -> String {
 fn missing_database(command: &Command, db: &Path, cwd: &Path) -> Result<Output, Fail> {
     match command {
         Command::List { .. } => done(json!({"db": db, "paused": null, "runs": []}), String::new()),
-        Command::Continue { run_id: None, .. } => Ok(nothing_to_continue(cwd)),
+        Command::Continue { run_id: None, .. } => nothing_to_continue(cwd),
         Command::Step(StepCommand::Show { run_id: None }) => Err(none_unfinished("step show")),
         Command::Status { run_id, .. }
         | Command::Events { run_id }
@@ -1624,7 +1624,7 @@ async fn continue_run(
         Some(run) => existing(engine, run).await?,
         None => match only_unfinished(engine, db, "continue").await? {
             Some(view) => view,
-            None => return Ok(nothing_to_continue(cwd)),
+            None => return nothing_to_continue(cwd),
         },
     };
     let (view, interrupted) = match engine.needs(&view, &[]).await?.need {
@@ -1700,8 +1700,8 @@ fn running_elsewhere(view: &RunView, shown: &Shown, slot: &HeldSlot, db: &Path) 
 }
 
 /// `continue` with no unfinished run: the workflows of the project folder to start.
-fn nothing_to_continue(cwd: &Path) -> Output {
-    let workflows = project::workflows(cwd);
+fn nothing_to_continue(cwd: &Path) -> Result<Output, Fail> {
+    let workflows = project::workflows(cwd)?;
     let mut text = "nothing to continue".to_string();
     if workflows.is_empty() {
         text += "; no workflows in a project folder (.spore/workflows/) here";
@@ -1715,13 +1715,13 @@ fn nothing_to_continue(cwd: &Path) -> Output {
         .iter()
         .map(|(name, folder)| json!({"name": name, "folder": folder}))
         .collect();
-    Output {
+    Ok(Output {
         json: json!({"runs": [], "workflows": workflows}),
         text,
         raw: None,
         stderr: String::new(),
         exit: 0,
-    }
+    })
 }
 
 /// The one unfinished run; `None` when there is none. Several are `run.several`, exit

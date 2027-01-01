@@ -94,18 +94,18 @@ hold, or a run started without an artifact, exits 2 (`artifact.no-file`,
 `artifact.none`). `inspect` needs either an artifact or `--run` with `--file`.
 
 **0.2.** A `<workflow>` may also be a bare workflow name: an argument that is not an
-existing path and contains no `/`. It names the folder under `.spore/workflows/` of the
-project folder found by walking up from the current folder (§Project folder) whose
-`workflow.dot` has that graph id. No project folder, or no folder with that graph id,
+existing path and contains no `/`. It names the folder under `workflows/` of the
+current spore, such as `.spore/workflows/` (§Project folder), whose
+`workflow.dot` has that graph id. No spore, or no folder with that graph id,
 is `workflow.not-found`; two folders with it are `workflow.ambiguous`. Both exit 2,
 and `workflow.not-found` lists the names that exist.
 
-**`workflows`.** Lists those names: every folder under `.spore/workflows/` of the
-project folder whose `workflow.dot` has a graph id, sorted by name, each with its
+**`workflows`.** Lists those names: every folder under `workflows/` of the current
+spore whose `workflow.dot` has a graph id, sorted by name, each with its
 folder. A workflow is listed whether or not it validates. With no project folder, or
 none with a workflow, it says so and exits 0. It opens no database. JSON:
 `{"project", "workflows": [{"name", "folder", "inputSchema"}]}`. `project` is the
-folder holding `.spore/`, or null. `inputSchema` is the schema `start --input` is checked against: the built
+project root, or null. `inputSchema` is the schema `start --input` is checked against: the built
 workflow's, read from its file when `settings.json` names one; null when the workflow
 has none or does not build.
 
@@ -760,10 +760,22 @@ the repository:
 ~/.spore/compiled/          # $SPORE_HOME/compiled/, the compiled kernel; safe to delete
 ```
 
-The **project root** is `<dir>`, the nearest folder at or above the current one that
-holds a `.spore/` directory, found by walking up. It comes from the current folder,
-never from the database's path, so the settings, the workflows by name and a run's
-base folder below hold wherever the database is.
+The **current spore** is found by walking up from the current folder
+([C22](../docs/design/c22-project-layout.md) R2): the nearest folder that holds a
+`.spore/` directory, or a `spore.toml`, the author manifest of a repository or folder
+that is only a spore ([spore.md](spore.md) §1). A `spore.toml` inside `.spore/` belongs
+to the folder above. Bare workflow names are the current spore's.
+
+The **project root** is `<dir>`: the outermost such folder, at or above the current
+spore's, whose author manifest lists the current spore by path, directly or through
+another local spore; without one, the current spore's own folder. In a repository
+without `spore.toml` it is the nearest folder holding `.spore/`. It comes from the
+current folder, never from the database's path, so the settings and a run's base folder
+below hold wherever the database is.
+
+`$SPORE_HOME` is never a project folder: walking up skips it, so `~/.spore` does not make
+the home folder a project. A folder that holds both `spore.toml` and `.spore/` is
+refused with `manifest.two-roots`, which says which to keep.
 
 **Database.** Every command uses the first of:
 
@@ -828,7 +840,8 @@ folder must keep for a worker to take a step (§A full disk), a whole number fro
 without it, 1024; 0 never pauses. A command reads the settings of the project root
 found by walking up from the current folder, whatever database it uses; a step runs
 from its run's base folder, so its `spore` reaches the settings of its run's project.
-A command outside a project folder has no settings. Every command that opens the
+A command outside a project has no settings. A repository that is only a spore has no
+`.spore/`: the same settings are the `[worker]` table of its `spore.toml`. Every command that opens the
 database refuses, with exit 2
 and `project.settings-invalid`, a file that is not JSON, holds a key spore does not
 know, a slot count that is not a whole number from 1, or a disk floor that is not a
@@ -841,8 +854,10 @@ prints the root and the paths it created, `{"root", "created": [...]}`. It never
 overwrites a file, and running it twice changes nothing. It refuses with exit 2, and
 creates nothing, when:
 
-- `project.nested`: a `.spore/` exists at or above the current folder at another level
-  than the root;
+- `project.nested`: a `.spore/` other than `$SPORE_HOME` exists at or above the current
+  folder at another level than the root;
+- `project.is-a-spore`: the root holds `spore.toml`, so its workflows go in its own
+  `workflows/`;
 - `project.legacy-database`: a 0.1 database (`runspore.db`, `runspore.db-wal`,
   `runspore.db-shm` or `runspore.db.files/`) exists at the root. The message says the
   file belongs to 0.1 and must be finished with the 0.1 binary or moved aside;

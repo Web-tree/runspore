@@ -194,6 +194,14 @@ pub fn is_registry(address: &str) -> bool {
         && !path.contains(|c: char| c.is_whitespace() || c.is_control() || "?#\\".contains(c))
 }
 
+/// The manifest `text` as JSON, unchecked, for what needs one part of it: what its
+/// tables hold is the caller's to look at. The error is the TOML parser's.
+pub fn value(text: &str) -> Result<Value, String> {
+    let table = DeTable::parse(text).map_err(|e| e.message().trim().to_string())?;
+    let (mut spans, mut dates) = (Spans::default(), BTreeSet::new());
+    Ok(object(table.get_ref(), "", &mut spans, &mut dates))
+}
+
 /// A manifest as read: its value, where each part is, and what is wrong with it.
 pub(crate) struct Read {
     pub value: Option<Value>,

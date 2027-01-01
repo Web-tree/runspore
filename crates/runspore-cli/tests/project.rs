@@ -487,3 +487,123 @@ fn tests_run_by_a_step_keep_off_the_run_database() {
     assert_eq!(listed["runs"].as_array().unwrap().len(), 1, "{listed}");
     assert_eq!(listed["runs"][0]["runId"], out["runId"]);
 }
+
+const FORMAT: &str = "format = \"runspore.spore/0.1\"\n";
+
+/// The names `spore workflows` lists in `cwd`, and the project it says they are in.
+fn listed(repo: &Repo, cwd: &Path) -> (Vec<String>, Value) {
+    let out = ok(&repo.spore(cwd, &["--json", "workflows"]));
+    let names = out["workflows"].as_array().unwrap().iter();
+    let names = names.map(|w| w["name"].as_str().unwrap().to_string());
+    (names.collect(), out["project"].clone())
+}
+
+/// A project that lists the local spore `.spore/spores/images`, each with one workflow.
+fn with_local_spore(name: &str) -> (Repo, PathBuf) {
+    let repo = Repo::new(name);
+    let project = repo.root.join(".spore");
+    let local = project.join("spores/images");
+    workflow(&project.join("workflows/deploy"), "deploy", "true", None);
+    workflow(&local.join("workflows/thumbs"), "thumbs", "true", None);
+    let listing = "[dependencies]\nimages = { path = \"spores/images\" }\n";
+    std::fs::write(project.join("spore.toml"), format!("{FORMAT}{listing}")).unwrap();
+    std::fs::write(local.join("spore.toml"), FORMAT).unwrap();
+    (repo, local)
+}
+
+#[test]
+fn a_bare_name_is_a_workflow_of_the_current_spore_only() {
+    let (repo, local) = with_local_spore("local-spore");
+    let root = json!(repo.root);
+    assert_eq!(
+        listed(&repo, &repo.root),
+        (vec!["deploy".into()], root.clone())
+    );
+    // In the local spore its own workflows are bare, and the project is still the repo's.
+    assert_eq!(listed(&repo, &local), (vec!["thumbs".into()], root.clone()));
+    // Its manifest's folder is the project's, so a folder inside `.spore` is too.
+    let inside = repo.root.join(".spore/workflows/deploy");
+    assert_eq!(listed(&repo, &inside), (vec!["deploy".into()], root));
+
+    let other = repo.spore(&repo.root, &["--json", "start", "thumbs"]);
+    assert_eq!(other.code(), Some(2));
+    assert_eq!(other.json()["error"]["code"], "workflow.not-found");
+    ok(&repo.spore(&local, &["--json", "start", "thumbs"]));
+    assert_eq!(db_of(&repo, &local), db_of(&repo, &repo.root));
+}
+
+#[test]
+fn a_spore_the_project_does_not_list_is_its_own_project() {
+    let (repo, local) = with_local_spore("unlisted-spore");
+    std::fs::write(repo.root.join(".spore/spore.toml"), FORMAT).unwrap();
+    assert_eq!(listed(&repo, &local), (vec!["thumbs".into()], json!(local)));
+}
+
+#[test]
+fn a_spore_listed_through_another_is_in_the_outermost_project() {
+    let (repo, local) = with_local_spore("nested-spore");
+    let deep = local.join("spores/pixels");
+    workflow(&deep.join("workflows/blur"), "blur", "true", None);
+    std::fs::write(deep.join("spore.toml"), FORMAT).unwrap();
+    let listing = "[dev-dependencies]\npixels = { path = \"spores/pixels\" }\n";
+    std::fs::write(local.join("spore.toml"), format!("{FORMAT}{listing}")).unwrap();
+    assert_eq!(
+        listed(&repo, &deep),
+        (vec!["blur".into()], json!(repo.root))
+    );
+}
+
+#[test]
+fn a_repository_that_is_only_a_spore_has_its_workflows_and_settings_at_its_top() {
+    let repo = Repo::new("only-a-spore");
+    let root = &repo.root;
+    workflow(&root.join("workflows/thumbs"), "thumbs", "true", None);
+    let manifest = |worker: &str| {
+        std::fs::write(root.join("spore.toml"), format!("{FORMAT}{worker}")).unwrap();
+    };
+    manifest("[worker]\nslots = 7\n");
+    let deep = root.join("a/b");
+    assert_eq!(listed(&repo, &deep), (vec!["thumbs".into()], json!(root)));
+    let run = ok(&repo.spore(&deep, &["--json", "run", "thumbs"]));
+    assert_eq!(run["status"], "completed", "{run}");
+
+    manifest("[worker]\nslots = 0\n");
+    let refused = repo.spore(&deep, &["--json", "run", "thumbs"]);
+    let error = refused.json()["error"].clone();
+    assert_eq!(error["code"], "project.settings-invalid", "{error}");
+    assert!(error["message"].as_str().unwrap().contains("spore.toml"));
+
+    let init = repo.spore(root, &["--json", "init"]);
+    assert_eq!(init.json()["error"]["code"], "project.is-a-spore");
+    assert!(!root.join(".spore").exists());
+}
+
+#[test]
+fn a_folder_with_both_kinds_of_spore_root_is_refused() {
+    let (repo, _) = with_local_spore("two-roots");
+    std::fs::write(repo.root.join("spore.toml"), FORMAT).unwrap();
+    for args in [
+        &["--json", "start", "deploy"][..],
+        &["--json", "run", "deploy"],
+        &["--json", "workflows"],
+        &["--json", "continue"],
+    ] {
+        let out = repo.spore(&repo.root, args);
+        assert_eq!(out.code(), Some(2), "{}{}", out.stdout, out.stderr);
+        assert_eq!(out.json()["error"]["code"], "manifest.two-roots");
+    }
+}
+
+/// `$SPORE_HOME`, by default `~/.spore`, is where databases are and never a project
+/// folder, though it has the name of one.
+#[test]
+fn the_home_folder_is_never_a_project_folder() {
+    let mut repo = Repo::new("home-above");
+    repo.home = repo.dir.path.canonicalize().unwrap().join(".spore");
+    std::fs::create_dir_all(repo.home.join("db")).unwrap();
+    let (names, project) = listed(&repo, &repo.root);
+    assert_eq!((names, project), (vec![], Value::Null));
+    let created = ok(&repo.spore(&repo.root.join("a"), &["--json", "init"]));
+    assert_eq!(created["root"], json!(repo.root));
+    assert_eq!(listed(&repo, &repo.root).1, json!(repo.root));
+}
