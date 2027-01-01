@@ -287,7 +287,8 @@ fn json_of(
         DeValue::String(s) => json!(s.as_ref()),
         DeValue::Integer(n) => match i64::from_str_radix(n.as_str(), n.radix()) {
             Ok(n) => json!(n),
-            Err(_) => json!(n.as_str()),
+            // Too large for what spore reads, and still a number.
+            Err(_) => json!(n.as_str().parse::<f64>().unwrap_or(f64::MAX)),
         },
         DeValue::Float(f) => json!(f.as_str().parse::<f64>().unwrap_or_default()),
         DeValue::Boolean(b) => json!(b),
@@ -824,13 +825,15 @@ plain = "1"
     }
 
     #[test]
-    fn a_date_is_not_a_string() {
+    fn a_date_or_a_large_number_is_not_a_string() {
         let head = format!("format = \"{FORMAT}\"\n");
         for body in [
             "[spore]\nname = \"demo\"\ndescription = 2027-01-01\n",
             "[spore]\nname = \"demo\"\nversion = 10:30:00\n",
             "[spore]\nname = \"demo\"\nkeywords = [\"a\", 2027-01-01]\n",
             "[dependencies]\n\"@a/b\" = 2027-01-01\n",
+            "[spore]\nname = \"demo\"\ndescription = 9223372036854775808\n",
+            "[worker]\nslots = 0xffffffffffffffffff\n",
             "[registries]\nteam = 2027-01-01T10:30:00Z\n",
         ] {
             assert_eq!(
