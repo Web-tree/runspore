@@ -98,8 +98,10 @@ alias with `spore` naming the real one.
   that is not a dependency (§8).
 - **R4.** The build replaces `use` with the action, and the package holds none
   ([C23](../docs/design/c23-actions-as-a-deliverable.md) R2). An action with a
-  `workflow` binding becomes an entry of the package's `workflows`, under a name made
-  from its spore, version and export, so that two spores or two versions never clash.
+  `workflow` binding becomes an entry of the package's `workflows`, named
+  `<export>.<id>`: `<id>` is the first 16 hex digits of the SHA-256 of its spore's
+  source (L1), name and version, each ended by a NUL. Two spores, two versions, or one
+  name from two registries therefore never clash.
 
 ## 3. Versions and resolution
 
@@ -245,8 +247,11 @@ The lock entry of §4 for `@acme/images` is the one resolved from it.
   `"withdrawn": "<reason>"` or taking it away.
 - **G3.** `exports.actions` holds each action's whole signature, with schemas in
   package form, so a registry can compare versions without downloading anything.
-- **G4.** An entry that breaks callers of the highest earlier version on its track
-  (C23 R5) is refused. So is a version that already exists.
+- **G4.** On its track, a new version must not break callers of the nearest lower
+  version, and the nearest higher version must not break callers of the new one (C23
+  R5). So a patch to an older line cannot add what a newer version lacks. An entry that
+  fails either is refused, as is a version that already exists. Withdrawn versions are
+  compared too.
 - **G5.** `publishers/<publisher>.json` lists who may change `spores/<publisher>/`:
   `{"format": "runspore.registry-publisher/0.1", "name": "acme", "owners": [{"github":
   "acme", "id": 1234567}]}`. `id` is GitHub's number for the account, which a rename
@@ -267,7 +272,8 @@ never uploads, pushes or merges.
 
 - **P1.** A dependency with `path` and no `version` is refused (`publish.path-dependency`).
 - **P2.** A breaking change without a new major version is refused
-  (`publish.breaking-change`). The error lists each change.
+  (`publish.breaking-change`), in either direction of G4. The error lists each change
+  and the version it was compared with.
 - **P3.** A `<name>` without a publisher is refused (`publish.no-publisher`).
 
 ## 7. Installing
@@ -282,15 +288,20 @@ never uploads, pushes or merges.
 
 All but `cache clean` do these steps, in this order:
 
-1. **Resolve** (§3), from a fresh copy of each registry the graph names. With a lock
-   that already covers the graph, no registry is read.
-2. **Download** every artifact the cache lacks into a staging folder.
+1. **Resolve** (§3), from a fresh copy of each registry the graph names. A lock that
+   already covers the graph is used as it is, and nothing is resolved.
+2. **Download** every artifact the cache lacks into a staging folder. Its address and
+   size come from its version's index entry, in the registry the lock names as its
+   source; its digest must be the lock's. When the cache lacks nothing and nothing was
+   resolved, no registry is read.
 3. **Verify** each: its size and digest, that it loads, and that its name, version,
    dependencies and exports are the entry's.
 4. **Ask.** Work out what each spore may do from its bindings, never from the entry.
    When it is more than the lock's `allows`, list it and ask.
 5. **Store** each artifact in the cache, by rename.
-6. **Write** `spore.toml` when it changed, then `spore.lock`, each by rename.
+6. **Write** `spore.toml` when it changed, and `spore.lock`. Both are first written in
+   full, and synced, to new files beside them; then each is renamed into place, the
+   manifest first.
 
 Rules:
 
@@ -299,8 +310,10 @@ Rules:
 - **I2.** Up to step 5 nothing outside the staging folder has changed. After a failure
   or an interruption in step 5, the cache holds some verified artifacts more, which the
   next installation uses; the manifest and the lock are as they were.
-- **I3.** An interruption between the two renames of step 6 leaves a manifest the lock
-  does not cover yet. The next `spore install` completes it.
+- **I3.** A full disk in step 6 is found before either rename, so both files are as they
+  were. Only a process killed between the two renames leaves them apart: the manifest is
+  new and the lock is old. The lock is still whole, and the next `spore install`
+  completes it.
 - **I4.** Two installations at once are safe: the cache is addressed by digest, and the
   project's files are written under a file lock.
 - **I5.** `validate`, `build`, `start` and `run` never download. A dependency that is
@@ -331,8 +344,8 @@ $SPORE_HOME/cache/staging/<random>/            # removed when the command ends
 
 Everything under `cache/` may be deleted at any time. Nothing removes it on its own.
 
-**Failures.** Each exits 2 and leaves `spore.toml`, `spore.lock` and every run as they
-were:
+**Failures.** Each exits 2 unless the table says otherwise, and leaves `spore.toml`,
+`spore.lock` and every run as they were, but for the one case of I3:
 
 | What happens | Code | Cache afterwards |
 | --- | --- | --- |
@@ -345,7 +358,8 @@ were:
 | The person says no | `install.refused` | As it was |
 | The disk is full while staging | `install.disk-full` | As it was |
 | The disk is full in step 5 or 6 | `install.disk-full` | Some verified artifacts more |
-| Interrupted | exit 130 | As it was, or some verified artifacts more |
+| Interrupted by a signal | exit 130. Once step 6 has begun to rename, it finishes first | As it was, or some verified artifacts more |
+| Killed, or the power fails | none. Between the two renames of step 6, I3 | As it was, or some verified artifacts more |
 
 A staging folder left by a killed process is removed by the next installation once its
 process is gone.
