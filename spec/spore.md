@@ -345,6 +345,10 @@ $SPORE_HOME/cache/registries/<key>/            # a clone of each registry used
 $SPORE_HOME/cache/staging/<random>/            # removed when the command ends
 ```
 
+After step 6, the components an installation brought are compiled into
+`$SPORE_HOME/compiled/`, so that no run waits for it
+([C25](../docs/design/c25-wasm-action-contract.md) R6). A failure there is a warning.
+
 Everything under `cache/` may be deleted at any time. Nothing removes it on its own.
 
 **Failures.** Each exits 2 unless the table says otherwise, and leaves `spore.toml`,

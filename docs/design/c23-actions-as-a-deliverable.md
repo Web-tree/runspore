@@ -129,6 +129,6 @@ When the check cannot tell whether one schema fits inside another, it counts the
 ## Left to later tickets
 
 - The author manifest that lists the exports: #242.
-- The compute world: #244.
+- The compute world: #244, settled by [C25](c25-wasm-action-contract.md).
 - Where consent is kept, and its form: #246.
 - Checking that what one step returns fits what the next one needs: the rest of #380. The subtype rules of R5 are its base.

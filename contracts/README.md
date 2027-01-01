@@ -13,6 +13,7 @@ Files
   wit/machine/machine.wit     Import-free synchronous reducer boundary
   wit/artifact/artifact.wit   Import-free workflow artifact reader (spec/artifact.md)
   wit/runner/runner.wit       Step runner world: its granted host imports (spec/host.md §3)
+  wit/action/action.wit       Wasm action world, imports nothing; a proposal (docs/design/c25)
   wit/telemetry/telemetry.wit Activity/host telemetry extension boundary
   store.ts                   Semantic store operation and receipt contracts
   action-binding.example.json Example effectful Action binding
