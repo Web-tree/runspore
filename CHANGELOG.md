@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/Web-tree/runspore/compare/v0.17.0...v0.18.0) (2027-01-01)
+
+
+### Features
+
+* **248:** a workflow uses shared actions, linked when it is built ([#452](https://github.com/Web-tree/runspore/issues/452)) ([8038789](https://github.com/Web-tree/runspore/commit/8038789e1808da23358619fae29657a31a38f1c3))
+
 ## [0.17.0](https://github.com/Web-tree/runspore/compare/v0.16.0...v0.17.0) (2027-01-01)
 
 
