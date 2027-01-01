@@ -70,10 +70,11 @@ impl Allows {
 
     /// Whether `agreed`, as a lock has it, covers all of this.
     pub fn within(&self, agreed: &crate::link::Allowed) -> bool {
-        let asked = self.by_kind();
-        asked.iter().all(|(kind, items)| {
-            let agreed = agreed.get(kind);
-            items.iter().all(|i| agreed.is_some_and(|a| a.contains(i)))
+        self.by_kind().iter().all(|(kind, items)| {
+            let agreed = agreed.get(kind).map_or(&[][..], Vec::as_slice);
+            // Any program was agreed to, so each one was.
+            let any = kind == "programs" && agreed.iter().any(|a| a == ANY);
+            any || items.iter().all(|item| agreed.contains(item))
         })
     }
 
@@ -366,4 +367,28 @@ pub fn unpack(artifact: &SporeArtifact, folder: &Path) -> std::io::Result<()> {
 pub fn stops(report: &Report, strict: bool) -> bool {
     let any = |severity| report.every().iter().any(|(_, r)| r.severity == severity);
     any(Severity::Problem) || (strict && any(Severity::Warning))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_agreed_to_covers_less_and_not_more() {
+        let wants = |programs: &[&str], folders: &[&str]| Allows {
+            programs: programs.iter().map(|p| p.to_string()).collect(),
+            folders: folders.iter().map(|f| f.to_string()).collect(),
+            ..Allows::default()
+        };
+        let agreed = wants(&["git", "sh"], &["."]).by_kind();
+        assert!(wants(&["sh"], &["."]).within(&agreed));
+        assert!(wants(&[], &[]).within(&agreed));
+        assert!(!wants(&["curl"], &[]).within(&agreed));
+        assert!(!wants(&[ANY], &[]).within(&agreed));
+        assert!(!wants(&[], &["/"]).within(&agreed));
+        // Any program covers each, and no folder.
+        let any = wants(&[ANY], &[]).by_kind();
+        assert!(wants(&["curl", "sh", ANY], &[]).within(&any));
+        assert!(!wants(&["sh"], &["."]).within(&any));
+    }
 }

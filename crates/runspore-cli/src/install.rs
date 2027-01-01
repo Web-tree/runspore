@@ -94,29 +94,20 @@ fn from_build(e: BuildError) -> Fail {
 /// however it ends.
 struct Staging {
     folder: PathBuf,
-    /// Held while the folder is in use: one nobody holds was left by a killed process.
-    _lock: File,
 }
 
 impl Staging {
+    /// Only for who holds the cache's lock: then any other folder here was left by an
+    /// installation that was killed.
     fn new(cache: &Cache) -> Result<Self, Fail> {
         let all = cache.root.join("staging");
         std::fs::create_dir_all(&all).map_err(unwritable(&all))?;
         for left in std::fs::read_dir(&all).into_iter().flatten().flatten() {
-            let path = left.path();
-            let held = File::open(path.join(".lock")).is_ok_and(|lock| lock.try_lock().is_err());
-            if !held {
-                let _ = std::fs::remove_dir_all(&path);
-            }
+            let _ = std::fs::remove_dir_all(left.path());
         }
         let folder = all.join(format!("{}", std::process::id()));
-        std::fs::create_dir_all(&folder).map_err(unwritable(&folder))?;
-        let lock = File::create(folder.join(".lock")).map_err(unwritable(&folder))?;
-        lock.lock().map_err(unwritable(&folder))?;
-        Ok(Self {
-            folder,
-            _lock: lock,
-        })
+        std::fs::create_dir(&folder).map_err(unwritable(&folder))?;
+        Ok(Self { folder })
     }
 }
 
@@ -302,6 +293,8 @@ struct Ready {
     files: PathBuf,
     /// Whether that folder is in staging.
     staged: bool,
+    /// The name and version it gives itself.
+    title: String,
     needs: Vec<Needs>,
 }
 
@@ -323,7 +316,6 @@ fn fetch(
         .ok()
         .filter(|b| digest::file(b) == digest);
     let mut artifact = None;
-    let mut entry = None;
     if bytes.is_none() {
         let (found, address) = registries.entry(spore)?;
         let target = staging.join(format!("{hex}.wasm"));
@@ -368,7 +360,7 @@ fn fetch(
                 found.artifact.bytes
             )));
         }
-        (bytes, artifact, entry) = (Some(read), Some(target), Some(found));
+        (bytes, artifact) = (Some(read), Some(target));
     }
     let bytes = bytes.unwrap_or_default();
     let invalid = |why: String| Fail::usage("install.invalid-spore", format!("{title}: {why}"));
@@ -382,17 +374,6 @@ fn fetch(
             registry: d.registry.clone(),
         })
         .collect();
-    let version = spore.version.clone().unwrap_or_default();
-    if about.spore.name != spore.name || about.spore.version != version {
-        let message = format!("it holds {} {}", about.spore.name, about.spore.version);
-        return Err(invalid(message));
-    }
-    // The versions were chosen by what the entry says it needs.
-    if entry.is_some_and(|entry| entry.dependencies != needs) {
-        return Err(invalid(
-            "it needs other spores than its registry says".into(),
-        ));
-    }
     let files = cache.unpacked(hex);
     let staged = !files.is_dir();
     let files = match staged {
@@ -406,6 +387,7 @@ fn fetch(
         artifact,
         files,
         staged,
+        title: format!("{} {}", about.spore.name, about.spore.version),
         needs,
     })
 }
@@ -424,6 +406,7 @@ fn located(
             source: spore.source.clone(),
             name: spore.name.clone(),
             version: spore.version.clone().unwrap_or_default(),
+            unpacked: true,
         };
         Some((key, located))
     });
@@ -443,7 +426,8 @@ fn wanted(needs: &Needs, by: &str) -> (String, Wanted) {
 /// cache holds. One it lacks is missing, which the build says.
 pub fn installed(folder: &Path) -> Result<Installed, Fail> {
     let mut installed = Installed::new();
-    let Some(root) = project::spore_root(folder)? else {
+    // A folder with two spore roots is told about by whoever checks it.
+    let Ok(Some(root)) = project::spore_root(folder) else {
         return Ok(installed);
     };
     let Some(lock) = Lock::read(&root).map_err(from_build)? else {
@@ -565,11 +549,13 @@ pub fn install(cwd: &Path, options: &Options) -> Result<Output, Fail> {
         Vec::new()
     } else {
         let cache = Cache::new(cwd)?;
-        let staging = Staging::new(&cache)?;
-        // One installation at a time works on the cache and the registries' copies.
+        // One installation at a time works on the cache, staging included, and on the
+        // registries' copies.
+        std::fs::create_dir_all(&cache.root).map_err(unwritable(&cache.root))?;
         let alone = cache.root.join("install.lock");
         let alone = File::create(&alone).map_err(unwritable(&alone))?;
         alone.lock().map_err(unwritable(&cache.root))?;
+        let staging = Staging::new(&cache)?;
         let mut registries = Registries {
             cache: &cache,
             staging: &staging.folder,
@@ -587,6 +573,7 @@ pub fn install(cwd: &Path, options: &Options) -> Result<Output, Fail> {
             &cache,
             &staging.folder,
             &mut registries,
+            covered.is_none(),
             options,
         )?
     };
@@ -659,7 +646,7 @@ fn choose(
         })
     });
     match (chosen, failed) {
-        (Ok(chosen), _) => Ok(lock::taken(&chosen)),
+        (Ok(chosen), _) => Ok(lock::taken(&chosen, wanted)),
         (Err(_), Some(fail)) => Err(fail),
         (Err(e), None) => Err(from_build(e)),
     }
@@ -667,7 +654,8 @@ fn choose(
 
 /// Fetches every spore of `taken`, checks each with the others in place, asks for what was
 /// not agreed to, and only then moves them into the cache. Returns them with what each was
-/// agreed to do.
+/// agreed to do. `chosen`: they were chosen anew, and not by an earlier lock.
+#[allow(clippy::too_many_arguments)]
 fn bring(
     mut taken: Vec<Locked>,
     before: Option<&Lock>,
@@ -675,13 +663,27 @@ fn bring(
     cache: &Cache,
     staging: &Path,
     registries: &mut Registries,
+    chosen: bool,
     options: &Options,
 ) -> Result<Vec<Locked>, Fail> {
     let mut ready: BTreeMap<String, Ready> = BTreeMap::new();
     for spore in &taken {
         let digest = spore.digest.clone().unwrap_or_default();
         if !ready.contains_key(&digest) {
-            ready.insert(digest, fetch(spore, cache, staging, registries)?);
+            ready.insert(digest.clone(), fetch(spore, cache, staging, registries)?);
+        }
+        // Each is held to what it says it is, also one whose artifact is another's too.
+        let mine = &ready[&digest];
+        let invalid = |why: &str| {
+            let message = format!("{}: {why}", spore.title());
+            Err(Fail::usage("install.invalid-spore", message))
+        };
+        if mine.title != spore.title() {
+            return invalid(&format!("its artifact holds {}", mine.title));
+        }
+        // Versions were chosen by what the entries say is needed.
+        if chosen && registries.entry(spore)?.0.dependencies != mine.needs {
+            return invalid("it needs other spores than its registry says");
         }
     }
     let at = |spore: &Locked| Some(ready.get(spore.digest.as_ref()?)?.files.clone());

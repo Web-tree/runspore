@@ -574,3 +574,87 @@ fn an_artifact_is_downloaded_from_where_its_entry_says() {
     assert!(served.join().unwrap().starts_with("GET /text.wasm "));
     assert_eq!(world.says("day"), "one");
 }
+
+/// One artifact under two names: each name is held to what the artifact says it is.
+#[test]
+fn a_spore_cannot_pass_under_another_s_name() {
+    let world = World::new("alias");
+    let mut entry = world.publish("official", &TEXT);
+    entry["name"] = json!("@acme/alias");
+    world.index("official", &entry);
+    // First alone, then beside the spore whose artifact it is, already checked.
+    for lines in [
+        "\"@acme/alias\" = \"1\"",
+        "\"@acme/alias\" = \"1\"\n\"@acme/text\" = \"1\"",
+    ] {
+        world.depends(lines);
+        let out = world.spore(&["install", "--yes"]);
+        assert_eq!(code(&out), "install.invalid-spore", "{lines}");
+        assert!(
+            out.stdout.contains("its artifact holds @acme/text 1.0.0"),
+            "{}",
+            out.stdout
+        );
+    }
+}
+
+/// An artifact leaves out a folder its files only pass through; so does what is installed.
+#[test]
+fn an_installed_spore_is_read_as_it_was_built() {
+    let world = World::new("through");
+    let source = world.dir.file("source");
+    write(
+        &source.join("spore.toml"),
+        "format = \"runspore.spore/0.1\"\n[spore]\nname = \"@acme/text\"\nversion = \"1.0.0\"\n[exports]\nactions = [\"say\"]\n",
+    );
+    let script = "cat \"$RUNSPORE_STEP_FILES/words.txt\"";
+    let action = json!({"format": "runspore.action/0.1", "signature": {"effect": "pure"},
+                        "binding": {"kind": "command", "argv": ["sh", "-c", script], "assets": ["unused/../words.txt"]}});
+    write(&source.join("actions/say/action.json"), action.to_string());
+    write(&source.join("actions/say/words.txt"), "through");
+    std::fs::create_dir(source.join("actions/say/unused")).unwrap();
+    ok(run(world.command(
+        "author",
+        ".",
+        &["build", "source", "-o", "built.wasm"],
+    )));
+    let bytes = std::fs::read(world.dir.file("built.wasm")).unwrap();
+    write(&world.dir.file("official/files/text.wasm"), &bytes);
+    world.index(
+        "official",
+        &json!({
+            "format": "runspore.registry-entry/0.1", "name": "@acme/text", "version": "1.0.0",
+            "artifact": {"url": "files/text.wasm", "bytes": bytes.len(),
+                         "digest": runspore_types::digest::file(&bytes)},
+        }),
+    );
+    world.depends("\"@acme/text\" = \"1\"");
+    ok(world.spore(&["install", "--yes"]));
+    assert_eq!(world.says("day"), "through");
+}
+
+#[test]
+fn installations_at_the_same_time_all_work() {
+    let world = World::new("together");
+    world.publish("official", &TEXT);
+    world.depends("\"@acme/text\" = \"1\"");
+    let start = |_| {
+        let mut cmd = world.command("home", "app", &["install", "--yes"]);
+        cmd.stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let running: Vec<_> = (0..6).map(start).collect();
+    for child in running {
+        let out = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(world.cached("home").len(), 2);
+    assert_eq!(world.says("day"), "one");
+}

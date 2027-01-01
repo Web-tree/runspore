@@ -148,7 +148,8 @@ Two versions are on one **track** when `^` of the lower admits the higher.
 - **V2.** Requirements on different tracks may be met by different versions. Both are
   installed, and each spore uses its own.
 - **V3.** When no version meets the requirements on a track, resolution fails with
-  `resolve.conflict`. The error names each requirement and who asks for it.
+  `resolve.conflict`. A version that leads to one, or needs a spore its registry does not
+  have, is passed over while an older one serves. The error names each requirement and who asks for it.
 - **V4.** A version the lock holds is kept while it still meets every requirement. Only
   `spore update` moves one that does.
 - **V5.** A withdrawn version (§6) is never chosen anew. One the lock holds stays.
@@ -374,7 +375,7 @@ Rules:
   be on the `PATH` (`install.no-git`, `install.no-curl`). Git asks nobody for a password,
   runs no hook and checks links out as files. curl reads no `.curlrc`, follows at most 5
   redirects, and only to `https`. Plain `http` is taken only from this computer.
-- **I7.** One installation at a time works on a cache.
+- **I7.** One installation at a time works on a cache; others wait for it.
 - **I8.** An artifact's own manifest says what it needs. An index entry that says
   otherwise is refused, since versions were chosen by it.
 
@@ -391,7 +392,7 @@ Each spore is asked about by itself, dependencies included: a spore's list leave
 what the actions of other spores do. Names in it are shown with control characters
 escaped, since whoever published the spore chose them. All of it is known before the
 first question. What was agreed to for a spore holds for every version of it from that
-registry. A spore whose actions only
+registry. Having agreed to any program (`*`) covers each one. A spore whose actions only
 compute has an empty list, and nothing is asked. A yes is written to the lock as
 `allows`. `--yes` answers yes. Without a terminal and without `--yes`, a list the lock
 does not already allow is `install.needs-consent`, and nothing changes. A consent is

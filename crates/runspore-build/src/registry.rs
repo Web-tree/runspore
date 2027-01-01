@@ -200,13 +200,6 @@ impl Search<'_> {
             return Ok(entries.clone());
         }
         let entries = (self.versions)(origin)?;
-        if entries.is_empty() {
-            return Err(BuildError {
-                code: "resolve.not-found",
-                file: origin.0.clone().into(),
-                message: format!("this registry has no spore {}", origin.1),
-            });
-        }
         self.read.insert(origin.clone(), entries.clone());
         Ok(entries)
     }
@@ -291,6 +284,17 @@ impl Search<'_> {
         };
         let says = |w: &Wanted| format!("{} needs {:?}", w.by, w.requirement);
         let all: Vec<String> = others.iter().chain([&wanted]).map(says).collect();
+        if self.read.get(&wanted.origin).is_some_and(Vec::is_empty) {
+            return BuildError {
+                code: "resolve.not-found",
+                file: wanted.origin.0.clone().into(),
+                message: format!(
+                    "this registry has no spore {}: {}",
+                    wanted.origin.1,
+                    says(&wanted)
+                ),
+            };
+        }
         let versions = self.read.get(&wanted.origin).into_iter().flatten();
         let known: Vec<String> = versions
             .filter(|e| e.withdrawn.is_none())
@@ -431,6 +435,15 @@ mod tests {
         assert_eq!(
             index.choose(&["a 1", "b <1.5"], &[]).unwrap(),
             ["a 1.0.0", "b 1.0.0"]
+        );
+        // So is one that needs a spore its registry does not have.
+        let index = Index::new(&[("a 1.0.0", &[]), ("a 1.1.0", &["gone 1"])]);
+        assert_eq!(index.choose(&["a 1"], &[]).unwrap(), ["a 1.0.0"]);
+        let error = index.choose(&["a 1.1"], &[]).unwrap_err();
+        assert_eq!(error.code, "resolve.not-found");
+        assert!(
+            error.message.contains("@a/gone: @a/a 1.1.0 needs"),
+            "{error}"
         );
     }
 

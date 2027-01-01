@@ -271,9 +271,10 @@ pub fn serving<'a>(taken: &'a [Locked], wanted: &Wanted) -> Option<&'a Locked> {
         .max_by_key(|spore| version(spore))
 }
 
-/// Versions chosen from registries, as the lock has them. What a person agreed to is
-/// added once it is asked.
-pub fn taken(chosen: &Chosen) -> Vec<Locked> {
+/// Versions chosen from registries for `wanted`, as the lock has them. Each need is served
+/// by the highest version chosen that matches, so one chosen before a higher joined it may
+/// serve nobody: it is left out. What a person agreed to is added once it is asked.
+pub fn taken(chosen: &Chosen, wanted: &[Wanted]) -> Vec<Locked> {
     let plain: Vec<Locked> = chosen
         .values()
         .zip(chosen.keys())
@@ -301,6 +302,20 @@ pub fn taken(chosen: &Chosen) -> Vec<Locked> {
         spore.dependencies.sort();
         spore.dependencies.dedup();
     }
+    let mut led = BTreeSet::new();
+    let mut next: Vec<String> = (wanted.iter())
+        .filter_map(|wanted| serving(&plain, wanted))
+        .map(|spore| format!("{} ({})", spore.title(), spore.source))
+        .collect();
+    while let Some(name) = next.pop() {
+        let of = |spore: &&Locked| format!("{} ({})", spore.title(), spore.source) == name;
+        if let Some(spore) = taken.iter().find(of) {
+            if led.insert(name.clone()) {
+                next.extend(spore.dependencies.iter().cloned());
+            }
+        }
+    }
+    taken.retain(|spore| led.contains(&format!("{} ({})", spore.title(), spore.source)));
     taken
 }
 
@@ -623,7 +638,7 @@ source = "path+spores/text"
             ((origin("@a/images"), images.version.clone()), images),
             ((origin("@a/text"), text.version.clone()), text),
         ]);
-        let lock = found.lock(&taken(&chosen));
+        let lock = found.lock(&taken(&chosen, &wanted));
         let named: Vec<(String, &[String])> = (lock.spores.iter())
             .map(|s| (s.title(), s.dependencies.as_slice()))
             .collect();
@@ -644,5 +659,42 @@ source = "path+spores/text"
         assert!(!lock.covers(&locals(&folder.0).unwrap()));
         folder.write("", registry);
         assert!(!lock.covers(&locals(&folder.0).unwrap()));
+    }
+
+    /// A lock that was just written is enough, whatever was kept while it was chosen.
+    #[test]
+    fn a_version_that_serves_nobody_is_not_locked() {
+        let registry = "[registries]\nr = \"https://example.com/r\"\n";
+        let needs = format!("[dependencies]\n\"@a/a\" = {{ version = \"1\", registry = \"r\" }}\n\"@a/b\" = {{ version = \"1\", registry = \"r\" }}\n{registry}");
+        let folder = Folder::new("orphan", &[("", &needs)]);
+        let found = locals(&folder.0).unwrap();
+        let of = |name: &str, version: &str, needs: &[(&str, &str)]| {
+            let mut entry = entry(name, version, needs);
+            for needs in &mut entry.dependencies {
+                needs.registry = "https://example.com/r".into();
+            }
+            entry
+        };
+        let index = [
+            of("@a/a", "1.0.0", &[("@a/x", "*")]),
+            of("@a/b", "1.0.0", &[("@a/x", "2")]),
+            of("@a/x", "2.0.0", &[]),
+            of("@a/x", "1.0.0", &[]),
+        ];
+        let kept = [(
+            ("https://example.com/r".to_string(), "@a/x".to_string()),
+            Version::new(1, 0, 0),
+        )];
+        let chosen = crate::registry::choose(&found.wanted(), &kept, &mut |origin| {
+            Ok(index
+                .iter()
+                .filter(|e| e.name == origin.1)
+                .cloned()
+                .collect())
+        });
+        let lock = found.lock(&taken(&chosen.unwrap(), &found.wanted()));
+        let titles: Vec<String> = lock.spores.iter().map(Locked::title).collect();
+        assert_eq!(titles, ["@a/a 1.0.0", "@a/b 1.0.0", "@a/x 2.0.0"]);
+        assert!(lock.covers(&found));
     }
 }

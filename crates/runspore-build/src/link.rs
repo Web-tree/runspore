@@ -54,6 +54,8 @@ pub struct Located {
     pub source: String,
     pub name: String,
     pub version: String,
+    /// Its files were unpacked from a spore artifact.
+    pub unpacked: bool,
 }
 
 /// For a spore root, where each of its dependencies is, by the key its manifest has for
@@ -108,6 +110,7 @@ fn dependency(root: &Path, key: &str, machine: &Machine, stack: &Stack) -> Depen
         name: about("name"),
         version: about("version"),
         root: folder,
+        unpacked: false,
     })
 }
 
@@ -365,6 +368,7 @@ fn link(
     };
     // `<dependency>/<action>`: the last `/` parts them (spec/spore.md R2).
     let (mut of, mut exporting) = (Located::default(), machine.exporting);
+    let mut unpacked = machine.unpacked;
     let (dependency_key, name) = match name.rsplit_once('/') {
         Some((key, export)) => (Some(key), export),
         None => (None, name),
@@ -388,10 +392,12 @@ fn link(
             return Ok(None);
         }
         // What a spore gives others may not need what only its own development does.
+        unpacked = located.unpacked;
         (root, of, exporting) = (located.root.clone(), located, true);
     }
     let machine = &Machine {
         exporting,
+        unpacked,
         ..machine.clone()
     };
     let actions = root.join(ACTIONS_DIR);
