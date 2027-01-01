@@ -129,7 +129,7 @@ A path in an author manifest names a folder that holds a `spore.toml`, and is re
   - the full name of another spore's workflow on the command line (L4);
   - where worker settings sit in a spore-only repository, which has no `.spore/settings.json` (R3), and whether they move into the author manifest;
   - dependencies needed only by workflows a spore does not export (R3), so they do not join the closure of those who install it;
-  - where a Wasm action's files sit under the spore root, with the contract ticket (#244).
+  - where a Wasm action's files sit under the spore root, with the contract ticket (#244). Settled by [C23](c23-actions-as-a-deliverable.md) L1: `actions/<name>/`.
 - Lock entries for path sources, and publishing a spore that has path dependencies: #245.
 - The spore cache's place under the home folder: #246.
 - Skipping the home folder when walking up (R5): #377.

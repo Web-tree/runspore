@@ -12,7 +12,7 @@ The dependency chain is protocol and fixtures, then kernel and packaging, then S
 | M3 Production server | PostgreSQL, remote claims, child runs, compensation, audit and OTel | Model review, soak, restore and security gates pass |
 | M4 Agent integration | The `ml-workflow` plugin in `max-skills` (mod, helper, skills) over the `spore` CLI; the reference coding loop | The reference loop survives a kill at every point and comes back (spec/host.md H37); it opens no PR |
 | M5 Browser and edge | IndexedDB and Cloudflare profiles, export and handover | Real target tests and documented liveness limits |
-| M6 Ecosystem | WIT store plugins, activity SDK, registry and import frontends; spores, Wasm actions and their registries (spore distribution map, #240; names in [C19](design/c19-distribution-terms.md)) | Third-party implementation passes public conformance |
+| M6 Ecosystem | WIT store plugins, activity SDK, registry and import frontends; spores, the actions they export and their registries (spore distribution map, #240; names in [C19](design/c19-distribution-terms.md)) | Third-party implementation passes public conformance |
 
 ## Tickets that should exist before implementation starts
 

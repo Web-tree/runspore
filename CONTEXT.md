@@ -40,7 +40,7 @@ _Avoid_: kernel artifact, certified artifact, kernel bundle, "the wasm"
 
 **Step runner**:
 A WebAssembly component of world `runspore:runner/runner@0.2.0`, or of the 0.1 track (`0.1.1` and before), that a `component` action names as its `module`: its exports start, probe and stop the step's work, and it reaches the machine only through the host imports the action's grants allow. The build seals it into the workflow artifact, so a run keeps the runner it started with.
-_Avoid_: plugin, extension, wasm helper, Wasm action (a compute component a spore exports), "the module" alone (an artifact is a component too)
+_Avoid_: plugin, extension, wasm helper, Wasm action (its component only computes), "the module" alone (an artifact is a component too)
 
 **Grant**:
 One thing a step runner may do, listed under the action's `grants` by kind: a program it may start, a socket it may reach, a folder it may read, a folder it may write into. The host enforces the list and never asks; a call outside it fails the step.
@@ -290,15 +290,31 @@ _Avoid_: response format, answer type
 
 ### Distribution
 
-These terms name how workflows and Wasm actions are shared and installed (C19), and where spores sit in a repository (C22). "Package" keeps its meaning above.
+These terms name how workflows and actions are shared and installed (C19, C23), and where spores sit in a repository (C22). "Package" keeps its meaning above.
 
 **Spore**:
-A versioned unit of distribution that provides workflows, Wasm actions, or both, under one name and version. A person installs it from a registry; its author describes it in an author manifest. Written in code, `spore` is the CLI and never the unit.
+A versioned unit of distribution that provides workflows, actions, or both, under one name and version. A person installs it from a registry; its author describes it in an author manifest. Written in code, `spore` is the CLI and never the unit.
 _Avoid_: package (the workflow document), crate, bundle, plugin, module
 
+**Action**:
+What a step calls: a signature plus a binding. One is written in a workflow's settings, private to that workflow, or in an action folder that a spore can export.
+_Avoid_: function, task, activity (the node kind)
+
+**Signature**:
+An action's promise to its callers: the input and node parameters it accepts, its outcomes, the shape of the output for each, and its effect class. An action can replace another whose signature it fits.
+_Avoid_: interface (WIT's word), contract (alone)
+
+**Binding**:
+How an action runs: a command, a component, a native function, an external actor or a workflow.
+_Avoid_: action (alone), implementation, kind (alone)
+
+**Action folder**:
+A folder holding `action.json`, an action's signature and binding, with the files they name. The unit a spore exports for steps to call. A build links it into the workflow that uses it, so a run never looks it up.
+_Avoid_: action package, plugin, module
+
 **Wasm action**:
-A pure WebAssembly component that a spore exports for steps to call: input and node parameters go in, an outcome and output come back, and it starts and supervises nothing. An action in a settings file names it. "Action" alone always means that binding, never the component, so this term is always written in full. A step runner is a different component that supervises processes.
-_Avoid_: action (alone), function, step runner, plugin, module
+An action whose binding is a WebAssembly component that only computes: input and node parameters go in, an outcome and output come back, and it starts and supervises nothing. A step runner is a different component that supervises processes.
+_Avoid_: function, step runner, plugin, module
 
 **Author manifest**:
 `spore.toml`, the TOML file an author writes to describe a spore, or a project that only consumes spores: what it is, what it exports and what it depends on.
