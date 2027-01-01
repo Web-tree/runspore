@@ -73,6 +73,22 @@ impl Links {
     }
 }
 
+/// Adds the workflows of `linked` to a package's. One name for two different workflows is
+/// refused: one of them would run in place of the other.
+pub(crate) fn join(packages: &mut Map<String, Value>, linked: &Linked) -> Result<(), BuildError> {
+    for (name, package) in &linked.workflows {
+        if packages.get(name).is_some_and(|there| there != package) {
+            return Err(BuildError {
+                code: "use.name-clash",
+                file: PathBuf::from(WORKFLOWS_DIR).join(name),
+                message: "two different linked workflows have this name; please report this".into(),
+            });
+        }
+        packages.insert(name.clone(), package.clone());
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub(crate) struct Linked {
     pub shared: Shared,
@@ -146,9 +162,11 @@ fn nested_name(name: &str, own: &str) -> String {
     format!("{}.{}", &whole[..100], short_hash(&[&whole]))
 }
 
-/// Finds and checks every shared action the settings `value` of `folder` name.
+/// Finds and checks every shared action the settings `value` name, those of a workflow
+/// folder or of a child in it. Both are in the spore root `spore`, the workflow's: a
+/// child is part of its workflow, whatever files its folder holds.
 pub(crate) fn links(
-    folder: &Path,
+    spore: Option<&Path>,
     value: &Value,
     machine: &Machine,
     stack: &Stack,
@@ -159,7 +177,7 @@ pub(crate) fn links(
         let here = pointer("/actions", id);
         let before = links.found.len();
         beside(used, &here, &mut links.found);
-        let linked = link(folder, used, &here, machine, stack, &mut links.found)?;
+        let linked = link(spore, used, &here, machine, stack, &mut links.found)?;
         match linked {
             Some(linked) if links.found.len() == before => {
                 links.actions.insert(id.clone(), linked);
@@ -185,7 +203,7 @@ fn beside(used: &Value, here: &str, found: &mut Vec<Diagnostic>) {
 }
 
 fn link(
-    folder: &Path,
+    spore: Option<&Path>,
     used: &Value,
     here: &str,
     machine: &Machine,
@@ -204,7 +222,7 @@ fn link(
         found.push(named("use.missing-spore"));
         return Ok(None);
     }
-    let Some(root) = spore_root(folder) else {
+    let Some(root) = spore else {
         found.push(named("use.no-spore-root"));
         return Ok(None);
     };
@@ -223,7 +241,7 @@ fn link(
         found.push(d);
         return Ok(None);
     }
-    crate::action_stays_inside(&root, &target)?;
+    crate::action_stays_inside(root, &target)?;
     let real = target.canonicalize().unwrap_or(target.clone());
     if stack.contains(&real) {
         found.push(named("use.cycle"));

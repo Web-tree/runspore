@@ -344,6 +344,7 @@ saying what it does ([C23](../docs/design/c23-actions-as-a-deliverable.md) R1):
 
 `use` is the name of a folder `actions/<name>/` of the spore the workflow is in: the
 nearest folder, from the workflow's own up, that holds `spore.toml` or is a `.spore/`.
+A child workflow is in the spore of its root.
 Beside it only `retry` and `priority` may stand, and each replaces the action's; an
 action with a `workflow` binding takes neither. The
 build **links** it: the package holds the action as if it had been written here, with the

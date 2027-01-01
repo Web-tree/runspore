@@ -496,6 +496,7 @@ fn links_of(
     machine: &Machine,
     stack: &link::Stack,
 ) -> Result<BTreeMap<closure::Def, link::Links>, BuildError> {
+    let spore = link::spore_root(root);
     let children = closure::children(root).into_iter().map(Some);
     let mut links = BTreeMap::new();
     for def in std::iter::once(None).chain(children) {
@@ -506,7 +507,7 @@ fn links_of(
         let settings = std::fs::read_to_string(folder.join(SETTINGS_FILE)).unwrap_or_default();
         // Settings that are not JSON link nothing; the folder's own check says so.
         let value: Value = serde_json::from_str(&settings).unwrap_or_default();
-        let mut own = link::links(&folder, &value, machine, stack)?;
+        let mut own = link::links(spore.as_deref(), &value, machine, stack)?;
         own.keep_clear_of(&closure::children(root));
         links.insert(def, own);
     }
@@ -559,10 +560,8 @@ pub(crate) fn check_in(
     }
     // The workflows linked actions run join the children, whichever folder links them.
     for linked in links.values().flat_map(|l| l.actions.values()) {
-        for (name, package) in &linked.workflows {
-            packages.insert(name.clone(), package.clone());
-            drafts.insert(name.clone(), package.clone());
-        }
+        link::join(&mut packages, linked)?;
+        link::join(&mut drafts, linked)?;
         for file in &linked.workflow_files {
             let key = (file.path.clone(), file.owner.clone());
             files.entry(key).or_insert_with(|| file.clone());
@@ -661,9 +660,7 @@ fn check_child(
         .filter_map(|name| links.get(&Some(name)))
         .flat_map(|l| l.actions.values())
     {
-        for (name, package) in &linked.workflows {
-            packages.insert(name.clone(), package.clone());
-        }
+        link::join(&mut packages, linked)?;
         files.extend(linked.workflow_files.iter().cloned());
     }
     if let (Some(built), false) = (&mut checked.built, packages.is_empty()) {

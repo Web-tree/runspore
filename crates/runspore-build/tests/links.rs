@@ -537,3 +537,41 @@ fn what_a_command_maps_is_measured_where_it_lands() {
         }
     }
 }
+
+/// A child workflow is part of its workflow, and so of its spore, whatever its folder
+/// holds: one name never leads to two actions in one package.
+#[test]
+fn a_child_uses_the_actions_of_its_workflow_s_spore() {
+    let spore = Spore::new("child-spore");
+    for (folder, argv) in [("", "ours"), ("workflows/w/workflows/inner/", "theirs")] {
+        let action = json!({"format": "runspore.action/0.1", "signature": {"effect": "pure"},
+                            "binding": {"kind": "workflow"}});
+        spore.write(
+            &format!("{folder}actions/lint/action.json"),
+            &action.to_string(),
+        );
+        let run = json!({"kind": "command", "argv": [argv], "effect": "pure"});
+        spore.workflow(&format!("{folder}actions/lint"), run);
+    }
+    spore.write(
+        "workflows/w/workflows/inner/spore.toml",
+        "format = \"runspore.spore/0.1\"\n",
+    );
+    spore.workflow("workflows/w/workflows/inner", json!({"use": "lint"}));
+    let dot = "digraph w {\n  dialect=\"runspore/0.2\"; start=a;\n  a -> b -> done;\n  done [kind=complete];\n}\n";
+    spore.write("workflows/w/workflow.dot", dot);
+    let inner = json!({"kind": "workflow", "workflow": "inner", "effect": "pure"});
+    let settings = json!({"format": "runspore.workflow/0.2",
+                          "actions": {"a": {"use": "lint"}, "b": inner},
+                          "nodes": {"a": {"action": "a"}, "b": {"action": "b"}}});
+    spore.write("workflows/w/settings.json", &settings.to_string());
+    let package = spore.built("workflows/w").package;
+    accepted(&package);
+    let workflows = package["workflows"].as_object().unwrap();
+    assert_eq!(workflows.len(), 2, "{:?}", workflows.keys());
+    assert_eq!(
+        package["actions"]["a"]["workflow"],
+        workflows["inner"]["actions"]["work"]["workflow"]
+    );
+    assert!(!package.to_string().contains("theirs"));
+}
