@@ -13,6 +13,7 @@ use runspore_types::digest;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::link::Located;
 use crate::manifest::{Dependency, Manifest, Source, ACTIONS_DIR, MANIFEST_FILE};
 use crate::{
     action, check, check_manifest_on, encode_artifact, BuildError, Built, File, Machine, Report,
@@ -102,6 +103,16 @@ pub struct Spore {
     files: BTreeMap<String, File>,
 }
 
+/// Where the dependencies of the spore in `folder` are, by the key its manifest has for
+/// each: every one that can be found.
+pub fn dependencies(folder: &Path, machine: &Machine) -> BTreeMap<String, Located> {
+    let Some(file) = crate::manifest_in(folder) else {
+        return BTreeMap::new();
+    };
+    let root = folder.join(file.parent().unwrap_or(Path::new("")));
+    crate::link::dependencies(&root, machine)
+}
+
 /// What checking a spore with its exports gives.
 #[derive(Debug)]
 pub struct CheckedSpore {
@@ -125,6 +136,7 @@ fn exports(
     machine: &Machine,
 ) -> Result<CheckedSpore, BuildError> {
     let root = folder.join(&checked.root);
+    let machine = &machine.clone().exporting();
     let mut report = checked.report;
     let (mut workflows, mut signatures) = (BTreeMap::new(), BTreeMap::new());
     let (mut allows, mut files) = (Allows::default(), Vec::new());
@@ -160,8 +172,8 @@ fn exports(
         });
     };
     let mut held = BTreeMap::new();
-    for file in files {
-        // A file is named from its own folder, which is in the spore.
+    // Another spore's files are its own release's, wherever it sits.
+    for file in files.into_iter().filter(|file| !file.foreign) {
         if let Some(path) = inside(&root, &file.origin) {
             held.insert(path, file);
         }
@@ -177,6 +189,7 @@ fn exports(
             bytes: crate::read_file(&path)?.into_bytes(),
             step_path: None,
             origin: path,
+            foreign: false,
         },
     );
     Ok(CheckedSpore {
@@ -191,7 +204,8 @@ fn exports(
     })
 }
 
-/// `path` from `root`, with `/` between its parts.
+/// `path` from `root`, with `/` between its parts, both as they are written: a file
+/// reached through a link inside the spore keeps the path its author gave it.
 fn inside(root: &Path, path: &Path) -> Option<String> {
     let absolute = |p: &Path| std::path::absolute(p).ok();
     let path = absolute(path)?;

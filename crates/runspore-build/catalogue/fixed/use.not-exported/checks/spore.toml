@@ -1,0 +1,7 @@
+format = "runspore.spore/0.1"
+
+[spore]
+name = "checks"
+
+[exports]
+actions = ["lint"]

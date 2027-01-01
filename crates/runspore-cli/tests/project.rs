@@ -607,3 +607,103 @@ fn the_home_folder_is_never_a_project_folder() {
     assert_eq!(created["root"], json!(repo.root));
     assert_eq!(listed(&repo, &repo.root).1, json!(repo.root));
 }
+
+#[test]
+fn install_locks_the_local_spores_and_changes_nothing_twice() {
+    let (repo, local) = with_local_spore("install");
+    let lock = repo.root.join(".spore/spore.lock");
+    let install =
+        |cwd: &Path, more: &[&str]| repo.spore(cwd, &[&["--json", "install"], more].concat());
+    let missing = install(&repo.root, &["--locked"]);
+    assert_eq!(missing.json()["error"]["code"], "install.lock-outdated");
+    assert!(!lock.exists());
+
+    // From inside the local spore too, the lock is the project's.
+    let first = ok(&install(&local, &[]));
+    assert_eq!(
+        (&first["changed"], &first["lock"]),
+        (&json!(true), &json!(lock))
+    );
+    let text = read(&lock);
+    assert!(text.contains("source = \"path+spores/images\""), "{text}");
+    assert!(!local.join("spore.lock").exists());
+    let again = ok(&install(&repo.root, &["--locked"]));
+    assert_eq!(again["changed"], json!(false));
+    assert_eq!(read(&lock), text);
+
+    // A dependency taken out leaves the lock.
+    std::fs::write(repo.root.join(".spore/spore.toml"), FORMAT).unwrap();
+    assert_eq!(ok(&install(&repo.root, &[]))["spores"], json!([]));
+    assert!(!read(&lock).contains("[[spore]]"));
+}
+
+#[test]
+fn a_project_that_depends_on_nothing_gets_no_lock() {
+    let repo = Repo::new("install-none");
+    std::fs::create_dir(repo.root.join(".spore")).unwrap();
+    assert_eq!(
+        ok(&repo.spore(&repo.root, &["--json", "install"]))["changed"],
+        json!(false)
+    );
+    assert!(!repo.root.join(".spore/spore.lock").exists());
+    let outside = Repo::new("install-outside");
+    let refused = outside.spore(&outside.root, &["--json", "install"]);
+    assert_eq!(refused.json()["error"]["code"], "project.not-found");
+}
+
+#[test]
+fn a_workflow_of_a_dependency_is_named_with_it() {
+    let (repo, local) = with_local_spore("named");
+    let start = |name: &str| repo.spore(&repo.root, &["--json", "start", name]);
+    let code = |name: &str| start(name).json()["error"]["code"].clone();
+    assert_eq!(code("images/thumbs"), "workflow.not-exported");
+    let manifest =
+        format!("{FORMAT}[spore]\nname = \"images\"\n[exports]\nworkflows = [\"thumbs\"]\n");
+    std::fs::write(local.join("spore.toml"), manifest).unwrap();
+    ok(&start("images/thumbs"));
+    // A path that exists is a path, and a first part that is no dependency is one too.
+    std::fs::create_dir(repo.root.join("images")).unwrap();
+    workflow(&repo.root.join("images/thumbs"), "local", "true", None);
+    let listed = ok(&repo.spore(&repo.root, &["--json", "validate", "images/thumbs"]));
+    assert_eq!(listed["valid"], json!(true));
+    assert_ne!(code("nothing/thumbs"), json!("workflow.not-exported"));
+}
+
+/// A workflow another spore exports is held to what an export may use, however it is
+/// reached; the same workflow is that spore's own inside it.
+#[test]
+fn a_dependency_s_workflow_may_not_need_its_dev_dependencies() {
+    let (repo, local) = with_local_spore("export-rule");
+    let manifest = format!(
+        "{FORMAT}[spore]\nname = \"images\"\n[exports]\nworkflows = [\"thumbs\"]\n\
+         [dev-dependencies]\nfixtures = {{ path = \"fixtures\" }}\n"
+    );
+    std::fs::write(local.join("spore.toml"), manifest).unwrap();
+    let fixtures = local.join("fixtures");
+    std::fs::create_dir_all(fixtures.join("actions/fake")).unwrap();
+    let exports =
+        format!("{FORMAT}[spore]\nname = \"fixtures\"\n[exports]\nactions = [\"fake\"]\n");
+    std::fs::write(fixtures.join("spore.toml"), exports).unwrap();
+    let action = r#"{"format": "runspore.action/0.1", "signature": {"effect": "pure"},
+        "binding": {"kind": "command", "argv": ["true"]}}"#;
+    std::fs::write(fixtures.join("actions/fake/action.json"), action).unwrap();
+    let settings = r#"{"format": "runspore.workflow/0.2", "actions": {"step": {"use": "fixtures/fake"}},
+        "nodes": {"work": {"action": "step"}}}"#;
+    std::fs::write(local.join("workflows/thumbs/settings.json"), settings).unwrap();
+    for command in ["start", "validate"] {
+        let out = repo.spore(&repo.root, &["--json", command, "images/thumbs"]);
+        assert_eq!(
+            out.code(),
+            Some(2),
+            "{command}: {}{}",
+            out.stdout,
+            out.stderr
+        );
+        assert!(
+            out.stdout.contains("use.unknown-dependency"),
+            "{}",
+            out.stdout
+        );
+        ok(&repo.spore(&local, &["--json", command, "thumbs"]));
+    }
+}

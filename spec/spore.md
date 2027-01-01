@@ -2,11 +2,11 @@
 
 **Status: specified on 2027-01-01.** Built so far: `spore validate` checks the author
 manifest (§1, §2) and the workflows and actions it exports, every command finds the
-spore and the project it is in ([cli.md](cli.md), Project folder), a workflow links the
-shared actions of its own spore (§2), and `spore build` makes a spore artifact (§5).
-`spore` has none of the other commands below until their tickets land: local
-dependencies and the lock (#249), installing (#250), what a run records (#251),
-publishing (#253) and the official registry (#260).
+spore and the project it is in ([cli.md](cli.md), Project folder), `spore build` makes a
+spore artifact (§5), a workflow links shared actions of its own spore and of local
+spores (§2), and `spore install` resolves those into `spore.lock` (§3, §4). Everything
+that needs a registry waits for its ticket: installing (#250), what a run records
+(#251), publishing (#253) and the official registry (#260).
 
 A **spore** is a versioned unit that provides workflows, actions, or both. This file
 says what an author writes (§1, §2), how versions are chosen (§3), what resolution
@@ -75,7 +75,8 @@ Rules:
 - **M4.** Each spore declares its own direct dependencies. A spore never sees a
   dependency of the project it sits in, or of another spore.
 - **M5.** An exported action's binding is not `native`. An exported workflow or action
-  that needs a dev-dependency is an error.
+  that uses a dev-dependency is an error (`use.unknown-dependency`): to an export it is
+  no dependency at all.
 - **M6.** A folder holding both `spore.toml` and `.spore/` is refused (C22 R3).
 - **M7.** `spore.toml`, and every file an export is read from, is inside the spore root
   once symbolic links are resolved, and a project's `.spore/` is inside the project. One that is not is `manifest.outside`, and nothing of it
@@ -118,10 +119,11 @@ alias with `spore` naming the real one.
 - **R2.** In `settings.json`, an action names another with `"use"`. `"use": "lint"` is
   this spore's `actions/lint/`. In `"use": "<dependency>/<action>"` the last `/`
   separates the dependency key from the export. Only `retry` and `priority` may stand
-  beside `use`. The first form is built ([dot.md](dot.md) §4, Shared actions).
+  beside `use` ([dot.md](dot.md) §4, Shared actions). Only an action the other spore
+  exports can be named (`use.not-exported`).
 - **R3.** On the command line, a bare name is a workflow of the current spore (C22 L4).
   `<dependency>/<workflow>` is an exported workflow of a dependency of the current
-  spore, when no such path exists. `@<publisher>/<name>/<workflow>` also names a spore
+  spore, when no such path exists (`workflow.not-exported` when it is not exported). `@<publisher>/<name>/<workflow>` also names a spore
   that is not a dependency (§8).
 - **R4.** The build replaces `use` with the action, and the package holds none
   ([C23](../docs/design/c23-actions-as-a-deliverable.md) R2). An action with a
@@ -152,6 +154,8 @@ Two versions are on one **track** when `^` of the lower admits the higher.
 - **V6.** A pre-release is chosen only when a requirement names one of the same
   version.
 - **V7.** A cycle among spores is refused with `resolve.cycle`, naming it.
+- **V8.** A `path` that leads to no `spore.toml` is `resolve.missing-path`, and a manifest
+  with problems `resolve.broken-manifest`, each naming the manifest it was met in.
 
 ## 4. The lock
 
@@ -183,11 +187,14 @@ name = "local"
 source = "path+spores/local"
 ```
 
-- **L1.** `source` is the registry's address or the local spore's path, never an alias.
-  When a `dependencies` item would name two entries, it also carries the source.
+- **L1.** `source` is the registry's address, or the local spore's path from the folder
+  of the lock, never an alias. An item of `dependencies` is the name, then the version
+  when there is one; when it would name two entries, also the source:
+  `lib (path+user/a/lib)`. A local spore that gives itself no name has its folder's.
 - **L2.** Entries are sorted by name, version, then source, and lists are sorted. The
   same graph always gives the same bytes.
-- **L3.** A local spore has no digest and no `allows`: it is the project's own code.
+- **L3.** A local spore has no digest and no `allows`: it is the project's own code. A
+  build reads it where it is, so the lock need not be current to use one.
 - **L4.** `allows` is what a person agreed this spore may do (§7).
 - **L5.** Changing the lock never changes a run that has started.
 - **L6.** A published spore carries no lock. Whoever installs it resolves its
@@ -228,7 +235,8 @@ digest (artifact.md §4); `executable` is `true` when the file had any execute b
 - **A4.** The same files give the same bytes, wherever the folder is.
 - **A5.** `spore inspect` prints the manifest, each exported action's signature with its
   schemas in package form, and what the spore may do (§7). The last two are worked out
-  from the files it holds.
+  from the files it holds. When an export uses a spore that is not here, they are null and
+  `missing` lists the dependencies.
 - **A6.** It is not a workflow: `start` and `run` refuse it and list its workflows
   (`workflow.spore-artifact`). `build --composed` is for one workflow
   (`build.composed-spore`).
@@ -321,7 +329,7 @@ never uploads, pushes or merges.
 | --- | --- |
 | `spore add <spore>[@<requirement>] [--registry <alias>] [--as <alias>]` | Writes the dependency to `spore.toml`, creating the file when missing, then installs. Without a requirement, `^` of the newest version |
 | `spore remove <dependency>` | Takes it out and resolves again |
-| `spore install [--locked]` | Installs what the lock holds, resolving only what it lacks. With `--locked`, a lock that would change is an error |
+| `spore install [--locked]` | Installs what the lock holds, resolving only what it lacks. With `--locked`, a lock that would change is `install.lock-outdated`. So far it resolves local spores only; a dependency without a `path` is `resolve.needs-registry` (#250) |
 | `spore update [<dependency>]` | Moves one dependency, or all, to the newest versions their requirements admit |
 | `spore cache clean` | Empties the spore cache |
 

@@ -1,13 +1,15 @@
 //! Argument parsing and the commands of spec/cli.md.
 
 use std::collections::hash_map::RandomState;
+use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::{ArgGroup, Args, Parser, Subcommand};
-use runspore_build::{Applicability, Machine, Report};
+use runspore_build::link::Located;
+use runspore_build::{lock, Applicability, Machine, Report};
 use runspore_host::needs::{Need, Needs};
 use runspore_host::{
     validate_artifact, ActivityRegistry, Engine, EngineConfig, HeldSlot, HostError, NativeRunner,
@@ -97,6 +99,12 @@ pub struct Cli {
 pub enum Command {
     /// Create the project folder `.spore/` at the repository root.
     Init,
+    /// Resolve the project's dependencies and write its `spore.lock`.
+    Install {
+        /// Fail instead of changing `spore.lock`.
+        #[arg(long)]
+        locked: bool,
+    },
     /// Build a workflow and check it and its actions without touching the database.
     /// Reports every problem at once.
     Validate {
@@ -444,6 +452,7 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
     }
     match &cli.command {
         Command::Init => return project::init(&cwd),
+        Command::Install { locked } => return install(&cwd, *locked),
         Command::Validate {
             workflow,
             short,
@@ -455,7 +464,8 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
                 strict: *strict,
                 fix: *fix,
             };
-            return validate(cli, &project::workflow(workflow, &cwd)?, options);
+            let named = project::workflow(workflow, &cwd)?;
+            return validate(cli, &named.path, options, &machine_for(named.exported));
         }
         Command::Explain { code } => return explain(code.as_deref()),
         Command::Capabilities => return capabilities(),
@@ -533,6 +543,7 @@ pub async fn execute(cli: &Cli) -> Result<Output, Fail> {
     }
     match &cli.command {
         Command::Init
+        | Command::Install { .. }
         | Command::Validate { .. }
         | Command::Explain { .. }
         | Command::Capabilities
@@ -738,6 +749,14 @@ fn machine() -> Machine {
     Machine::here().offering(registry().capabilities())
 }
 
+/// [`machine`], for a workflow of the current spore or one another spore exports.
+fn machine_for(exported: bool) -> Machine {
+    match exported {
+        true => machine().exporting(),
+        false => machine(),
+    }
+}
+
 fn completions(shell: clap_complete::Shell) -> Result<Output, Fail> {
     use clap::CommandFactory;
     let mut script = Vec::new();
@@ -811,7 +830,7 @@ fn workflows(cwd: &Path) -> Result<Output, Fail> {
 /// `inputSchema`, read from its file when `settings.json` names one. Null when the
 /// workflow has none or does not build; `validate` reports what is wrong with it.
 fn input_schema(folder: &Path) -> Value {
-    Source::folder(folder)
+    Source::folder(folder, &machine())
         .ok()
         .and_then(|source| source.input_schema())
         .unwrap_or(Value::Null)
@@ -828,12 +847,12 @@ struct Check {
 /// folder gets every problem at once, on stderr; stdout says only that it is valid. An
 /// artifact is checked as `start` checks it, and any other file is refused as `start`
 /// refuses it.
-fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> {
+fn validate(cli: &Cli, workflow: &Path, options: Check, machine: &Machine) -> Result<Output, Fail> {
     let workflow = spore_folder(workflow);
     let folder = match runspore_build::entry(workflow).map_err(build_fail)? {
         runspore_build::Entry::Folder(folder) => folder,
         runspore_build::Entry::Document(_) => {
-            let source = Source::read(workflow)?;
+            let source = Source::read(workflow, machine)?;
             let package = source.validate(cli)?;
             return done(
                 json!({"valid": true, "problems": "0", "warnings": "0", "diagnostics": [],
@@ -844,9 +863,10 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
     };
     let mut fixes = Fixes::default();
     let (report, package) = match runspore_build::check_manifest(&folder) {
-        None if runspore_build::is_action(&folder) => {
-            (validate_action(&folder, &options, &mut fixes)?, None)
-        }
+        None if runspore_build::is_action(&folder) => (
+            validate_action(&folder, &options, &mut fixes, machine)?,
+            None,
+        ),
         Some(checked) => {
             let checked = checked.map_err(build_fail)?;
             (
@@ -854,7 +874,7 @@ fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> 
                 None,
             )
         }
-        None => validate_folder(cli, &folder, &options, &mut fixes)?,
+        None => validate_folder(cli, &folder, &options, &mut fixes, machine)?,
     };
     let Fixes {
         fixed,
@@ -932,11 +952,11 @@ fn validate_folder(
     folder: &Path,
     options: &Check,
     fixes: &mut Fixes,
+    machine: &Machine,
 ) -> Result<(Report, Option<Vec<u8>>), Fail> {
-    let machine = machine();
-    let mut checked = runspore_build::check(folder, &machine).map_err(build_fail)?;
+    let mut checked = runspore_build::check(folder, machine).map_err(build_fail)?;
     if options.fix && fixes.write(&checked.report)? {
-        checked = runspore_build::check(folder, &machine).map_err(build_fail)?;
+        checked = runspore_build::check(folder, machine).map_err(build_fail)?;
     }
     kernel_check(cli, folder, checked)
 }
@@ -955,29 +975,34 @@ fn validate_spore(
             checked = again.map_err(build_fail)?;
         }
     }
+    let exporting = machine().exporting();
     let mut report = checked.report;
     for name in &checked.workflows {
         let within = checked.root.join(runspore_build::WORKFLOWS_DIR).join(name);
-        let (child, _) = validate_folder(cli, &folder.join(&within), options, fixes)?;
+        let (child, _) = validate_folder(cli, &folder.join(&within), options, fixes, &exporting)?;
         report.add_child(&within.display().to_string(), child);
     }
     for name in &checked.actions {
         let actions = runspore_build::manifest::ACTIONS_DIR;
         let within = checked.root.join(actions).join(name);
-        let child = validate_action(&folder.join(&within), options, fixes)?;
+        let child = validate_action(&folder.join(&within), options, fixes, &exporting)?;
         report.add_child(&within.display().to_string(), child);
     }
     Ok(report)
 }
 
 /// Checks an action folder, and the workflow it holds when that is its binding.
-fn validate_action(folder: &Path, options: &Check, fixes: &mut Fixes) -> Result<Report, Fail> {
-    let machine = machine();
-    let mut report = runspore_build::action::check(folder, &machine)
+fn validate_action(
+    folder: &Path,
+    options: &Check,
+    fixes: &mut Fixes,
+    machine: &Machine,
+) -> Result<Report, Fail> {
+    let mut report = runspore_build::action::check(folder, machine)
         .map_err(build_fail)?
         .report;
     if options.fix && fixes.write(&report)? {
-        report = runspore_build::action::check(folder, &machine)
+        report = runspore_build::action::check(folder, machine)
             .map_err(build_fail)?
             .report;
     }
@@ -1119,7 +1144,7 @@ fn build(
     if runspore_build::manifest_in(&folder).is_some() {
         return build_spore(cli, &folder, output, composed, strict);
     }
-    let source = Source::folder(&folder)?;
+    let source = Source::folder(&folder, &machine())?;
     if let Some(report) = &source.report {
         if strict && report.warnings() > 0 {
             return Err(Fail::rejected(report));
@@ -1202,7 +1227,8 @@ fn build_spore(
     // What is written is what an installation will read: it is opened as one does, and
     // must say the same of itself and hold exports that run.
     let artifact = runspore_wasmtime::load_spore(&sealed.bytes)?;
-    let opened = Opened::new(&artifact, &target)?;
+    let found = runspore_build::spore::dependencies(folder, &machine());
+    let opened = Opened::new(&artifact, &target, found)?;
     if opened.spore.allows != spore.allows || opened.spore.signatures != spore.signatures {
         return Err(Fail::internal(
             "artifact.encode",
@@ -1225,6 +1251,77 @@ fn build_spore(
             artifact.digest
         ),
     )
+}
+
+/// `install`: resolves the project `cwd` is in and writes its lock when that changes it
+/// (spec/spore.md §4, §7). Only local spores so far: none is fetched.
+fn install(cwd: &Path, locked: bool) -> Result<Output, Fail> {
+    let root = project::spore_root(cwd)?.ok_or_else(|| {
+        Fail::usage(
+            "project.not-found",
+            format!(
+                "no project at or above {}: run `spore init`, or add a {}",
+                cwd.display(),
+                runspore_build::MANIFEST_FILE
+            ),
+        )
+    })?;
+    let path = root.join(lock::LOCK_FILE);
+    let before = lock::Lock::read(&root).map_err(build_fail)?;
+    let manifest = root.join(runspore_build::MANIFEST_FILE).is_file();
+    let resolved = match manifest {
+        true => lock::resolve(&root).map_err(build_fail)?,
+        // A project without a manifest depends on nothing.
+        false => lock::Lock::default(),
+    };
+    // A project that depends on nothing needs no lock; one that has a lock keeps it true.
+    let changed = match &before {
+        Some(before) => before.spores != resolved.spores,
+        None => !resolved.spores.is_empty(),
+    };
+    if changed && locked {
+        return Err(Fail::usage(
+            "install.lock-outdated",
+            format!(
+                "{} does not match the manifests: run `spore install` without --locked, and commit it",
+                path.display()
+            ),
+        ));
+    }
+    if changed {
+        write_whole(&path, resolved.text().as_bytes())
+            .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", path.display())))?;
+    }
+    let spores: Vec<Value> = (resolved.spores.iter())
+        .map(|s| json!({"name": s.name, "version": s.version, "source": s.source}))
+        .collect();
+    let count = match spores.len() {
+        1 => "1 spore".to_string(),
+        n => format!("{n} spores"),
+    };
+    let text = match changed {
+        true => format!("locked {count} in {}", path.display()),
+        false => format!("{count}, nothing changed"),
+    };
+    done(
+        json!({"lock": path, "changed": changed, "spores": spores}),
+        text,
+    )
+}
+
+/// Replaces the file at `path`, whole or not at all: the bytes go to a new file beside
+/// it, which then takes its name.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let beside = path.with_file_name(format!(".{name}.{}", std::process::id()));
+    let written = std::fs::File::create(&beside)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&beside, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
 }
 
 /// `<folder><suffix>` next to the folder: a sibling, never inside it.
@@ -1265,18 +1362,42 @@ fn inspect_artifact(path: &Path) -> Result<Output, Fail> {
 /// What a spore artifact is: its manifest, each exported action's signature, and what it
 /// may do, worked out from what it holds and not from what anyone says of it.
 fn inspect_spore(path: &Path, artifact: &SporeArtifact) -> Result<Output, Fail> {
-    let spore = Opened::new(artifact, path)?.spore;
-    let json = json!({"digest": artifact.digest, "manifest": artifact.manifest,
-                      "signatures": spore.signatures, "allows": spore.allows});
+    let mut json = json!({"digest": artifact.digest, "manifest": artifact.manifest,
+                          "signatures": null, "allows": null, "missing": []});
+    match Opened::new(artifact, path, BTreeMap::new()) {
+        Ok(opened) => {
+            json["signatures"] = json!(opened.spore.signatures);
+            json["allows"] = json!(opened.spore.allows);
+        }
+        // What it does through a spore that is not here cannot be told, and is not
+        // guessed at.
+        Err(fail) if only_lacks_spores(&fail) => {
+            let missing = artifact.manifest.dependencies.iter();
+            let missing = missing.map(|d| format!("{} {}", d.name, d.requirement));
+            json["missing"] = json!(missing.collect::<Vec<_>>());
+        }
+        Err(fail) => return Err(fail),
+    }
     let text = serde_json::to_string_pretty(&json)
         .map_err(|e| Fail::internal("json.encode", e.to_string()))?;
     done(json, text)
+}
+
+/// Whether all that is wrong is that other spores are not here.
+fn only_lacks_spores(fail: &Fail) -> bool {
+    let found = fail
+        .details
+        .as_ref()
+        .and_then(|d| d["diagnostics"].as_array());
+    found.is_some_and(|all| !all.is_empty() && all.iter().all(|d| d["code"] == "use.missing-spore"))
 }
 
 /// A spore artifact unpacked into a folder of its own and checked there.
 struct Opened {
     spore: runspore_build::spore::Spore,
     folder: PathBuf,
+    /// The machine it is checked for, which knows where its dependencies are.
+    machine: Machine,
     /// Holds `folder`, and removes it.
     _scratch: Scratch,
 }
@@ -1284,12 +1405,19 @@ struct Opened {
 impl Opened {
     /// Unpacks the artifact that came from `path`. One whose exports have problems is
     /// refused with them.
-    fn new(artifact: &SporeArtifact, path: &Path) -> Result<Self, Fail> {
+    /// `found` is where the spore's dependencies are, by the key it has for each: the
+    /// artifact holds none of them.
+    fn new(
+        artifact: &SporeArtifact,
+        path: &Path,
+        found: BTreeMap<String, Located>,
+    ) -> Result<Self, Fail> {
         let scratch = Scratch::new()?;
         let folder = scratch.0.join("spore");
         runspore_build::spore::unpack(artifact, &folder)
             .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", folder.display())))?;
-        let machine = runspore_build::Machine::unpacked();
+        let mut machine = Machine::unpacked();
+        machine.installed.insert(folder.clone(), found);
         let checked = runspore_build::spore::check_spore(&folder, &machine)
             .ok_or_else(|| {
                 let message = format!("{}: it holds no spore.toml", path.display());
@@ -1304,6 +1432,7 @@ impl Opened {
         Ok(Self {
             spore,
             folder,
+            machine,
             _scratch: scratch,
         })
     }
@@ -1341,8 +1470,7 @@ impl Opened {
                 .map_err(|e| {
                     Fail::internal("file.unwritable", format!("{}: {e}", trial.display()))
                 })?;
-            let machine = runspore_build::Machine::unpacked();
-            let checked = runspore_build::check(&trial, &machine).map_err(build_fail)?;
+            let checked = runspore_build::check(&trial, &self.machine).map_err(build_fail)?;
             let Some(built) = checked.built else {
                 return Err(Fail::rejected(&checked.report));
             };
@@ -1595,7 +1723,8 @@ struct StartRequest {
 
 impl StartRequest {
     fn read(command: &'static str, args: &StartArgs, cwd: &Path) -> Result<Self, Fail> {
-        let source = Source::read(&project::workflow(&args.workflow, cwd)?)?;
+        let named = project::workflow(&args.workflow, cwd)?;
+        let source = Source::read(&named.path, &machine_for(named.exported))?;
         let input = match (&args.input, &args.input_file) {
             (Some(text), _) => parse_json("--input", text)?,
             (None, Some(path)) => {
@@ -2452,9 +2581,9 @@ struct Source {
 impl Source {
     /// A folder, its `workflow.dot`, or an artifact file. Any other file is refused:
     /// `spore` 0.2 reads no JSON workflow document (spec/cli.md).
-    fn read(path: &Path) -> Result<Self, Fail> {
+    fn read(path: &Path, machine: &Machine) -> Result<Self, Fail> {
         match runspore_build::entry(path).map_err(build_fail)? {
-            runspore_build::Entry::Folder(folder) => Self::folder(&folder),
+            runspore_build::Entry::Folder(folder) => Self::folder(&folder, machine),
             runspore_build::Entry::Document(path) => {
                 let bytes = read_file(&path)?;
                 if !bytes.starts_with(WASM_MAGIC) {
@@ -2493,8 +2622,8 @@ impl Source {
 
     /// Builds the folder in memory and loads its artifact like a prebuilt one. A folder
     /// with problems is refused with every one of them.
-    fn folder(folder: &Path) -> Result<Self, Fail> {
-        let checked = runspore_build::check(folder, &machine()).map_err(build_fail)?;
+    fn folder(folder: &Path, machine: &Machine) -> Result<Self, Fail> {
+        let checked = runspore_build::check(folder, machine).map_err(build_fail)?;
         let Some(built) = checked.built else {
             return Err(Fail::rejected(&checked.report));
         };

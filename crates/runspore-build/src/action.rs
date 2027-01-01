@@ -131,7 +131,7 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<CheckedAction, BuildErr
     let here = folder
         .canonicalize()
         .unwrap_or_else(|_| folder.to_path_buf());
-    check_in(folder, machine, &vec![here])
+    check_in(folder, machine, &Stack::at(folder).with(here))
 }
 
 /// [`check`], while the actions of `stack`, this one the last, are being linked.
@@ -194,6 +194,7 @@ pub(crate) fn check_in(
             bytes: text.clone().into_bytes(),
             step_path: None,
             origin: folder.join(ACTION_FILE),
+            foreign: false,
         });
         shared.files.sort_by(|a, b| a.path.cmp(&b.path));
     }
