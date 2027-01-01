@@ -1389,12 +1389,7 @@ fn only_lacks_spores(fail: &Fail) -> bool {
         .details
         .as_ref()
         .and_then(|d| d["diagnostics"].as_array());
-    let codes: Vec<&str> = (found.into_iter().flatten())
-        .filter_map(|d| d["code"].as_str())
-        .collect();
-    // An action of its own that cannot be checked for that reason is broken for it too.
-    let follows = ["use.missing-spore", "use.broken-action"];
-    codes.contains(&follows[0]) && codes.iter().all(|code| follows.contains(code))
+    found.is_some_and(|all| !all.is_empty() && all.iter().all(|d| d["code"] == "use.missing-spore"))
 }
 
 /// A spore artifact unpacked into a folder of its own and checked there.

@@ -2036,7 +2036,7 @@ example = "use.unknown-action"
 code = "use.missing-spore"
 severity = "problem"
 title = '''Spore that is not here'''
-message = '''{name} is an action of a spore that is not installed.'''
+message = '''{name} needs a spore that is not installed.'''
 fix = '''run   spore install   or give the dependency the path of a folder that holds its spore.toml.'''
 args = { name = "input" }
 example = "use.missing-spore"

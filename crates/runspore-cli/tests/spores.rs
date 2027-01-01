@@ -463,15 +463,21 @@ fn a_spore_s_step_runners_are_tried_wherever_they_are() {
     }
 }
 
-/// A spore that uses an action of a local spore is built without it, and is still tried
-/// whole; what the other does is not told by looking at this one alone.
+/// A spore that uses an action of a local spore, through an action of its own too, is
+/// built without it and without what that one uses in turn, and is still tried whole;
+/// what the others do is not told by looking at this one alone.
 #[test]
 fn a_spore_that_uses_another_is_built_and_inspected_without_it() {
     let manifest = MANIFEST.replace("[\"thumbnails\"]", "[\"thumbnails\"]\nactions = [\"day\"]")
         + "\n[dependencies]\n\"@acme/checks\" = { path = \"checks\", version = \"1.2\" }\n";
-    let settings = r#"{"format": "runspore.workflow/0.2", "actions": {"work": {"use": "@acme/checks/lint"}},
-        "nodes": {"work": {"action": "work"}}}"#;
-    let dir = spore("spore-uses", "images", &manifest, settings);
+    let uses = |action: &str| {
+        format!(
+            r#"{{"format": "runspore.workflow/0.2", "actions": {{"work": {{"use": "{action}"}}}},
+            "nodes": {{"work": {{"action": "work"}}}}}}"#
+        )
+    };
+    // Only through its own action does the workflow need the other spore.
+    let dir = spore("spore-uses", "images", &manifest, &uses("day"));
     let dot = |name: &str| {
         format!("digraph {name} {{\n  dialect=\"runspore/0.2\"; start=work;\n  work -> done;\n  done [kind=complete];\n}}\n")
     };
@@ -491,15 +497,24 @@ fn a_spore_that_uses_another_is_built_and_inspected_without_it() {
         &action(r#"{"kind": "workflow"}"#),
     );
     write("actions/day/workflow.dot", &dot("day"));
-    write("actions/day/settings.json", settings);
-    write(
-        "checks/spore.toml",
-        "format = \"runspore.spore/0.1\"\n[spore]\nname = \"@acme/checks\"\n[exports]\nactions = [\"lint\"]\n",
-    );
+    write("actions/day/settings.json", &uses("@acme/checks/lint"));
+    let other = |name: &str, more: &str| {
+        format!("format = \"runspore.spore/0.1\"\n[spore]\nname = \"{name}\"\n[exports]\nactions = [\"lint\"]\n{more}")
+    };
+    let needs = "[dependencies]\nrules = { path = \"../rules\" }\n";
+    write("checks/spore.toml", &other("@acme/checks", needs));
     write(
         "checks/actions/lint/action.json",
-        &action(r#"{"kind": "command", "argv": ["sh"]}"#),
+        &action(r#"{"kind": "workflow"}"#),
     );
+    write("checks/actions/lint/workflow.dot", &dot("lint"));
+    write("checks/actions/lint/settings.json", &uses("rules/lint"));
+    write("rules/spore.toml", &other("rules", ""));
+    write(
+        "rules/actions/lint/action.json",
+        &action(r#"{"kind": "command", "argv": ["sh"], "assets": ["all.txt"]}"#),
+    );
+    write("rules/actions/lint/all.txt", "none");
     let out = dir.run(&["--json", "build", "images", "-o", "out.wasm"]);
     assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
 
@@ -508,8 +523,17 @@ fn a_spore_that_uses_another_is_built_and_inspected_without_it() {
     let seen = seen.json();
     assert_eq!(seen["missing"], json!(["@acme/checks 1.2"]));
     assert_eq!(seen["allows"], Value::Null);
-    let entries = seen["manifest"]["entries"].as_array().unwrap();
-    assert!(!entries
-        .iter()
-        .any(|e| e["path"].as_str().unwrap().contains("checks")));
+    let entries = seen["manifest"]["entries"].as_array().unwrap().iter();
+    let paths: Vec<&str> = entries.map(|e| e["path"].as_str().unwrap()).collect();
+    assert_eq!(
+        paths,
+        [
+            "actions/day/action.json",
+            "actions/day/settings.json",
+            "actions/day/workflow.dot",
+            "spore.toml",
+            "workflows/thumbnails/settings.json",
+            "workflows/thumbnails/workflow.dot",
+        ]
+    );
 }

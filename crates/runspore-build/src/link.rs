@@ -395,14 +395,14 @@ fn link(
     let checked = action::check_in(&target, machine, &stack.with(real))?;
     let Some(mut shared) = checked.shared else {
         // A circle is found at its far end; where it starts is where it is understood.
-        let circle = checked
-            .report
-            .codes()
-            .iter()
-            .any(|code| code == "use.cycle");
-        found.push(match circle {
-            true => named("use.cycle"),
-            false => {
+        // So is a spore that is not here, when nothing else is wrong.
+        let codes = checked.report.codes();
+        let circle = codes.iter().any(|code| code == "use.cycle");
+        let missing = codes.iter().all(|code| code == "use.missing-spore");
+        found.push(match (circle, missing) {
+            (true, _) => named("use.cycle"),
+            (_, true) => named("use.missing-spore"),
+            _ => {
                 let folder = stack.base.as_deref().unwrap_or(&root);
                 let path = Arg::Code(from(folder, &target));
                 named("use.broken-action").arg("path", path)
@@ -441,6 +441,10 @@ fn link(
             found.push(named("use.too-deep"));
             return Ok(None);
         }
+    }
+    if dependency_key.is_some() {
+        let files = shared.files.iter_mut().chain(&mut workflow_files);
+        files.for_each(|file| file.foreign = true);
     }
     Ok(Some(Linked {
         shared,

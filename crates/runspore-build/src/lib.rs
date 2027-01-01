@@ -272,6 +272,8 @@ pub struct File {
     pub step_path: Option<String>,
     /// The file itself, by the path that names it: what a spore artifact holds.
     pub origin: PathBuf,
+    /// It is a file of another spore, which a dependency led to.
+    pub foreign: bool,
 }
 
 /// What a build produces: the package and the files sealed beside it.
@@ -826,6 +828,7 @@ fn check_folder(
                 bytes: text.clone().into_bytes(),
                 step_path: None,
                 origin: path.clone(),
+                foreign: false,
             };
             files.insert((name.to_string(), None), file);
         }

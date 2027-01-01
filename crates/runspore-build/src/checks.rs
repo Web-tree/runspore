@@ -2678,6 +2678,7 @@ impl<'a> Checks<'a> {
                     bytes,
                     step_path: None,
                     origin: self.folder.join(&key.0),
+                    foreign: false,
                 },
             );
         }

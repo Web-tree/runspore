@@ -194,6 +194,7 @@ pub(crate) fn check_in(
             bytes: text.clone().into_bytes(),
             step_path: None,
             origin: folder.join(ACTION_FILE),
+            foreign: false,
         });
         shared.files.sort_by(|a, b| a.path.cmp(&b.path));
     }

@@ -10,7 +10,7 @@ A problem: the workflow does not build, and nothing runs.
 
 ```text
 ── Spore that is not here ── use.missing-spore/settings.json:3  use.missing-spore
-"@acme/checks/lint" is an action of a spore that is not installed.
+"@acme/checks/lint" needs a spore that is not installed.
 
   3 │   "actions": {"lint": {"use": "@acme/checks/lint"}},
     │                               ^^^^^^^^^^^^^^^^^^^
