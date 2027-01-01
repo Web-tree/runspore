@@ -17,6 +17,7 @@ mod compose;
 pub mod diagnostic;
 mod dot;
 pub mod edit;
+pub mod fits;
 pub mod manifest;
 mod near;
 pub mod report;

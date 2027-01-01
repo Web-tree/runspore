@@ -144,7 +144,7 @@ start can be sent again with corrected input.
 
 Schema `A` **fits** schema `B` when every value that fits `A` fits `B`. A step that
 narrows an action's output, and a new version of a shared action, are held to this
-([C23](../docs/design/c23-actions-as-a-deliverable.md) R3, R5). `runspore_schema::fits`
+([C23](../docs/design/c23-actions-as-a-deliverable.md) R3, R5). `runspore_build::fits`
 gives one of three answers and never guesses:
 
 - **Yes**, when the keywords prove it:

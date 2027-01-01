@@ -5,9 +5,11 @@
 //! The answer is never a guess. `Yes` is proved from the two schemas; `No` comes with a
 //! value that fits the one and not the other; anything else is `Unknown`.
 
+use std::cell::Cell;
+
 use serde_json::{json, Map, Value};
 
-use crate::{validate, DataError};
+use runspore_schema::{validate, DataError, MAX_BOUND};
 
 /// Integers the canonical domain holds: |n| ≤ 2^53 − 1.
 const MAX_SAFE: i64 = (1 << 53) - 1;
@@ -15,6 +17,36 @@ const MAX_SAFE: i64 = (1 << 53) - 1;
 const COUNTED: i64 = 256;
 /// The most values tried at one place when looking for one that does not fit.
 const TRIED: usize = 48;
+
+/// How much the values tried may hold in all, in bytes or so. A schema of a few lines can
+/// ask for values of gigabytes, and whoever wrote it may be a stranger.
+const BUDGET: usize = 4 * 1024 * 1024;
+
+/// What is left of [`BUDGET`].
+struct Budget(Cell<usize>);
+
+impl Budget {
+    fn full() -> Self {
+        Self(Cell::new(BUDGET))
+    }
+
+    /// Takes `cost`, or says that so much is not left.
+    fn take(&self, cost: usize) -> bool {
+        let left = self.0.get().checked_sub(cost);
+        self.0.set(left.unwrap_or(self.0.get()));
+        left.is_some()
+    }
+}
+
+/// About how much memory `value` holds.
+fn weight(value: &Value) -> usize {
+    32 + match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(weight).sum(),
+        Value::Object(map) => map.iter().map(|(k, v)| k.len() + weight(v)).sum(),
+        _ => 0,
+    }
+}
 
 /// The answer of [`fits`].
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +65,7 @@ pub fn fits(narrow: &Value, wide: &Value) -> Fit {
     if proved(narrow, wide) {
         return Fit::Yes;
     }
-    for value in values(narrow, wide) {
+    for value in values(narrow, wide, &Budget::full()) {
         if !validate(narrow, &value).is_empty() {
             continue;
         }
@@ -167,11 +199,14 @@ fn proved(narrow: &Value, wide: &Value) -> bool {
 
 /// Values of `narrow` at the places where `wide` is most likely to refuse one: each
 /// bound and the step past the other's, a key left out, a key added.
-fn values(narrow: &Value, wide: &Value) -> Vec<Value> {
+fn values(narrow: &Value, wide: &Value, budget: &Budget) -> Vec<Value> {
     let mut found = Vec::new();
     for narrow in branches(narrow) {
         for wide in branches(wide) {
-            for value in simple(narrow, wide) {
+            if found.len() >= TRIED {
+                return found;
+            }
+            for value in simple(narrow, wide, budget) {
                 if found.len() < TRIED && !found.contains(&value) {
                     found.push(value);
                 }
@@ -181,8 +216,10 @@ fn values(narrow: &Value, wide: &Value) -> Vec<Value> {
     found
 }
 
-fn simple(narrow: &Value, wide: &Value) -> Vec<Value> {
-    if let Some(all) = listed(narrow) {
+/// Each value is paid for before it is made.
+fn simple(narrow: &Value, wide: &Value, budget: &Budget) -> Vec<Value> {
+    if let Some(mut all) = listed(narrow) {
+        all.retain(|v| budget.take(weight(v)));
         return all;
     }
     let ((low, high), (least, most)) = (range(narrow), range(wide));
@@ -197,28 +234,32 @@ fn simple(narrow: &Value, wide: &Value) -> Vec<Value> {
         }
         Some("string") => sizes(narrow, wide)
             .into_iter()
+            .filter(|n| budget.take(32 + n))
             .map(|n| json!("x".repeat(n)))
             .collect(),
         Some("array") => {
             let any = json!({});
             let item = |schema: &Value| schema.get("items").unwrap_or(&any).clone();
-            let items = values(&item(narrow), &item(wide));
-            let fill = |n: usize, v: &Value| Value::Array(vec![v.clone(); n]);
+            let items = values(&item(narrow), &item(wide), budget);
+            let fill = |n: usize, v: &Value| {
+                let cost = weight(v).saturating_mul(n).saturating_add(32);
+                budget.take(cost).then(|| Value::Array(vec![v.clone(); n]))
+            };
             let mut out = Vec::new();
             for n in sizes(narrow, wide) {
                 match items.first() {
-                    Some(v) => out.push(fill(n, v)),
+                    Some(v) => out.extend(fill(n, v)),
                     None if n == 0 => out.push(json!([])),
                     None => {}
                 }
             }
             if high > 0 {
                 let n = usize::try_from(low.max(1)).unwrap_or(1);
-                out.extend(items.iter().map(|v| fill(n, v)));
+                out.extend(items.iter().filter_map(|v| fill(n, v)));
             }
             out
         }
-        Some("object") => objects(narrow, wide),
+        Some("object") => objects(narrow, wide, budget),
         _ => vec![
             Value::Null,
             json!(true),
@@ -240,10 +281,10 @@ fn sizes(narrow: &Value, wide: &Value) -> Vec<usize> {
         sizes.push((least - 1).clamp(low, high));
         sizes.push(most.saturating_add(1).clamp(low, high));
     }
-    if high <= crate::MAX_BOUND {
+    if high <= MAX_BOUND {
         sizes.push(high);
     }
-    sizes.retain(|n| *n <= crate::MAX_BOUND + 1);
+    sizes.retain(|n| *n <= MAX_BOUND + 1);
     sizes.sort_unstable();
     sizes.dedup();
     sizes
@@ -252,13 +293,13 @@ fn sizes(narrow: &Value, wide: &Value) -> Vec<usize> {
         .collect()
 }
 
-fn objects(narrow: &Value, wide: &Value) -> Vec<Value> {
+fn objects(narrow: &Value, wide: &Value, budget: &Budget) -> Vec<Value> {
     let (has, wants) = (properties(narrow), properties(wide));
     let any = json!({});
     let given = required(narrow);
     let choices: Vec<(&String, Vec<Value>)> = has
         .iter()
-        .map(|(key, schema)| (key, values(schema, wants.get(key).unwrap_or(&any))))
+        .map(|(key, schema)| (key, values(schema, wants.get(key).unwrap_or(&any), budget)))
         .collect();
     let mut base = Map::new();
     for (key, values) in &choices {
@@ -269,24 +310,32 @@ fn objects(narrow: &Value, wide: &Value) -> Vec<Value> {
             };
         }
     }
+    let held = weight(&Value::Object(base.clone()));
     let with = |key: &str, value: &Value| {
-        let mut object = base.clone();
-        object.insert(key.to_string(), value.clone());
-        Value::Object(object)
+        let cost = held + key.len() + weight(value);
+        budget.take(cost).then(|| {
+            let mut object = base.clone();
+            object.insert(key.to_string(), value.clone());
+            Value::Object(object)
+        })
     };
     let mut out = vec![Value::Object(base.clone())];
     for (key, values) in &choices {
-        out.extend(values.iter().map(|v| with(key, v)));
+        out.extend(values.iter().filter_map(|v| with(key, v)));
     }
     if !closed(narrow) {
         for (key, want) in wants.iter().filter(|(key, _)| !has.contains_key(*key)) {
-            out.extend(values(&any, want).iter().map(|v| with(key, v)));
+            out.extend(
+                values(&any, want, budget)
+                    .iter()
+                    .filter_map(|v| with(key, v)),
+            );
         }
         let mut extra = "extra".to_string();
         while has.contains_key(&extra) || wants.contains_key(&extra) {
             extra.push('_');
         }
-        out.push(with(&extra, &Value::Null));
+        out.extend(with(&extra, &Value::Null));
     }
     out
 }
@@ -415,6 +464,29 @@ mod tests {
         assert_eq!(fits(&narrow, &wide), Fit::Unknown);
     }
 
+    /// Schemas of a few lines that ask for gigabytes.
+    #[test]
+    fn a_small_schema_cannot_ask_for_much_memory() {
+        let long = json!({"type": "string", "minLength": 65_530});
+        let many = |items: &Value| json!({"type": "array", "maxItems": 65_536, "items": items});
+        let Fit::No { value, .. } = fits(&many(&long), &json!({"type": "string"})) else {
+            panic!("an empty list shows it");
+        };
+        assert_eq!(value, json!([]));
+        let full = |items: &Value| json!({"type": "array", "minItems": 65_536, "maxItems": 65_536, "items": items});
+        // Only a value too large to make would show it.
+        let huge = full(&full(&json!({"type": "integer"})));
+        assert_eq!(fits(&huge, &json!({"type": "string"})), Fit::Unknown);
+        let mut deep = long;
+        for _ in 0..8 {
+            deep = json!({"type": "object", "required": ["a"],
+                          "properties": {"a": many(&deep), "b": many(&deep)}});
+        }
+        let budget = Budget::full();
+        let held: usize = values(&deep, &json!({}), &budget).iter().map(weight).sum();
+        assert!(held <= BUDGET, "{held}");
+    }
+
     /// A small generator, the same on every run.
     struct Dice(u64);
 
@@ -486,14 +558,13 @@ mod tests {
         let (mut yes, mut no, mut unknown) = (0, 0, 0);
         for _ in 0..20_000 {
             let (narrow, wide, other) = (dice.schema(2), dice.schema(2), dice.schema(2));
-            crate::check(&narrow, crate::ROOT_LEVEL).unwrap();
+            runspore_schema::check(&narrow, runspore_schema::ROOT_LEVEL).unwrap();
             match fits(&narrow, &wide) {
                 Fit::Yes => {
                     yes += 1;
-                    for value in values(&narrow, &wide)
-                        .into_iter()
-                        .chain(values(&narrow, &other))
-                    {
+                    let mut tried = values(&narrow, &wide, &Budget::full());
+                    tried.extend(values(&narrow, &other, &Budget::full()));
+                    for value in tried {
                         if validate(&narrow, &value).is_empty() {
                             let errors = validate(&wide, &value);
                             assert!(errors.is_empty(), "{narrow} in {wide}: {value} {errors:?}");
