@@ -133,6 +133,21 @@ fn a_link_out_of_the_spore_is_refused_and_its_target_is_never_shown() {
     std::fs::write(dir.file("elsewhere/settings.json"), SECRET).unwrap();
     symlink(dir.file("elsewhere"), &folder).unwrap();
     refused(&dir, "images");
+    // Inside the project is not inside the spore, whichever of them is named.
+    let dir = spore("spore-link-project", "app/.spore", MANIFEST, SETTINGS);
+    std::fs::write(dir.file("secret"), SECRET).unwrap();
+    std::fs::write(dir.file("app/config"), SECRET).unwrap();
+    let file = dir.file("app/.spore/workflows/thumbnails/settings.json");
+    std::fs::remove_file(&file).unwrap();
+    symlink(dir.file("app/config"), &file).unwrap();
+    refused(&dir, "app");
+    refused(&dir, "app/.spore");
+    // The project folder itself may not lead out of the project.
+    let dir = spore("spore-link-root", "other", MANIFEST, SETTINGS);
+    std::fs::write(dir.file("secret"), SECRET).unwrap();
+    std::fs::create_dir(dir.file("app")).unwrap();
+    symlink(dir.file("other"), dir.file("app/.spore")).unwrap();
+    refused(&dir, "app");
     // A link that stays inside is fine.
     let dir = spore("spore-link-inside", "images", MANIFEST, SETTINGS);
     let file = dir.file("images/workflows/thumbnails/settings.json");

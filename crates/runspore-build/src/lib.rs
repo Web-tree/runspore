@@ -378,7 +378,11 @@ pub fn check_manifest(folder: &Path) -> Option<Result<CheckedManifest, BuildErro
 }
 
 fn read_manifest(folder: &Path, file: &Path, root: PathBuf) -> Result<CheckedManifest, BuildError> {
-    stays_inside(folder, &folder.join(file))?;
+    // The rule is the spore root's, however the spore was named; a project's `.spore` is
+    // itself inside the project.
+    let spore = folder.join(&root);
+    stays_inside(folder, &spore)?;
+    stays_inside(&spore, &folder.join(file))?;
     let text = read_file(&folder.join(file))?;
     let absolute = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
     let read = manifest::read(&text, &absolute.join(&root));
@@ -414,7 +418,7 @@ fn read_manifest(folder: &Path, file: &Path, root: PathBuf) -> Result<CheckedMan
     )
     .of_file(file.display().to_string());
     for name in &workflows {
-        workflow_stays_inside(folder, &folder.join(&root).join(WORKFLOWS_DIR).join(name))?;
+        workflow_stays_inside(&spore, &spore.join(WORKFLOWS_DIR).join(name))?;
     }
     Ok(CheckedManifest {
         report,
