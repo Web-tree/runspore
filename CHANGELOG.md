@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.17.0](https://github.com/Web-tree/runspore/compare/v0.16.0...v0.17.0) (2027-01-01)
+
+
+### Features
+
+* **247:** spore validate checks action.json ([#448](https://github.com/Web-tree/runspore/issues/448)) ([215ec9e](https://github.com/Web-tree/runspore/commit/215ec9eba7c7355506050d427c56ad0898329f2f))
+* **252:** find spore roots and the project they are in ([#447](https://github.com/Web-tree/runspore/issues/447)) ([1c67f84](https://github.com/Web-tree/runspore/commit/1c67f84bc274a3105d5ee3f6107a65cb4b9d72ea)), refs [#252](https://github.com/Web-tree/runspore/issues/252) [#377](https://github.com/Web-tree/runspore/issues/377)
+* **380:** tell whether one schema fits inside another ([#450](https://github.com/Web-tree/runspore/issues/450)) ([ea295ae](https://github.com/Web-tree/runspore/commit/ea295ae4b9925a950bfa44a51814a77499f90b4b))
+
 ## [0.16.0](https://github.com/Web-tree/runspore/compare/v0.15.7...v0.16.0) (2027-01-01)
 
 
