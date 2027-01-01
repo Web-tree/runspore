@@ -1,0 +1,9 @@
+── Schema outside what spore checks ── shared-action.schema-outside-subset/action.json:3  shared-action.schema-outside-subset
+The schema for "inputSchema" is outside what spore checks, at "/pattern": `pattern` is not in the schema subset.
+
+  3 │   "signature": {"effect": "idempotent", "inputSchema": {"type": "string", "pattern": "^a"}},
+    │                                                                           ^^^^^^^^^
+
+To fix: use only the parts of JSON Schema that spec/schema.md lists.
+
+1 problem in shared-action.schema-outside-subset. Nothing was run.

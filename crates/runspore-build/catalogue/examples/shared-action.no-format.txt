@@ -1,0 +1,9 @@
+── No format ────────────────── shared-action.no-format/action.json:1  shared-action.no-format
+action.json does not say which action format it is written in.
+
+  1 │ {
+    │ ^
+
+To fix: add   "format": "runspore.action/0.1"
+
+1 problem in shared-action.no-format. Nothing was run.

@@ -214,7 +214,8 @@ fn examples(bless: bool) -> Vec<String> {
         let example = root().join("examples").join(name);
         assert!(
             example.join("workflow.dot").is_file()
-                || runspore_build::manifest_in(&example).is_some(),
+                || runspore_build::manifest_in(&example).is_some()
+                || runspore_build::is_action(&example),
             "{}: no example folder {}",
             entry.code,
             example.display()
@@ -414,6 +415,12 @@ fn schema(bless: bool) -> Vec<String> {
     compare(
         &repo().join("spec/spore.schema.json"),
         &runspore_build::manifest::schema_text(),
+        &mut failures,
+        bless,
+    );
+    compare(
+        &repo().join("spec/action.schema.json"),
+        &runspore_build::action::schema_text(),
         &mut failures,
         bless,
     );

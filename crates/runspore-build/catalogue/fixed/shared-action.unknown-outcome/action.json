@@ -1,0 +1,5 @@
+{
+  "format": "runspore.action/0.1",
+  "signature": {"effect": "idempotent", "outputSchemas": {"ok": {"type": "object"}}},
+  "binding": {"kind": "command", "argv": ["make", "lint"]}
+}

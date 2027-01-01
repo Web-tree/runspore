@@ -156,3 +156,52 @@ fn a_link_out_of_the_spore_is_refused_and_its_target_is_never_shown() {
     let out = dir.run(&["validate", "images"]);
     assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
 }
+
+#[test]
+fn an_exported_action_is_checked_with_its_spore_and_by_itself() {
+    let manifest = MANIFEST.replace("[\"thumbnails\"]", "[\"thumbnails\"]\nactions = [\"lint\"]");
+    let dir = spore("spore-action", "images", &manifest, SETTINGS);
+    let folder = dir.file("images/actions/lint");
+    std::fs::create_dir_all(&folder).unwrap();
+    let write = |effect: &str| {
+        let text = format!(
+            r#"{{"format": "runspore.action/0.1", "signature": {{"effect": "{effect}"}},
+"binding": {{"kind": "command", "argv": ["sh", "-c", "true"]}}}}"#
+        );
+        std::fs::write(folder.join("action.json"), text).unwrap();
+    };
+    write("pure");
+    for entry in ["images", "images/actions/lint"] {
+        let out = dir.run(&["--json", "validate", entry]);
+        assert_eq!(out.code(), Some(0), "{entry}: {}{}", out.stdout, out.stderr);
+    }
+    // A mistake in the signature is shown where it is in action.json.
+    write("prue");
+    let out = dir.run(&["--json", "validate", "images"]);
+    assert_eq!(out.code(), Some(2));
+    let json = out.json();
+    assert_eq!(
+        found(&json),
+        [(
+            "action.unknown-effect".to_string(),
+            "images/actions/lint/action.json".to_string()
+        )]
+    );
+    assert_eq!(json["diagnostics"][0]["path"], "/signature/effect");
+}
+
+#[test]
+fn an_action_s_link_out_of_its_folder_is_refused_too() {
+    let manifest = MANIFEST.replace("workflows = [\"thumbnails\"]", "actions = [\"lint\"]");
+    let dir = spore("spore-link-action", "images", &manifest, SETTINGS);
+    std::fs::write(dir.file("secret"), "TOKEN=hunter2").unwrap();
+    let folder = dir.file("images/actions/lint");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink(dir.file("secret"), folder.join("action.json")).unwrap();
+    for entry in ["images", "images/actions/lint"] {
+        let out = dir.run(&["validate", entry]);
+        assert_eq!(out.code(), Some(2), "{}{}", out.stdout, out.stderr);
+        assert!(out.stderr.contains("manifest.outside"), "{}", out.stderr);
+        assert!(!out.stderr.contains("hunter2"), "{}", out.stderr);
+    }
+}

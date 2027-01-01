@@ -9,6 +9,7 @@
 //! Shared by the CLI and the host. It reads nothing outside the folder and needs no
 //! Graphviz installation.
 
+pub mod action;
 pub mod catalogue;
 mod checks;
 mod closure;
@@ -317,6 +318,12 @@ pub fn manifest_in(folder: &Path) -> Option<PathBuf> {
     .find(|file| folder.join(file).is_file())
 }
 
+/// Whether `folder` is an action folder: it holds `action.json`. One with a `workflow`
+/// binding is a workflow folder too.
+pub fn is_action(folder: &Path) -> bool {
+    folder.join(manifest::ACTION_FILE).is_file()
+}
+
 /// What checking an author manifest gives.
 #[derive(Debug)]
 pub struct CheckedManifest {
@@ -328,6 +335,8 @@ pub struct CheckedManifest {
     pub root: PathBuf,
     /// The exported workflows whose folders are there.
     pub workflows: Vec<String>,
+    /// The exported actions whose folders are there.
+    pub actions: Vec<String>,
 }
 
 /// Refuses `path` when it is there and, its symbolic links resolved, is not inside
@@ -365,6 +374,13 @@ fn workflow_stays_inside(folder: &Path, workflow: &Path) -> Result<(), BuildErro
     Ok(())
 }
 
+/// [`stays_inside`] for every file an action folder is always read from: with a
+/// `workflow` binding, a workflow's too.
+pub(crate) fn action_stays_inside(folder: &Path, action: &Path) -> Result<(), BuildError> {
+    stays_inside(folder, &action.join(manifest::ACTION_FILE))?;
+    workflow_stays_inside(folder, action)
+}
+
 /// Checks the author manifest `folder` holds (spec/spore.md §1 and §2); `None` when it
 /// holds none. The folders the manifest exports are not checked, only that they are
 /// there.
@@ -395,14 +411,14 @@ fn read_manifest(folder: &Path, file: &Path, root: PathBuf) -> Result<CheckedMan
         names.dedup();
         names
     };
-    let workflows = names("/exports/workflows")
-        .into_iter()
-        .filter(|n| manifest::is_label(n, 64))
-        .filter(|n| {
-            let export = folder.join(&root).join(WORKFLOWS_DIR).join(n);
-            export.join(DOT_FILE).is_file()
-        })
-        .collect();
+    let there = |kind: &str, file: &str| -> Vec<String> {
+        let exports = folder.join(&root).join(kind);
+        let mut names = names(&format!("/exports/{kind}"));
+        names.retain(|n| manifest::is_label(n, 64) && exports.join(n).join(file).is_file());
+        names
+    };
+    let workflows = there(WORKFLOWS_DIR, DOT_FILE);
+    let actions = there(manifest::ACTIONS_DIR, manifest::ACTION_FILE);
     let name = read
         .value
         .as_ref()
@@ -421,11 +437,15 @@ fn read_manifest(folder: &Path, file: &Path, root: PathBuf) -> Result<CheckedMan
     for name in &workflows {
         workflow_stays_inside(&spore, &spore.join(WORKFLOWS_DIR).join(name))?;
     }
+    for name in &actions {
+        action_stays_inside(&spore, &spore.join(manifest::ACTIONS_DIR).join(name))?;
+    }
     Ok(CheckedManifest {
         report,
         manifest: read.manifest,
         root,
         workflows,
+        actions,
     })
 }
 
@@ -819,6 +839,10 @@ pub struct Example {
 /// The report of an example folder, a workflow's or a spore's, on the examples'
 /// machine.
 pub fn example_report(folder: &Path) -> Option<Report> {
+    if is_action(folder) {
+        let checked = action::check(folder, &Machine::examples()).ok()?;
+        return Some(checked.report);
+    }
     match check_manifest(folder) {
         Some(checked) => checked.ok().map(|c| c.report),
         None => check(folder, &Machine::examples()).ok().map(|c| c.report),
@@ -869,7 +893,9 @@ pub fn example(code: &str) -> Option<Example> {
 /// What an entry's severity means, for its help page.
 fn severity(entry: &catalogue::Entry) -> &'static str {
     match entry.severity {
-        Severity::Problem if entry.code.starts_with("manifest.") => {
+        Severity::Problem
+            if entry.code.starts_with("manifest.") || entry.code.starts_with("shared-action.") =>
+        {
             "A problem: the spore does not build, and nothing runs."
         }
         Severity::Problem => "A problem: the workflow does not build, and nothing runs.",

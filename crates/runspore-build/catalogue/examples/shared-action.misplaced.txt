@@ -1,0 +1,9 @@
+── Key in the wrong part ── shared-action.misplaced/action.json:4  shared-action.misplaced
+"effect" is part of what callers rely on, not of how the action runs.
+
+  4 │   "binding": {"kind": "command", "argv": ["make", "lint"], "effect": "idempotent"}
+    │                                                            ^^^^^^^^
+
+To fix: move it from "binding" to "signature".
+
+1 problem in shared-action.misplaced. Nothing was run.

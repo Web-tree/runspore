@@ -1,0 +1,4 @@
+{
+  "signature": {"effect": "idempotent"},
+  "binding": {"kind": "command", "argv": ["make", "lint"]}
+}

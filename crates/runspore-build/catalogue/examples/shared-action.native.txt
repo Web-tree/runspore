@@ -1,0 +1,9 @@
+── Native function in a shared action ── shared-action.native/action.json:4  shared-action.native
+An action of kind "native" cannot be shared.
+
+  4 │   "binding": {"kind": "native", "function": "lint"}
+    │                       ^^^^^^^^
+
+To fix: bind it to a command, a component or a workflow.
+
+1 problem in shared-action.native. Nothing was run.
