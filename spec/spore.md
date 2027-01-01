@@ -1,9 +1,10 @@
 # Spores: manifest, lock, registry and installation
 
 **Status: specified on 2027-01-01.** Built so far: `spore validate` checks the author
-manifest (§1, §2) and the workflows and actions it exports, and every command finds the
-spore and the project it is in ([cli.md](cli.md), Project folder). `spore` has none of
-the other commands below until their tickets land: the spore artifact (#248), local
+manifest (§1, §2) and the workflows and actions it exports, every command finds the
+spore and the project it is in ([cli.md](cli.md), Project folder), a workflow links the
+shared actions of its own spore (§2), and `spore build` makes a spore artifact (§5).
+`spore` has none of the other commands below until their tickets land: local
 dependencies and the lock (#249), installing (#250), what a run records (#251),
 publishing (#253) and the official registry (#260).
 
@@ -194,38 +195,47 @@ source = "path+spores/local"
 
 ## 5. The spore artifact
 
-`spore build` of a spore root writes one **spore artifact**, `<name>-<version>.spore.wasm`.
-It uses the container of [artifact.md](artifact.md) §1, with a manifest of format
-`runspore.artifact/0.2`:
+`spore build` of a spore root, its `spore.toml` or a project that has one writes one
+**spore artifact**, by default `<name>-<version>.spore.wasm` in the current folder, the
+name without its publisher. It uses the container of [artifact.md](artifact.md) §1,
+with a manifest of its own:
 
 ```json
 {
-  "format": "runspore.artifact/0.2",
+  "format": "runspore.spore-artifact/0.1",
   "spore": {"name": "@acme/images", "version": "1.4.0"},
   "exports": {"workflows": ["thumbnails"], "actions": ["resize", "review"]},
-  "dependencies": [{"name": "@acme/text", "requirement": "^1.2",
+  "dependencies": [{"key": "@acme/text", "name": "@acme/text", "requirement": "1.2",
                     "registry": "https://github.com/Web-tree/runspore-registry"}],
-  "entries": [{"path": "actions/resize/action.json", "digest": "sha256:…", "kind": "source"}]
+  "entries": [{"path": "actions/resize/action.json", "digest": "sha256:…"}]
 }
 ```
 
-- **A1.** It holds `spore.toml`, every file of each exported folder that the build
-  reads, and every folder of the spore those use. Nothing else of the repository goes
-  in.
-- **A2.** It holds no dependency's content: `dependencies` lists them, without
-  dev-dependencies and with real registry addresses in place of aliases.
-- **A3.** Before sealing, the build links and checks every export as `spore validate`
-  does, against the versions in the author's lock.
-- **A4.** The same folder gives the same bytes.
-- **A5.** `spore inspect` lists the exports, each action's signature, the dependencies
-  and what the spore may do (§7).
+An entry's `path` is from the spore root and follows artifact.md §3; `digest` is a blob
+digest (artifact.md §4); `executable` is `true` when the file had any execute bit.
 
-A workflow folder still builds to a workflow artifact. One that links actions of other
-spores lists them in its manifest as `spores`, each with name, version, source and
-digest, and its format is then `runspore.artifact/0.2`. Without them the manifest stays
-`0.1`, byte for byte as today. A `spore` reads both. A run stores its workflow
-artifact, which holds everything the run needs, so cleaning the spore cache or changing
-the lock never touches it.
+- **A1.** It holds `spore.toml`, every file of each exported folder that the build
+  reads, and every file of a shared action of the spore those use, exported or not.
+  Nothing else of the repository goes in.
+- **A2.** It holds no dependency's content: `dependencies` lists them, without
+  dev-dependencies and with real registry addresses in place of aliases. A dependency
+  with a `path` and no `version` is refused (`publish.path-dependency`).
+- **A3.** Before sealing, the build links and checks every export as `spore validate`
+  does, and hands each workflow to the kernel. `[spore]` needs a `name` and a `version`
+  (`manifest.not-a-release`).
+- **A4.** The same files give the same bytes, wherever the folder is.
+- **A5.** `spore inspect` prints the manifest, each exported action's signature with its
+  schemas in package form, and what the spore may do (§7). The last two are worked out
+  from the files it holds.
+- **A6.** It is not a workflow: `start` and `run` refuse it and list its workflows
+  (`workflow.spore-artifact`). `build --composed` is for one workflow
+  (`build.composed-spore`).
+
+A workflow folder still builds to a workflow artifact, which holds every shared action it
+links. Once it links one of another spore (#249), its manifest lists those spores, each
+with name, version, source and digest (#251). A run stores its workflow artifact, which
+holds everything the run needs, so cleaning the spore cache or changing the lock never
+touches it.
 
 ## 6. The registry
 

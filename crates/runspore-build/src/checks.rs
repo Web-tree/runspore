@@ -83,6 +83,15 @@ const ENDING_SCHEMAS: SchemaCodes = SchemaCodes {
     level: runspore_schema::ENDING_LEVEL,
 };
 
+/// The schemas of a shared action's signature, in package form.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SignatureSchemas {
+    pub input: Option<Value>,
+    pub params: Option<Value>,
+    /// By outcome.
+    pub output: Map<String, Value>,
+}
+
 /// A shared action's schemas, which a step carries (`action.json`).
 const SIGNATURE_SCHEMAS: SchemaCodes = SchemaCodes {
     not_json: "shared-action.schema-not-json",
@@ -1931,9 +1940,9 @@ impl<'a> Checks<'a> {
 
     /// The schemas of a shared action's signature, with `declared` its outcomes: the
     /// value checked is `action.json`, not settings.
-    /// Returns its output schemas in package form.
-    pub(crate) fn signature_schemas(&mut self, declared: &[&str]) -> Map<String, Value> {
-        let mut packaged = Map::new();
+    /// Returns them in package form.
+    pub(crate) fn signature_schemas(&mut self, declared: &[&str]) -> SignatureSchemas {
+        let mut packaged = SignatureSchemas::default();
         self.found.phase(Phase::Settings);
         for field in ["inputSchema", "paramsSchema"] {
             let at = pointer("/signature", field);
@@ -1941,7 +1950,11 @@ impl<'a> Checks<'a> {
                 continue;
             }
             if let Some(schema) = self.value.pointer(&at).cloned() {
-                self.load_schema(&at, &schema, &SIGNATURE_SCHEMAS);
+                let schema = self.load_schema(&at, &schema, &SIGNATURE_SCHEMAS);
+                match field {
+                    "inputSchema" => packaged.input = schema,
+                    _ => packaged.params = schema,
+                }
             }
         }
         let schemas = self.value.pointer("/signature/outputSchemas");
@@ -1952,7 +1965,7 @@ impl<'a> Checks<'a> {
             }
             if declared.contains(&outcome.as_str()) {
                 if let Some(schema) = self.load_schema(&at, schema, &SIGNATURE_SCHEMAS) {
-                    packaged.insert(outcome.clone(), schema);
+                    packaged.output.insert(outcome.clone(), schema);
                 }
             } else {
                 self.push(
@@ -2657,6 +2670,7 @@ impl<'a> Checks<'a> {
                     executable: crate::executable(&target),
                     bytes,
                     step_path: None,
+                    origin: self.folder.join(&key.0),
                 },
             );
         }

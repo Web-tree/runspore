@@ -39,6 +39,12 @@ pub fn artifact(component: &[u8]) -> Digest {
     hash("artifact", &[component])
 }
 
+/// The plain SHA-256 of a file, as `sha256sum` gives it, for what other tools check: a
+/// spore artifact in a registry (spec/spore.md G1).
+pub fn file(bytes: &[u8]) -> Digest {
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+}
+
 /// Digest of one file inside a workflow artifact.
 pub fn blob(bytes: &[u8]) -> Digest {
     hash("blob", &[bytes])

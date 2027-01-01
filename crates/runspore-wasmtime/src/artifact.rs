@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use runspore_types::artifact::{Artifact, ArtifactError, Manifest};
+use runspore_types::artifact::{Artifact, ArtifactError, Manifest, SporeArtifact, SporeManifest};
 use runspore_types::digest;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
@@ -106,5 +106,21 @@ pub fn load_artifact(bytes: &[u8]) -> Result<Artifact, ArtifactError> {
         bytes: bytes.to_vec(),
         manifest,
         package,
+    })
+}
+
+/// Loads a spore artifact (spec/spore.md §5): its manifest, and every file it lists,
+/// each checked against its digest. Nothing the spore holds runs.
+pub fn load_spore(bytes: &[u8]) -> Result<SporeArtifact, ArtifactError> {
+    let mut reader = ArtifactReader::open(bytes)?;
+    let manifest = SporeManifest::decode(&reader.manifest()?)?;
+    let mut files = std::collections::BTreeMap::new();
+    for entry in &manifest.entries {
+        files.insert(entry.path.clone(), reader.entry(&entry.digest)?);
+    }
+    Ok(SporeArtifact {
+        digest: digest::file(bytes),
+        manifest,
+        files,
     })
 }

@@ -26,6 +26,7 @@ pub mod report;
 pub mod runner;
 pub mod settings;
 pub mod spans;
+pub mod spore;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -235,6 +236,8 @@ pub struct File {
     pub bytes: Vec<u8>,
     /// A linked action's file: its path in the step files (spec/artifact.md §2, `as`).
     pub step_path: Option<String>,
+    /// The file itself, by the path that names it: what a spore artifact holds.
+    pub origin: PathBuf,
 }
 
 /// What a build produces: the package and the files sealed beside it.
@@ -775,6 +778,7 @@ fn check_folder(
                 executable: executable(path),
                 bytes: text.clone().into_bytes(),
                 step_path: None,
+                origin: path.clone(),
             };
             files.insert((name.to_string(), None), file);
         }

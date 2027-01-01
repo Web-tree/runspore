@@ -16,7 +16,7 @@ use runspore_host::{
 };
 use runspore_kernel::NativeReducer;
 use runspore_store_sqlite::{Migration, SqliteStore, COMMIT_DATE, VERSION, VERSION_TEXT};
-use runspore_types::artifact::{Artifact, ArtifactError, Manifest};
+use runspore_types::artifact::{Artifact, ArtifactError, Manifest, SporeArtifact};
 use runspore_types::digest;
 use runspore_types::model::{ErrorInfo, Resolution};
 use runspore_types::reducer::Reducer;
@@ -829,14 +829,7 @@ struct Check {
 /// artifact is checked as `start` checks it, and any other file is refused as `start`
 /// refuses it.
 fn validate(cli: &Cli, workflow: &Path, options: Check) -> Result<Output, Fail> {
-    // `spore.toml` names its folder, as `workflow.dot` does.
-    let workflow = match workflow.file_name() {
-        Some(name) if name == runspore_build::MANIFEST_FILE => match workflow.parent() {
-            Some(dir) if !dir.as_os_str().is_empty() => dir,
-            _ => Path::new("."),
-        },
-        _ => workflow,
-    };
+    let workflow = spore_folder(workflow);
     let folder = match runspore_build::entry(workflow).map_err(build_fail)? {
         runspore_build::Entry::Folder(folder) => folder,
         runspore_build::Entry::Document(_) => {
@@ -1110,19 +1103,22 @@ fn build(
     composed: bool,
     strict: bool,
 ) -> Result<Output, Fail> {
-    let folder = match runspore_build::entry(folder).map_err(build_fail)? {
+    let folder = match runspore_build::entry(spore_folder(folder)).map_err(build_fail)? {
         runspore_build::Entry::Folder(folder) => folder,
         runspore_build::Entry::Document(path) => {
             return Err(Fail::usage(
                 "workflow.folder",
                 format!(
-                    "{}: `build` takes a workflow folder or its `{}`",
+                    "{}: `build` takes a spore, a workflow folder or its `{}`",
                     path.display(),
                     runspore_build::DOT_FILE
                 ),
             ))
         }
     };
+    if runspore_build::manifest_in(&folder).is_some() {
+        return build_spore(cli, &folder, output, composed, strict);
+    }
     let source = Source::folder(&folder)?;
     if let Some(report) = &source.report {
         if strict && report.warnings() > 0 {
@@ -1162,6 +1158,77 @@ fn build(
     )
 }
 
+/// `spore.toml` names its folder, as `workflow.dot` does.
+fn spore_folder(path: &Path) -> &Path {
+    match (path.file_name(), path.parent()) {
+        (Some(name), Some(dir)) if name == runspore_build::MANIFEST_FILE => {
+            match dir.as_os_str().is_empty() {
+                true => Path::new("."),
+                false => dir,
+            }
+        }
+        _ => path,
+    }
+}
+
+/// `build` of a spore: everything it exports is checked, and its files go into one spore
+/// artifact (spec/spore.md §5), by default in the current folder.
+fn build_spore(
+    cli: &Cli,
+    folder: &Path,
+    output: Option<&Path>,
+    composed: bool,
+    strict: bool,
+) -> Result<Output, Fail> {
+    if composed {
+        return Err(Fail::usage(
+            "build.composed-spore",
+            "--composed is for one workflow, which one host loads: build the workflow's folder",
+        ));
+    }
+    let checked = runspore_build::spore::check_spore(folder, &machine())
+        .expect("the folder has a manifest")
+        .map_err(build_fail)?;
+    let spore = match checked.spore {
+        Some(spore) if !runspore_build::spore::stops(&checked.report, strict) => spore,
+        _ => return Err(Fail::rejected(&checked.report)),
+    };
+    warn(cli, Some(&checked.report));
+    // The kernel's own checks of each workflow, as `validate` makes them.
+    for (name, built) in &spore.workflows {
+        let sealed = built.seal().map_err(build_fail)?;
+        let origin = folder.join(name);
+        let source = Source {
+            artifact: load(&sealed.bytes, &origin)?,
+            origin,
+            report: None,
+        };
+        source.validate(cli)?;
+    }
+    let sealed = spore.seal(folder).map_err(build_fail)?;
+    let target = match output {
+        Some(path) => path.to_path_buf(),
+        None => PathBuf::from(sealed.file_name()),
+    };
+    // What is written is what an installation will read.
+    let artifact = runspore_wasmtime::load_spore(&sealed.bytes)?;
+    std::fs::write(&target, &sealed.bytes)
+        .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", target.display())))?;
+    let about = &artifact.manifest.spore;
+    done(
+        json!({"artifact": target.display().to_string(), "digest": artifact.digest,
+               "bytes": sealed.bytes.len().to_string(), "spore": about,
+               "exports": artifact.manifest.exports, "allows": spore.allows}),
+        format!(
+            "built {} {} as {} ({})",
+            about.name,
+            about.version,
+            target.display(),
+            artifact.digest
+        ),
+    )
+}
+
 /// `<folder><suffix>` next to the folder: a sibling, never inside it.
 fn beside(folder: &Path, suffix: &str) -> Result<PathBuf, Fail> {
     let named = match folder.file_name() {
@@ -1183,7 +1250,11 @@ fn beside(folder: &Path, suffix: &str) -> Result<PathBuf, Fail> {
 
 /// The digest, manifest and package of an artifact file. Opens no database.
 fn inspect_artifact(path: &Path) -> Result<Output, Fail> {
-    let artifact = load(&read_file(path)?, path)?;
+    let bytes = read_file(path)?;
+    if let Ok(spore) = runspore_wasmtime::load_spore(&bytes) {
+        return inspect_spore(path, &spore);
+    }
+    let artifact = load(&bytes, path)?;
     let package: Value = serde_json::from_slice(&artifact.package)
         .map_err(|e| Fail::internal("json.decode", e.to_string()))?;
     let json = json!({"artifactDigest": artifact.digest, "manifest": artifact.manifest,
@@ -1191,6 +1262,55 @@ fn inspect_artifact(path: &Path) -> Result<Output, Fail> {
     let text = serde_json::to_string_pretty(&json)
         .map_err(|e| Fail::internal("json.encode", e.to_string()))?;
     done(json, text)
+}
+
+/// What a spore artifact is: its manifest, each exported action's signature, and what it
+/// may do, worked out from what it holds and not from what anyone says of it.
+fn inspect_spore(path: &Path, artifact: &SporeArtifact) -> Result<Output, Fail> {
+    let scratch = Scratch::new()?;
+    let folder = scratch.0.join("spore");
+    runspore_build::spore::unpack(artifact, &folder)
+        .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", folder.display())))?;
+    let unchecked = runspore_build::Machine::unchecked();
+    let invalid = |why: String| {
+        let message = format!("{}: {why}", path.display());
+        Fail::usage("artifact.invalid", message)
+    };
+    let checked = runspore_build::spore::check_spore(&folder, &unchecked)
+        .ok_or_else(|| invalid("it holds no spore.toml".into()))?
+        .map_err(build_fail)?;
+    let Some(spore) = checked.spore else {
+        let mut report = checked.report;
+        report.set_folder(path.display().to_string());
+        return Err(Fail::rejected(&report));
+    };
+    let json = json!({"digest": artifact.digest, "manifest": artifact.manifest,
+                      "signatures": spore.signatures, "allows": spore.allows});
+    let text = serde_json::to_string_pretty(&json)
+        .map_err(|e| Fail::internal("json.encode", e.to_string()))?;
+    done(json, text)
+}
+
+/// A folder of its own under the system's temporary one, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self, Fail> {
+        use std::os::unix::fs::DirBuilderExt;
+        let folder = std::env::temp_dir().join(generated("spore"));
+        // Made by this call and for this user alone: a name someone else took is refused.
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&folder)
+            .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", folder.display())))?;
+        Ok(Self(folder))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A file of the run's stored artifact, as raw bytes; never the source folder.
@@ -2275,6 +2395,18 @@ impl Source {
                              document",
                             path.display(),
                             runspore_build::DOT_FILE
+                        ),
+                    ));
+                }
+                if let Ok(spore) = runspore_wasmtime::load_spore(&bytes) {
+                    let names = spore.manifest.exports.workflows.join(", ");
+                    return Err(Fail::usage(
+                        "workflow.spore-artifact",
+                        format!(
+                            "{} is a whole spore, {}, not one workflow; its workflows: {}",
+                            path.display(),
+                            spore.manifest.spore.name,
+                            if names.is_empty() { "none" } else { &names }
                         ),
                     ));
                 }

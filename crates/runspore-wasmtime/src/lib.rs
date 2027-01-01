@@ -11,7 +11,7 @@
 mod artifact;
 mod convert;
 
-pub use artifact::{load_artifact, ArtifactReader};
+pub use artifact::{load_artifact, load_spore, ArtifactReader};
 
 use std::path::Path;
 
