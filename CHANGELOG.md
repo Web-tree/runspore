@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/Web-tree/runspore/compare/v0.15.7...v0.16.0) (2027-01-01)
+
+
+### Features
+
+* **247:** spore validate checks spore.toml ([#446](https://github.com/Web-tree/runspore/issues/446)) ([e744d03](https://github.com/Web-tree/runspore/commit/e744d039efef9eb8c2acdc566371787381f1ed15))
+
 ## [0.15.7](https://github.com/Web-tree/runspore/compare/v0.15.6...v0.15.7) (2026-12-31)
 
 
