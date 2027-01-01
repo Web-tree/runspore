@@ -344,7 +344,7 @@ impl<'a> Checks<'a> {
     // Values JSON allows and the package does not
     // ------------------------------------------------------------------
 
-    fn canonical(&mut self) {
+    pub(crate) fn canonical(&mut self) {
         for odd in self.spans.odd.clone() {
             match odd {
                 Odd::Duplicate(at, span) => {
@@ -1765,6 +1765,9 @@ impl<'a> Checks<'a> {
         self.found.phase(Phase::Settings);
         for field in ["inputSchema", "paramsSchema"] {
             let at = pointer("/signature", field);
+            if self.broken.touches(&at) {
+                continue;
+            }
             if let Some(schema) = self.value.pointer(&at).cloned() {
                 self.load_schema(&at, &schema, &SIGNATURE_SCHEMAS);
             }
@@ -1772,6 +1775,9 @@ impl<'a> Checks<'a> {
         let schemas = self.value.pointer("/signature/outputSchemas");
         for (outcome, schema) in schemas.and_then(Value::as_object).into_iter().flatten() {
             let at = pointer("/signature/outputSchemas", outcome);
+            if self.broken.touches(&at) {
+                continue;
+            }
             if declared.contains(&outcome.as_str()) {
                 self.load_schema(&at, schema, &SIGNATURE_SCHEMAS);
             } else {

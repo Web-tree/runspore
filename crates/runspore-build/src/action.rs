@@ -13,6 +13,7 @@ use crate::dot::Dialect;
 use crate::manifest::ACTION_FILE;
 use crate::near::closest;
 use crate::report::Report;
+use crate::settings::Broken;
 use crate::spans::Spans;
 use crate::{canonical, checks, BuildError, Machine, DOT_FILE};
 
@@ -138,8 +139,18 @@ pub fn check(folder: &Path, machine: &Machine) -> Result<CheckedAction, BuildErr
     match (&parsed, &spans) {
         (Ok(value), Some(spans)) => {
             if value.is_object() {
+                // What JSON allows and the package does not, such as a key given twice, is
+                // looked for in the file itself: the stand-in below cannot show it.
+                let closure = Closure::default();
+                let mut checks = checks::Checks::new(
+                    folder, "", None, value, spans, &text, &mut found, machine, &closure, None,
+                );
+                checks.canonical();
+                let broken = checks.broken;
                 shape(value, &mut found);
-                workflow = binding(folder, &name, value, spans, &text, machine, &mut found)?;
+                workflow = binding(
+                    folder, &name, value, spans, &text, machine, broken, &mut found,
+                )?;
             } else {
                 found.push(
                     Diagnostic::new("settings.not-object", At::value(""))
@@ -203,6 +214,7 @@ fn shape(value: &Value, found: &mut Found) {
         }
     }
     keys(value, "/signature", &SIGNATURE, found);
+    schema_types(value, found);
     let binding = value.get("binding").and_then(Value::as_object);
     for key in binding.into_iter().flat_map(Map::keys) {
         if SIGNATURE.contains(&key.as_str()) {
@@ -221,6 +233,29 @@ fn shape(value: &Value, found: &mut Found) {
             }
             found.push(d);
         }
+    }
+}
+
+/// The signature's schemas are each an object or a file's name; the stand-in has none of
+/// them.
+fn schema_types(value: &Value, found: &mut Found) {
+    let schema = |v: &Value| v.is_object() || v.is_string();
+    let either = "a schema, or the name of a file holding one";
+    for field in ["inputSchema", "paramsSchema"] {
+        let at = pointer("/signature", field);
+        if value.pointer(&at).is_some_and(|v| !schema(v)) {
+            wrong_type(&at, either, found);
+        }
+    }
+    let at = "/signature/outputSchemas";
+    match value.pointer(at) {
+        None => {}
+        Some(Value::Object(schemas)) => {
+            for (outcome, _) in schemas.iter().filter(|(_, v)| !schema(v)) {
+                wrong_type(&pointer(at, outcome), either, found);
+            }
+        }
+        Some(_) => wrong_type(at, "an object of schemas by outcome", found),
     }
 }
 
@@ -266,6 +301,7 @@ fn keys(value: &Value, at: &str, allowed: &[&str], found: &mut Found) {
 
 /// The binding with the signature it implements. Returns the report of the workflow a
 /// `workflow` binding runs.
+#[allow(clippy::too_many_arguments)]
 fn binding(
     folder: &Path,
     name: &str,
@@ -273,6 +309,7 @@ fn binding(
     spans: &Spans,
     text: &str,
     machine: &Machine,
+    broken: Broken,
     found: &mut Found,
 ) -> Result<Option<Report>, BuildError> {
     let empty = Map::new();
@@ -351,6 +388,7 @@ fn binding(
             .filter_map(Value::as_str)
             .collect(),
     };
+    checks.broken = broken;
     checks.signature_schemas(&declared);
     for d in schemas.list {
         found.push(d);
@@ -541,6 +579,49 @@ mod tests {
             file(r#"{"effect": "pure"}"#, r#"{"kind": "command"}"#),
             one("command.no-argv", "/binding")
         );
+    }
+
+    #[test]
+    fn a_schema_is_an_object_or_a_file_name() {
+        let binding = r#"{"kind": "command", "argv": ["make"]}"#;
+        for (signature, path) in [
+            (r#""inputSchema": 42"#, "/signature/inputSchema"),
+            (r#""paramsSchema": false"#, "/signature/paramsSchema"),
+            (r#""outputSchemas": []"#, "/signature/outputSchemas"),
+            (
+                r#""outputSchemas": {"ok": null}"#,
+                "/signature/outputSchemas/ok",
+            ),
+        ] {
+            let text = format!(
+                r#"{{"format": "{FORMAT}", "signature": {{"effect": "pure", {signature}}}, "binding": {binding}}}"#
+            );
+            assert_eq!(
+                found(&text),
+                one("settings.wrong-type", path),
+                "{signature}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_json_allows_and_the_package_does_not_is_refused() {
+        let run = r#"{"kind": "command", "argv": ["make"]}"#;
+        let codes = |text: String| -> Vec<String> {
+            found(&text).into_iter().map(|(code, _)| code).collect()
+        };
+        for signature in [
+            r#"{"effect": "unsafe", "effect": "pure"}"#,
+            r#"{"effect": "pure", "inputSchema": {"type": "integer", "minimum": 1.5}}"#,
+        ] {
+            let text =
+                format!(r#"{{"format": "{FORMAT}", "signature": {signature}, "binding": {run}}}"#);
+            assert_eq!(codes(text.clone()).len(), 1, "{text}: {:?}", found(&text));
+        }
+        let workflow = format!(
+            r#"{{"format": "{FORMAT}", "signature": {{"effect": "pure", "effect": "pure"}}, "binding": {{"kind": "workflow"}}}}"#
+        );
+        assert!(codes(workflow).contains(&"settings.repeated-key".to_string()));
     }
 
     #[test]
