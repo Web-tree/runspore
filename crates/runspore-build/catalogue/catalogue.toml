@@ -1678,3 +1678,223 @@ message = '''Step {step} has an arrow for the outcome {outcome}, but workflow {c
 fix = '''use an outcome it ends with: {declared}, or add {outcome} to "outcomes" of workflow {child}.'''
 args = { outcome = "computed", child = "input", declared = "computed" }
 example = "dot.unknown-child-outcome"
+
+# ---------------------------------------------------------------------------
+# spore.toml, the author manifest (spec/spore.md)
+# ---------------------------------------------------------------------------
+
+[[code]]
+code = "manifest.not-toml"
+severity = "problem"
+title = '''Not TOML'''
+message = '''{file} stops being TOML here: {why}.'''
+fix = '''correct the TOML at this spot; a missing quote or bracket is the usual cause.'''
+args = { why = "code" }
+example = "manifest.not-toml"
+
+[[code]]
+code = "manifest.no-format"
+severity = "problem"
+title = '''No format'''
+message = '''{file} does not say which manifest format it is written in.'''
+fix = '''add this line at the top:   format = "runspore.spore/0.1"'''
+why = '''the format says how spore reads the rest of the file.'''
+example = "manifest.no-format"
+
+[[code]]
+code = "manifest.unknown-format"
+severity = "problem"
+title = '''Unknown format'''
+message = '''{file} is written in format {format}, which this spore does not know.'''
+fix = '''change it to "runspore.spore/0.1", or use a newer spore.'''
+args = { format = "input" }
+example = "manifest.unknown-format"
+
+[[code]]
+code = "manifest.typo-key"
+severity = "problem"
+title = '''Unknown key'''
+message = '''There is no key {key} in this table.'''
+fix = '''rename it to {closest}.'''
+args = { key = "key", closest = "computed" }
+example = "manifest.typo-key"
+
+[[code]]
+code = "manifest.unknown-key"
+severity = "problem"
+title = '''Unknown key'''
+message = '''There is no key {key} in this table.'''
+fix = '''remove it; the keys allowed here are {allowed}.'''
+args = { key = "key", allowed = "computed" }
+example = "manifest.unknown-key"
+
+[[code]]
+code = "manifest.wrong-type"
+severity = "problem"
+title = '''Wrong type'''
+message = '''{value} must be {expected}.'''
+fix = '''write {expected} here.'''
+args = { value = "input", expected = "code" }
+example = "manifest.wrong-type"
+
+[[code]]
+code = "manifest.no-name"
+severity = "problem"
+title = '''No name'''
+message = '''{file} has a [spore] table that gives no name.'''
+fix = '''add a name, such as   name = "@acme/images"'''
+example = "manifest.no-name"
+
+[[code]]
+code = "manifest.bad-name"
+severity = "problem"
+title = '''Name not allowed'''
+message = '''{name} is not a spore name.'''
+fix = '''write it as "@publisher/name", or "name" for a spore you do not publish; each part is lower-case letters, digits and inner hyphens, at most 39 of them.'''
+args = { name = "input" }
+example = "manifest.bad-name"
+
+[[code]]
+code = "manifest.bad-version"
+severity = "problem"
+title = '''Not a version'''
+message = '''{version} is not a version.'''
+fix = '''write three numbers, such as "1.4.0".'''
+why = '''a version follows SemVer, so that an update that could break someone is told from one that cannot.'''
+args = { version = "input" }
+example = "manifest.bad-version"
+
+[[code]]
+code = "manifest.no-spore"
+severity = "problem"
+title = '''Exports without a spore'''
+message = '''{file} exports something, and does not say what spore it is part of.'''
+fix = '''add a [spore] table with a name.'''
+example = "manifest.no-spore"
+
+[[code]]
+code = "manifest.bad-export"
+severity = "problem"
+title = '''Export name not allowed'''
+message = '''{name} cannot be the name of an export.'''
+fix = '''use lower-case letters, digits and inner hyphens, at most 64 of them, and rename the folder to match.'''
+args = { name = "input" }
+example = "manifest.bad-export"
+
+[[code]]
+code = "manifest.export-twice"
+severity = "problem"
+title = '''Exported twice'''
+message = '''{name} is in this list twice.'''
+fix = '''remove one of them.'''
+args = { name = "input" }
+example = "manifest.export-twice"
+
+[[code]]
+code = "manifest.no-such-export"
+severity = "problem"
+title = '''Nothing to export'''
+message = '''{name} is exported, and there is no file {path}.'''
+fix = '''create it, or take the name out of the list.'''
+args = { name = "input", path = "code" }
+example = "manifest.no-such-export"
+
+[[code]]
+code = "manifest.export-name"
+severity = "problem"
+title = '''Folder and graph have different names'''
+message = '''{name} is exported, and the graph in its workflow.dot is named {graph}.'''
+fix = '''give the graph the name of its folder.'''
+why = '''others name the workflow by what is exported, and its runs are listed by the name of its graph.'''
+args = { name = "input", graph = "computed" }
+example = "manifest.export-name"
+
+[[code]]
+code = "manifest.bad-registry"
+severity = "problem"
+title = '''Not a registry address'''
+message = '''{address} is not the address of a registry.'''
+fix = '''write the https address of its Git repository, such as "https://github.com/acme/spores.git".'''
+args = { address = "input" }
+example = "manifest.bad-registry"
+
+[[code]]
+code = "manifest.unknown-registry"
+severity = "problem"
+title = '''Unknown registry'''
+message = '''{registry} is not in [registries].'''
+fix = '''add it there with its address, or correct the name.'''
+why = '''spore never looks for a spore in a registry you did not name.'''
+args = { registry = "input" }
+example = "manifest.unknown-registry"
+
+[[code]]
+code = "manifest.bad-dependency"
+severity = "problem"
+title = '''Dependency name not allowed'''
+message = '''{dependency} cannot name a dependency.'''
+fix = '''use the spore's own name, such as "@acme/text", or an alias of lower-case letters, digits and hyphens.'''
+args = { dependency = "key" }
+example = "manifest.bad-dependency"
+
+[[code]]
+code = "manifest.no-publisher"
+severity = "problem"
+title = '''Dependency without a publisher'''
+message = '''{dependency} names a spore from a registry without its publisher.'''
+fix = '''write the whole name, such as "@acme/text", or keep the short name and add   spore = "@acme/text"'''
+args = { dependency = "key" }
+example = "manifest.no-publisher"
+
+[[code]]
+code = "manifest.no-source"
+severity = "problem"
+title = '''Dependency from nowhere'''
+message = '''{dependency} gives neither a version nor a path.'''
+fix = '''add   version = "1.2"   for a published spore, or   path = "…"   for one in this repository.'''
+args = { dependency = "key" }
+example = "manifest.no-source"
+
+[[code]]
+code = "manifest.bad-requirement"
+severity = "problem"
+title = '''Not a version requirement'''
+message = '''{requirement} does not say which versions to take.'''
+fix = '''write one as Cargo does, such as "1.2", "=1.2.3" or ">=1, <3".'''
+args = { requirement = "input" }
+example = "manifest.bad-requirement"
+
+[[code]]
+code = "manifest.no-such-spore"
+severity = "problem"
+title = '''No spore at this path'''
+message = '''{path} is not a folder with a spore.toml in it.'''
+fix = '''correct the path; it is read from the folder this file is in.'''
+args = { path = "input" }
+example = "manifest.no-such-spore"
+
+[[code]]
+code = "manifest.dependency-twice"
+severity = "problem"
+title = '''Dependency given twice'''
+message = '''{dependency} is in [dependencies] as well.'''
+fix = '''remove it here; the workflows you do not export can use [dependencies] too.'''
+args = { dependency = "key" }
+example = "manifest.dependency-twice"
+
+[[code]]
+code = "manifest.worker-in-project"
+severity = "problem"
+title = '''Worker settings in the wrong file'''
+message = '''{key} is not read from a project folder's {file}.'''
+fix = '''move these settings to "worker" in .spore/settings.json.'''
+args = { key = "key" }
+example = "manifest.worker-in-project"
+
+[[code]]
+code = "manifest.two-roots"
+severity = "problem"
+title = '''Two places for a spore'''
+message = '''This folder holds both {file} and a .spore folder.'''
+fix = '''keep spore.toml when the repository is only a spore, and move what .spore holds beside it; else move spore.toml into .spore.'''
+example = "manifest.two-roots"

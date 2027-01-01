@@ -1,7 +1,8 @@
 # Spores: manifest, lock, registry and installation
 
-**Status: specified on 2027-01-01, not built yet.** `spore` has none of the commands
-below until their tickets land: the manifest (#247), the spore artifact (#248), local
+**Status: specified on 2027-01-01.** Built so far: `spore validate` checks the author
+manifest (§1, §2) and the workflows it exports. `spore` has none of the other commands
+below until their tickets land: `action.json` (#247), the spore artifact (#248), local
 dependencies and the lock (#249), installing (#250), what a run records (#251), finding
 spore roots (#252), publishing (#253) and the official registry (#260).
 
@@ -56,6 +57,10 @@ team = "https://github.com/acme/spores.git"
 | `[dev-dependencies]` | no | What only workflows and actions that are not exported need. Never part of what someone else installs |
 | `[registries]` | no | Registries by alias (§6) |
 | `[worker]` | no | In a repository that is only a spore: the worker settings of [cli.md](cli.md), §Project folder (`slots`, `diskFloorMb`). In a project folder they stay in `.spore/settings.json`, and `[worker]` is refused |
+
+The shape of `spore.toml` is the JSON Schema published at
+[spore.schema.json](spore.schema.json), generated from the build's own types. Every
+problem has a `manifest.*` code, with its page in `docs/codes/`.
 
 Rules:
 

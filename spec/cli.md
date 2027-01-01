@@ -25,7 +25,7 @@ marked **0.2** below are new since 0.1.
 | Command | Does |
 | --- | --- |
 | `init` | **0.2.** Creates the project folder (§Project folder) |
-| `validate <workflow> [--short] [--strict] [--fix]` | Builds the workflow and checks it and its actions without touching the database. **0.2:** reports every problem of a folder at once (§Validation) |
+| `validate <workflow> [--short] [--strict] [--fix]` | Builds the workflow and checks it and its actions without touching the database. **0.2:** reports every problem of a folder at once (§Validation). Also takes a spore: a folder holding `spore.toml`, that file, or a project whose `.spore/` holds one; it checks the author manifest ([spore.md](spore.md) §1) and every workflow it exports |
 | `explain [<code>]` | **0.2.** Prints the help page of a validation code, or lists every code (§Validation) |
 | `build <folder> [-o <file>] [--composed] [--strict]` | **0.2.** Builds a workflow folder (or its `workflow.dot`), checks it as `validate` does, and writes the workflow artifact to `<file>`, by default `<folder>.wasm` beside the folder. With `--composed`, the composed artifact (artifact.md §7), by default `<folder>-composed.wasm` |
 | `inspect <artifact>` | **0.2.** Loads an artifact and prints its digest, manifest and package as JSON |

@@ -17,6 +17,7 @@ mod compose;
 pub mod diagnostic;
 mod dot;
 pub mod edit;
+pub mod manifest;
 mod near;
 pub mod report;
 pub mod runner;
@@ -38,10 +39,13 @@ pub use component::encode as encode_artifact;
 pub use compose::{compose, ARTIFACT_INTERFACE, MACHINE_INTERFACE};
 pub use diagnostic::{Applicability, Diagnostic, Severity};
 pub use dot::{dialects, Dialect, KINDS, KINDS_0_3};
+pub use manifest::MANIFEST_FILE;
 pub use report::Report;
 
 pub const DOT_FILE: &str = "workflow.dot";
 pub const SETTINGS_FILE: &str = "settings.json";
+/// The project folder (spec/cli.md, Project folder), a project's spore root.
+pub const SPORE_DIR: &str = ".spore";
 /// The settings key naming the action spore runs when a run stops for a person.
 pub const ON_INTERVENTION: &str = "onIntervention";
 
@@ -296,6 +300,82 @@ impl Built {
             package,
         })
     }
+}
+
+/// The author manifest of the spore root `folder` is or holds: `spore.toml`, or a
+/// project's `.spore/spore.toml`. None in a workflow folder, and where there is none.
+pub fn manifest_in(folder: &Path) -> Option<PathBuf> {
+    if folder.join(DOT_FILE).is_file() {
+        return None;
+    }
+    [
+        PathBuf::from(MANIFEST_FILE),
+        Path::new(SPORE_DIR).join(MANIFEST_FILE),
+    ]
+    .into_iter()
+    .find(|file| folder.join(file).is_file())
+}
+
+/// What checking an author manifest gives.
+#[derive(Debug)]
+pub struct CheckedManifest {
+    /// The manifest's own problems; the caller adds the reports of what it exports.
+    pub report: Report,
+    /// The manifest, when nothing in it is wrong.
+    pub manifest: Option<manifest::Manifest>,
+    /// The spore root, inside the folder that was checked: empty, or `.spore`.
+    pub root: PathBuf,
+    /// The exported workflows whose folders are there.
+    pub workflows: Vec<String>,
+}
+
+/// Checks the author manifest `folder` holds (spec/spore.md §1 and §2); `None` when it
+/// holds none. The folders the manifest exports are not checked, only that they are
+/// there.
+pub fn check_manifest(folder: &Path) -> Option<Result<CheckedManifest, BuildError>> {
+    let file = manifest_in(folder)?;
+    let root = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    Some(read_file(&folder.join(&file)).map(|text| {
+        let absolute = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let read = manifest::read(&text, &absolute.join(&root));
+        let names = |at: &str| -> Vec<String> {
+            let list = read.value.as_ref().and_then(|v| v.pointer(at)?.as_array());
+            let names = list.into_iter().flatten().filter_map(|v| v.as_str());
+            let mut names: Vec<String> = names.map(String::from).collect();
+            names.sort();
+            names.dedup();
+            names
+        };
+        let workflows = names("/exports/workflows")
+            .into_iter()
+            .filter(|n| manifest::is_label(n, 64))
+            .filter(|n| {
+                let export = folder.join(&root).join(WORKFLOWS_DIR).join(n);
+                export.join(DOT_FILE).is_file()
+            })
+            .collect();
+        let name = read
+            .value
+            .as_ref()
+            .and_then(|v| v.pointer("/spore/name")?.as_str().map(String::from))
+            .unwrap_or_else(|| folder_name(folder));
+        let report = Report::new(
+            folder.display().to_string(),
+            name,
+            String::new(),
+            text,
+            read.value,
+            read.spans,
+            read.found.list,
+        )
+        .of_file(file.display().to_string());
+        CheckedManifest {
+            report,
+            manifest: read.manifest,
+            root,
+            workflows,
+        }
+    }))
 }
 
 /// Whether the file has any execute bit, as git records it.
@@ -685,6 +765,15 @@ pub struct Example {
     pub diff: String,
 }
 
+/// The report of an example folder, a workflow's or a spore's, on the examples'
+/// machine.
+pub fn example_report(folder: &Path) -> Option<Report> {
+    match check_manifest(folder) {
+        Some(checked) => checked.ok().map(|c| c.report),
+        None => check(folder, &Machine::examples()).ok().map(|c| c.report),
+    }
+}
+
 /// Checks the example of `code` as `spore validate <example>` would show it; `None`
 /// for a code with no example.
 pub fn example(code: &str) -> Option<Example> {
@@ -692,9 +781,9 @@ pub fn example(code: &str) -> Option<Example> {
     let name = entry.example.clone()?;
     let wrong = examples::folder(&format!("examples/{name}"));
     let scratch = Scratch::new(&name, &wrong).ok()?;
-    let mut checked = check(&scratch.0.join(&name), &Machine::examples()).ok()?;
-    checked.report.set_folder(name.clone());
-    let block = checked.report.block_of(code).unwrap_or_default();
+    let mut report = example_report(&scratch.0.join(&name))?;
+    report.set_folder(name.clone());
+    let block = report.block_of(code).unwrap_or_default();
     let fixed = examples::folder(&format!("fixed/{code}"));
     let mut diff = String::new();
     for (path, after) in &fixed {
@@ -720,15 +809,18 @@ pub fn example(code: &str) -> Option<Example> {
     }
     Some(Example {
         name,
-        report: checked.report,
+        report,
         block,
         diff,
     })
 }
 
-/// What a severity means, for a help page.
-fn severity(severity: Severity) -> &'static str {
-    match severity {
+/// What an entry's severity means, for its help page.
+fn severity(entry: &catalogue::Entry) -> &'static str {
+    match entry.severity {
+        Severity::Problem if entry.code.starts_with("manifest.") => {
+            "A problem: the spore does not build, and nothing runs."
+        }
         Severity::Problem => "A problem: the workflow does not build, and nothing runs.",
         Severity::Warning => {
             "A warning: the workflow still builds and runs; `spore validate --strict` fails on it."
@@ -744,7 +836,7 @@ pub fn explain(code: &str) -> Option<String> {
         entry.code,
         entry.title,
         entry.severity.as_str(),
-        severity(entry.severity)
+        severity(entry)
     );
     if let Some(explanation) = &entry.explanation {
         out.push_str(&format!("\n{}\n", explanation.trim()));
@@ -771,7 +863,7 @@ pub fn page(code: &str) -> Option<String> {
         "# `{}`: {}\n\n<!-- Generated from crates/runspore-build/catalogue; `cargo test -p runspore-build --test catalogue -- --ignored bless` rewrites it. -->\n\n{}\n",
         entry.code,
         entry.title,
-        severity(entry.severity)
+        severity(entry)
     );
     if let Some(explanation) = &entry.explanation {
         out.push_str(&format!("\n{}\n", explanation.trim()));

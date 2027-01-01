@@ -1,0 +1,9 @@
+── Not a version requirement ── manifest.bad-requirement/spore.toml:4  manifest.bad-requirement
+"latest" does not say which versions to take.
+
+  4 │ "@acme/text" = "latest"
+    │                ^^^^^^^^
+
+To fix: write one as Cargo does, such as "1.2", "=1.2.3" or ">=1, <3".
+
+1 problem in manifest.bad-requirement. Nothing was run.

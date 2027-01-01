@@ -1,0 +1,97 @@
+//! `spore validate` on a spore: its author manifest and the workflows it exports
+//! (spec/spore.md §1).
+
+mod common;
+
+use common::Dir;
+use serde_json::{json, Value};
+
+const MANIFEST: &str = r#"format = "runspore.spore/0.1"
+
+[spore]
+name = "@acme/images"
+version = "1.4.0"
+
+[exports]
+workflows = ["thumbnails"]
+"#;
+
+const DOT: &str = r#"digraph thumbnails {
+  dialect="runspore/0.2"; start=done;
+  done [kind=complete];
+}
+"#;
+
+const SETTINGS: &str = r#"{"format": "runspore.workflow/0.2"}
+"#;
+
+/// A scratch directory holding a spore root at `root`, which exports one workflow.
+fn spore(name: &str, root: &str, manifest: &str, settings: &str) -> Dir {
+    let dir = Dir::new(name);
+    let workflow = dir.file(root).join("workflows/thumbnails");
+    std::fs::create_dir_all(&workflow).unwrap();
+    std::fs::write(dir.file(root).join("spore.toml"), manifest).unwrap();
+    std::fs::write(workflow.join("workflow.dot"), DOT).unwrap();
+    std::fs::write(workflow.join("settings.json"), settings).unwrap();
+    dir
+}
+
+fn found(out: &Value) -> Vec<(String, String)> {
+    let list = out["diagnostics"].as_array().unwrap();
+    let text = |v: &Value| v.as_str().unwrap().to_string();
+    list.iter()
+        .map(|d| (text(&d["code"]), text(&d["file"])))
+        .collect()
+}
+
+#[test]
+fn a_spore_validates_by_its_folder_its_manifest_or_its_project() {
+    let dir = spore("spore-valid", "images", MANIFEST, SETTINGS);
+    for entry in ["images", "images/spore.toml"] {
+        let out = dir.run(&["--json", "validate", entry]);
+        assert_eq!(
+            (out.code(), out.json()["valid"].clone()),
+            (Some(0), json!(true)),
+            "{entry}: {}{}",
+            out.stdout,
+            out.stderr
+        );
+    }
+    let dir = spore("spore-project", "app/.spore", MANIFEST, SETTINGS);
+    let out = dir.run(&["--json", "validate", "app"]);
+    assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+}
+
+#[test]
+fn problems_of_the_manifest_and_of_an_exported_workflow_come_together() {
+    let manifest = MANIFEST.replace("1.4.0", "1.4");
+    let settings = r#"{"format": "runspore.workflow/0.2", "limitz": {}}"#;
+    let dir = spore("spore-problems", "app/.spore", &manifest, settings);
+    let out = dir.run(&["--json", "validate", "app"]);
+    assert_eq!(out.code(), Some(2));
+    assert_eq!(
+        found(&out.json()),
+        [
+            (
+                "manifest.bad-version".to_string(),
+                "app/.spore/spore.toml".to_string()
+            ),
+            (
+                "settings.typo-key".to_string(),
+                "app/.spore/workflows/thumbnails/settings.json".to_string()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn fix_writes_the_safe_fixes_of_the_manifest_and_of_its_workflows() {
+    let manifest = MANIFEST.replace("format = \"runspore.spore/0.1\"\n\n", "");
+    let dir = spore("spore-fix", "images", &manifest, "{}\n");
+    let out = dir.run(&["--json", "validate", "--fix", "images"]);
+    assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+    let read = |path: &str| std::fs::read_to_string(dir.file(path)).unwrap();
+    assert!(read("images/spore.toml").starts_with("format = \"runspore.spore/0.1\"\n"));
+    let settings = read("images/workflows/thumbnails/settings.json");
+    assert!(settings.contains("runspore.workflow/0.2"), "{settings}");
+}

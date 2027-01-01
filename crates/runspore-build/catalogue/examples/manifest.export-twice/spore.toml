@@ -1,0 +1,8 @@
+format = "runspore.spore/0.1"
+
+[spore]
+name = "@acme/images"
+version = "1.4.0"
+
+[exports]
+workflows = ["thumbnails", "thumbnails"]

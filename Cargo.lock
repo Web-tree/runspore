@@ -1609,6 +1609,7 @@ dependencies = [
  "runspore-schema",
  "runspore-types",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "toml",

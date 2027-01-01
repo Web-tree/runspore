@@ -1,0 +1,4 @@
+format = "runspore.spore/0.1"
+
+[dependencies]
+"Text Tools" = { spore = "@acme/text", version = "1.2" }

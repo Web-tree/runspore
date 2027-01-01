@@ -1,0 +1,7 @@
+format = "runspore.spore/0.1"
+
+[dependencies]
+"@acme/text" = "1.2"
+
+[dev-dependencies]
+"@acme/text" = "1.3"

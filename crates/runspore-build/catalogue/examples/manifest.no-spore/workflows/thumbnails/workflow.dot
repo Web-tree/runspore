@@ -1,0 +1,4 @@
+digraph thumbnails {
+  dialect="runspore/0.2"; start=done;
+  done [kind=complete];
+}

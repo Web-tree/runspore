@@ -1,0 +1,9 @@
+── Worker settings in the wrong file ── manifest.worker-in-project/.spore/spore.toml:3  manifest.worker-in-project
+"worker" is not read from a project folder's .spore/spore.toml.
+
+  3 │ [worker]
+    │  ^^^^^^
+
+To fix: move these settings to "worker" in .spore/settings.json.
+
+1 problem in manifest.worker-in-project. Nothing was run.
