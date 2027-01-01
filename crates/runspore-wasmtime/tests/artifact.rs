@@ -83,6 +83,7 @@ fn entry(path: &str, kind: EntryKind, owner: Option<Owner>, executable: bool, te
         kind,
         owner,
         executable,
+        step_path: None,
     }
 }
 

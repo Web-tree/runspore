@@ -1845,7 +1845,18 @@ impl<'a> Checks<'a> {
         let here = pointer("/nodes", id);
         let instructions = entry.get("instructions").and_then(Value::as_str);
         if let Some(path) = instructions.and_then(normalize) {
-            if (linked.shared.files.iter()).any(|f| f.kind == EntryKind::Asset && f.path == path) {
+            // At one path, or one where the other needs a folder.
+            let clash = |file: &str| {
+                let under =
+                    |a: &str, b: &str| a.strip_prefix(b).is_some_and(|r| r.starts_with('/'));
+                file == path || under(file, &path) || under(&path, file)
+            };
+            let assets = linked
+                .shared
+                .files
+                .iter()
+                .filter(|f| f.kind == EntryKind::Asset);
+            if assets.map(|f| f.path.as_str()).any(clash) {
                 let at = pointer(&here, "instructions");
                 self.push(
                     Diagnostic::new("use.file-clash", At::value(&at))
@@ -1866,7 +1877,13 @@ impl<'a> Checks<'a> {
         };
         for (outcome, promised) in &linked.shared.schemas {
             let Some(written) = own.get(outcome) else {
-                own.insert(outcome.clone(), promised.clone());
+                // A workflow's schema may nest deeper than a step's place allows; the host
+                // holds its run to it all the same (spec/host.md §2, Child runs).
+                let level = runspore_schema::ROOT_LEVEL + self.depth();
+                let workflow = is_workflow_action(&linked.shared.action);
+                if !workflow || runspore_schema::check(promised, level).is_ok() {
+                    own.insert(outcome.clone(), promised.clone());
+                }
                 continue;
             };
             let at = pointer(&schemas_at, outcome);
@@ -2446,6 +2463,10 @@ impl<'a> Checks<'a> {
     }
 
     fn has_schemas(&self, id: &str) -> bool {
+        // A linked action's are the step's too.
+        if self.schemas.get(id).is_some_and(|s| !s.is_empty()) {
+            return true;
+        }
         self.value
             .pointer(&pointer(&pointer("/nodes", id), "outputSchemas"))
             .is_some_and(|s| s.as_object().is_some_and(|m| !m.is_empty()))

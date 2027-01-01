@@ -207,9 +207,21 @@ fn link(
         return Ok(None);
     };
     for key in BESIDE {
-        if let Some(value) = used.get(key) {
-            shared.action[key] = value.clone();
+        let Some(value) = used.get(key) else {
+            continue;
+        };
+        // A workflow action is tried once and has no priority (kernel.md W17).
+        if shared.workflow.is_some() {
+            let key_at = pointer(here, key);
+            found.push(
+                Diagnostic::new("use.workflow-member", At::key(&key_at))
+                    .arg("key", Arg::Key(key_at.clone()))
+                    .arg("name", Arg::Input(at.clone()))
+                    .fix(Fix::review(vec![Edit::Remove { at: key_at }])),
+            );
+            continue;
         }
+        shared.action[key] = value.clone();
     }
     let (mut workflows, mut workflow_files) = (Map::new(), Vec::new());
     if let Some(built) = shared.workflow.take() {

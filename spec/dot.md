@@ -344,12 +344,14 @@ saying what it does ([C23](../docs/design/c23-actions-as-a-deliverable.md) R1):
 
 `use` is the name of a folder `actions/<name>/` of the spore the workflow is in: the
 nearest folder, from the workflow's own up, that holds `spore.toml` or is a `.spore/`.
-Beside it only `retry` and `priority` may stand, and each replaces the action's. The
+Beside it only `retry` and `priority` may stand, and each replaces the action's; an
+action with a `workflow` binding takes neither. The
 build **links** it: the package holds the action as if it had been written here, with the
 signature's `effect` and `outcomes`, and the artifact its files (artifact.md §2, Linked
 actions). Neither the kernel nor a run ever looks it up.
 
-- A step that runs it has the signature's `outputSchemas`. It may give its own for an
+- A step that runs it has the signature's `outputSchemas`, or its workflow's with a
+  `workflow` binding, and the `$outputSchemas` and `$resultSchema` markers read them. It may give its own for an
   outcome, which must fit the signature's (schema.md §5).
 - An action with a `workflow` binding adds its workflow to the package's `workflows`, as
   `<name>.<id>` ([spore.md](spore.md) R4), and each workflow that one runs as
@@ -360,11 +362,11 @@ actions). Neither the kernel nor a run ever looks it up.
 
 | Rule | Code |
 | --- | --- |
-| `use` that is not a name; another key beside it | `use.not-a-name`, `use.other-key` |
+| `use` that is not a name; another key beside it; `retry` or `priority` for a workflow | `use.not-a-name`, `use.other-key`, `use.workflow-member` |
 | No such action; a workflow in no spore; an action of another spore, which needs #249 | `use.unknown-action`, `use.no-spore-root`, `use.missing-spore` |
 | An action with problems of its own; actions that run each other in a circle | `use.broken-action`, `use.cycle` |
 | A step's schema that does not fit the signature's | `use.schema-wider` |
-| A step's instructions at the path of one of the action's assets | `use.file-clash` |
+| A step's instructions at the path of one of the action's assets, or where one needs a folder | `use.file-clash` |
 
 A problem found with the linked action, such as an outcome without an arrow, is shown at
 the `use`. What is wrong inside the action is shown by `spore validate` on its folder.

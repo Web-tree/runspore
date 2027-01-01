@@ -555,7 +555,10 @@ fn workflow(
     let shared = checked.built.map(|built| Shared {
         action: json!({"kind": "workflow", "effect": effect.unwrap_or("unsafe")}),
         outcomes: crate::link::endings(&built.package),
-        schemas: Map::new(),
+        schemas: match built.package.get("outputSchemas") {
+            Some(Value::Object(schemas)) => schemas.clone(),
+            _ => Map::new(),
+        },
         files: Vec::new(),
         workflow: Some(built),
     });

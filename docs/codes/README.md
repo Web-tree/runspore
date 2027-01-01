@@ -209,6 +209,7 @@ Every problem and warning `spore validate` can report, with its help page. `spor
 | [`use.other-key`](use.other-key.md) | problem | Key beside "use" |
 | [`use.schema-wider`](use.schema-wider.md) | problem | Schema wider than the action's |
 | [`use.unknown-action`](use.unknown-action.md) | problem | Unknown shared action |
+| [`use.workflow-member`](use.workflow-member.md) | problem | Key that a workflow does not take |
 | [`workflow.bad-outcome`](workflow.bad-outcome.md) | problem | Workflow outcome that is not an outcome name |
 | [`workflow.child-name-mismatch`](workflow.child-name-mismatch.md) | problem | Child workflow named other than its folder |
 | [`workflow.cycle`](workflow.cycle.md) | problem | Workflow that runs itself |

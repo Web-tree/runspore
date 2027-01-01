@@ -1,0 +1,5 @@
+{
+  "format": "runspore.workflow/0.2",
+  "actions": {"lint": {"use": "lint", "retry": {"maxAttempts": 2}}},
+  "nodes": {"lint": {"action": "lint"}}
+}

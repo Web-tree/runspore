@@ -392,6 +392,7 @@ fn hand_made(module: &str, bytes: Option<&[u8]>) -> Artifact {
             kind: EntryKind::Asset,
             owner: Some(Owner::Action("work".into())),
             executable: false,
+            step_path: None,
         });
         blobs.push((blob, bytes.to_vec()));
     }

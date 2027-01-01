@@ -324,3 +324,88 @@ fn a_problem_with_a_linked_action_points_at_its_use() {
     assert!(!report.short().contains("spore.broken-message"));
     assert!(report.text("").contains("\"red\""), "{}", report.text(""));
 }
+
+#[test]
+fn a_linked_workflow_takes_no_retry_or_priority() {
+    let spore = Spore::new("member");
+    spore.action(
+        "ship",
+        json!({"effect": "pure"}),
+        json!({"kind": "workflow"}),
+    );
+    let run = json!({"kind": "command", "argv": ["true"], "effect": "pure"});
+    spore.workflow("actions/ship", run);
+    for beside in [json!({"retry": {"maxAttempts": 2}}), json!({"priority": 3})] {
+        let mut used = beside;
+        used["use"] = json!("ship");
+        spore.workflow("workflows/w", used);
+        assert_eq!(
+            spore.check("workflows/w").report.codes(),
+            ["use.workflow-member"]
+        );
+    }
+}
+
+#[test]
+fn the_schema_markers_read_what_a_linked_action_promises() {
+    let spore = Spore::new("markers");
+    let promised = json!({"type": "integer"});
+    let signature = json!({"effect": "pure", "outputSchemas": {"ok": promised}});
+    spore.action(
+        "count",
+        signature,
+        json!({"kind": "command", "argv": ["true"]}),
+    );
+    let params = json!({"params": {"schemas": {"$outputSchemas": {}}}});
+    spore.workflow_with("workflows/w", json!({"use": "count"}), params);
+    let node = spore.built("workflows/w").package["nodes"]["work"].clone();
+    assert_eq!(
+        node["params"]["schemas"],
+        json!({"$literal": {"ok": promised}})
+    );
+}
+
+#[test]
+fn a_linked_workflow_s_own_schemas_are_what_its_action_promises() {
+    let spore = Spore::new("endings");
+    spore.action(
+        "count",
+        json!({"effect": "pure"}),
+        json!({"kind": "workflow"}),
+    );
+    let run = json!({"kind": "command", "argv": ["true"], "effect": "pure"});
+    spore.workflow("actions/count", run.clone());
+    let promised = json!({"type": "integer", "minimum": 0});
+    let settings = json!({"format": "runspore.workflow/0.2", "actions": {"work": run},
+                          "nodes": {"work": {"action": "work"}, "done": {"output": {"$literal": 1}}},
+                          "outputSchemas": {"ok": promised}});
+    spore.write("actions/count/settings.json", &settings.to_string());
+    spore.workflow("workflows/w", json!({"use": "count"}));
+    let built = spore.built("workflows/w");
+    accepted(&built.package);
+    assert_eq!(
+        built.package["nodes"]["work"]["outputSchemas"],
+        json!({"ok": promised})
+    );
+    let wider = json!({"outputSchemas": {"ok": {"type": "integer"}}});
+    spore.workflow_with("workflows/w", json!({"use": "count"}), wider);
+    assert_eq!(
+        spore.check("workflows/w").report.codes(),
+        ["use.schema-wider"]
+    );
+}
+
+#[test]
+fn instructions_and_a_linked_asset_cannot_need_one_path_as_file_and_folder() {
+    for (instructions, asset) in [("notes", "notes/rules.txt"), ("notes/how.md", "notes")] {
+        let spore = Spore::new(&format!("clash-{}", asset.len()));
+        let binding = json!({"kind": "command", "argv": ["true"], "assets": [asset]});
+        spore.action("lint", json!({"effect": "pure"}), binding);
+        spore.write(&format!("actions/lint/{asset}"), "rules");
+        let node = json!({"instructions": instructions});
+        spore.workflow_with("workflows/w", json!({"use": "lint"}), node);
+        spore.write(&format!("workflows/w/{instructions}"), "how");
+        let codes = spore.check("workflows/w").report.codes();
+        assert_eq!(codes, ["use.file-clash"], "{instructions} and {asset}");
+    }
+}
