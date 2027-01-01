@@ -389,3 +389,76 @@ fn a_spore_artifact_is_not_a_workflow() {
         "{error}"
     );
 }
+
+/// A spore that exports the one action `run`, whose folder holds `files`.
+fn one_action(name: &str, binding: &str, files: &[(&str, &[u8])]) -> Dir {
+    let manifest = MANIFEST.replace("workflows = [\"thumbnails\"]", "actions = [\"run\"]");
+    let dir = spore(name, "images", &manifest, SETTINGS);
+    let folder = dir.file("images/actions/run");
+    let text = format!(
+        r#"{{"format": "runspore.action/0.1", "signature": {{"effect": "idempotent"}}, "binding": {binding}}}"#
+    );
+    for (path, bytes) in files
+        .iter()
+        .copied()
+        .chain([("action.json", text.as_bytes())])
+    {
+        let target = folder.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, bytes).unwrap();
+    }
+    dir
+}
+
+/// An artifact leaves out the local spores and the empty folders its author had, and is
+/// still whole.
+#[test]
+fn a_built_spore_can_be_read_without_what_its_author_had() {
+    let binding = r#"{"kind": "command", "argv": ["sh"], "assets": ["unused/../rules.txt"]}"#;
+    let dir = one_action("spore-portable", binding, &[("rules.txt", b"half\n")]);
+    std::fs::create_dir(dir.file("images/actions/run/unused")).unwrap();
+    for local in ["text", "fixtures"] {
+        std::fs::create_dir(dir.file("images").join(local)).unwrap();
+        let manifest = "format = \"runspore.spore/0.1\"\n";
+        std::fs::write(dir.file("images").join(local).join("spore.toml"), manifest).unwrap();
+    }
+    let path = dir.file("images/spore.toml");
+    let manifest = std::fs::read_to_string(&path).unwrap()
+        + "\n[dependencies]\n\"@acme/text\" = { path = \"text\", version = \"1.2\" }\n"
+        + "\n[dev-dependencies]\nfixtures = { path = \"fixtures\" }\n";
+    std::fs::write(&path, manifest).unwrap();
+    let out = dir.run(&["--json", "build", "images", "-o", "out.wasm"]);
+    assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+    std::fs::remove_dir_all(dir.file("images")).unwrap();
+    let out = dir.run(&["--json", "inspect", "out.wasm"]);
+    assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+    assert_eq!(out.json()["allows"], json!({"programs": ["sh"]}));
+}
+
+/// Every export is opened and tried as `start` would before the file is written: a step
+/// runner by itself, and one in the workflow behind an action.
+#[test]
+fn a_spore_s_step_runners_are_tried_wherever_they_are() {
+    let runner: &[u8] = include_bytes!(
+        "../../runspore-build/catalogue/examples/component.grant-unsupported/runner.wasm"
+    );
+    let component =
+        r#"{"kind": "component", "module": "runner.wasm", "grants": {"programs": ["git"]}}"#;
+    let direct = one_action("spore-runner", component, &[("runner.wasm", runner)]);
+    let dot = b"digraph run {\n  dialect=\"runspore/0.2\"; start=work;\n  work -> done;\n  done [kind=complete];\n}\n";
+    let settings =
+        br#"{"format": "runspore.workflow/0.2", "actions": {"work": {"kind": "component",
+        "module": "runner.wasm", "effect": "idempotent", "grants": {"programs": ["git"]}}},
+        "nodes": {"work": {"action": "work"}}}"#;
+    let files: [(&str, &[u8]); 3] = [
+        ("runner.wasm", runner),
+        ("workflow.dot", dot),
+        ("settings.json", settings),
+    ];
+    let behind = one_action("spore-runner-flow", r#"{"kind": "workflow"}"#, &files);
+    for dir in [direct, behind] {
+        let out = dir.run(&["--json", "build", "images", "-o", "out.wasm"]);
+        assert_eq!(out.code(), Some(0), "{}{}", out.stdout, out.stderr);
+        assert_eq!(out.json()["allows"], json!({"programs": ["git"]}));
+    }
+}

@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 
 use crate::manifest::{Dependency, Manifest, Source, ACTIONS_DIR, MANIFEST_FILE};
 use crate::{
-    action, check, check_manifest, encode_artifact, BuildError, Built, File, Machine, Report,
+    action, check, check_manifest_on, encode_artifact, BuildError, Built, File, Machine, Report,
     Severity, WORKFLOWS_DIR,
 };
 
@@ -113,7 +113,10 @@ pub struct CheckedSpore {
 /// Checks the spore in `folder`, a spore root or a project, and everything it exports;
 /// `None` when there is no author manifest.
 pub fn check_spore(folder: &Path, machine: &Machine) -> Option<Result<CheckedSpore, BuildError>> {
-    Some(check_manifest(folder)?.and_then(|checked| exports(folder, checked, machine)))
+    Some(
+        check_manifest_on(folder, machine.unpacked)?
+            .and_then(|checked| exports(folder, checked, machine)),
+    )
 }
 
 fn exports(

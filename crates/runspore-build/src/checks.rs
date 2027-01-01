@@ -2640,7 +2640,14 @@ impl<'a> Checks<'a> {
             }
         }
         let folder = std::fs::canonicalize(self.folder).ok()?;
-        let Ok(target) = std::fs::canonicalize(self.folder.join(reference)) else {
+        let target = std::fs::canonicalize(self.folder.join(reference));
+        // An unpacked spore has no folder that only `..` leads back out of, and no links,
+        // so there the path by name is the same file.
+        let target = match self.machine.unpacked {
+            true => target.or_else(|_| std::fs::canonicalize(self.folder.join(&entry_path))),
+            false => target,
+        };
+        let Ok(target) = target else {
             let mut d = refuse("file.missing");
             let present = folder_files(&folder);
             if let Some(near) = closest(&entry_path, present.iter().map(String::as_str)) {

@@ -1194,24 +1194,22 @@ fn build_spore(
         _ => return Err(Fail::rejected(&checked.report)),
     };
     warn(cli, Some(&checked.report));
-    // The kernel's own checks of each workflow, as `validate` makes them.
-    for (name, built) in &spore.workflows {
-        let sealed = built.seal().map_err(build_fail)?;
-        let origin = folder.join(name);
-        let source = Source {
-            artifact: load(&sealed.bytes, &origin)?,
-            origin,
-            report: None,
-        };
-        source.validate(cli)?;
-    }
     let sealed = spore.seal(folder).map_err(build_fail)?;
     let target = match output {
         Some(path) => path.to_path_buf(),
         None => PathBuf::from(sealed.file_name()),
     };
-    // What is written is what an installation will read.
+    // What is written is what an installation will read: it is opened as one does, and
+    // must say the same of itself and hold exports that run.
     let artifact = runspore_wasmtime::load_spore(&sealed.bytes)?;
+    let opened = Opened::new(&artifact, &target)?;
+    if opened.spore.allows != spore.allows || opened.spore.signatures != spore.signatures {
+        return Err(Fail::internal(
+            "artifact.encode",
+            "the spore reads differently once it is built; please report this",
+        ));
+    }
+    opened.try_exports(cli)?;
     std::fs::write(&target, &sealed.bytes)
         .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", target.display())))?;
     let about = &artifact.manifest.spore;
@@ -1267,28 +1265,102 @@ fn inspect_artifact(path: &Path) -> Result<Output, Fail> {
 /// What a spore artifact is: its manifest, each exported action's signature, and what it
 /// may do, worked out from what it holds and not from what anyone says of it.
 fn inspect_spore(path: &Path, artifact: &SporeArtifact) -> Result<Output, Fail> {
-    let scratch = Scratch::new()?;
-    let folder = scratch.0.join("spore");
-    runspore_build::spore::unpack(artifact, &folder)
-        .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", folder.display())))?;
-    let unchecked = runspore_build::Machine::unchecked();
-    let invalid = |why: String| {
-        let message = format!("{}: {why}", path.display());
-        Fail::usage("artifact.invalid", message)
-    };
-    let checked = runspore_build::spore::check_spore(&folder, &unchecked)
-        .ok_or_else(|| invalid("it holds no spore.toml".into()))?
-        .map_err(build_fail)?;
-    let Some(spore) = checked.spore else {
-        let mut report = checked.report;
-        report.set_folder(path.display().to_string());
-        return Err(Fail::rejected(&report));
-    };
+    let spore = Opened::new(artifact, path)?.spore;
     let json = json!({"digest": artifact.digest, "manifest": artifact.manifest,
                       "signatures": spore.signatures, "allows": spore.allows});
     let text = serde_json::to_string_pretty(&json)
         .map_err(|e| Fail::internal("json.encode", e.to_string()))?;
     done(json, text)
+}
+
+/// A spore artifact unpacked into a folder of its own and checked there.
+struct Opened {
+    spore: runspore_build::spore::Spore,
+    folder: PathBuf,
+    /// Holds `folder`, and removes it.
+    _scratch: Scratch,
+}
+
+impl Opened {
+    /// Unpacks the artifact that came from `path`. One whose exports have problems is
+    /// refused with them.
+    fn new(artifact: &SporeArtifact, path: &Path) -> Result<Self, Fail> {
+        let scratch = Scratch::new()?;
+        let folder = scratch.0.join("spore");
+        runspore_build::spore::unpack(artifact, &folder)
+            .map_err(|e| Fail::internal("file.unwritable", format!("{}: {e}", folder.display())))?;
+        let machine = runspore_build::Machine::unpacked();
+        let checked = runspore_build::spore::check_spore(&folder, &machine)
+            .ok_or_else(|| {
+                let message = format!("{}: it holds no spore.toml", path.display());
+                Fail::usage("artifact.invalid", message)
+            })?
+            .map_err(build_fail)?;
+        let Some(spore) = checked.spore else {
+            let mut report = checked.report;
+            report.set_folder(path.display().to_string());
+            return Err(Fail::rejected(&report));
+        };
+        Ok(Self {
+            spore,
+            folder,
+            _scratch: scratch,
+        })
+    }
+
+    /// The checks of `start` of every export: each workflow, and each action as the one
+    /// step of a workflow, so that a workflow or a step runner behind it is checked too.
+    fn try_exports(&self, cli: &Cli) -> Result<(), Fail> {
+        for (name, built) in &self.spore.workflows {
+            self.try_built(cli, &format!("workflows/{name}"), built)?;
+        }
+        for (name, signature) in &self.spore.signatures {
+            let outcomes = signature["outcomes"].as_array().into_iter().flatten();
+            let arrows: String = outcomes
+                .map(|outcome| format!("  step -> done [on={outcome}];\n"))
+                .collect();
+            let dot = format!(
+                "digraph trial {{\n  dialect=\"runspore/0.2\"; start=step;\n{arrows}  done [kind=complete];\n}}\n"
+            );
+            // What the step gives is the run's own input, which nothing is known of here.
+            let given = json!({"$get": ["input"]});
+            let mut step = json!({"action": "step", "input": given});
+            let action = self.folder.join(runspore_build::manifest::ACTIONS_DIR);
+            if !action.join(name).join(runspore_build::DOT_FILE).is_file() {
+                // A workflow takes no params.
+                step["params"] = given;
+            }
+            let settings = json!({"format": "runspore.workflow/0.2",
+                                  "actions": {"step": {"use": name}},
+                                  "nodes": {"step": step}});
+            // Beside `workflows/` and `actions/`, which hold all that `build` seals.
+            let trial = self.folder.join(".trial").join(name);
+            std::fs::create_dir_all(&trial)
+                .and_then(|()| std::fs::write(trial.join(runspore_build::DOT_FILE), dot))
+                .and_then(|()| std::fs::write(trial.join("settings.json"), settings.to_string()))
+                .map_err(|e| {
+                    Fail::internal("file.unwritable", format!("{}: {e}", trial.display()))
+                })?;
+            let machine = runspore_build::Machine::unpacked();
+            let checked = runspore_build::check(&trial, &machine).map_err(build_fail)?;
+            let Some(built) = checked.built else {
+                return Err(Fail::rejected(&checked.report));
+            };
+            self.try_built(cli, &format!("actions/{name}"), &built)?;
+        }
+        Ok(())
+    }
+
+    fn try_built(&self, cli: &Cli, name: &str, built: &runspore_build::Built) -> Result<(), Fail> {
+        let sealed = built.seal().map_err(build_fail)?;
+        let origin = PathBuf::from(name);
+        let source = Source {
+            artifact: load(&sealed.bytes, &origin)?,
+            origin,
+            report: None,
+        };
+        source.validate(cli).map(|_| ())
+    }
 }
 
 /// A folder of its own under the system's temporary one, removed on drop.

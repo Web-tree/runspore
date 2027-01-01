@@ -664,6 +664,15 @@ pub fn validate_artifact(
 ) -> Result<Vec<u8>, HostError> {
     let package = validate_workflow(reducer, activities, limits, &artifact.package)?;
     component::check_runners(&artifact.package, Some(artifact))?;
+    // A child's runners are checked when its run starts; here, before there is one.
+    let workflow = canonical::parse(&artifact.package).unwrap_or_default();
+    let children = workflow.get("workflows").and_then(Value::as_object);
+    for (name, child) in children.into_iter().flatten() {
+        let child =
+            canonical::to_vec(child).map_err(|e| HostError::invalid(e.code(), e.to_string()))?;
+        let sealed = Some((&artifact.manifest, &artifact.bytes[..]));
+        component::check_runners_in(&child, sealed, &format!("workflows/{name}/"))?;
+    }
     Ok(package)
 }
 

@@ -172,6 +172,9 @@ pub struct Machine {
     /// The host's capability set (spec/host.md §2, The handshake); `None` does not
     /// check actions against it.
     pub host: Option<HostCapabilities>,
+    /// The folder was unpacked from a spore artifact, which holds only the files its
+    /// exports name: no folder a path merely passes through, and no local spore.
+    pub unpacked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -191,6 +194,7 @@ impl Machine {
             programs: Programs::Path(std::env::var_os("PATH").unwrap_or_default()),
             functions: Some(Vec::new()),
             host: None,
+            unpacked: false,
         }
     }
 
@@ -208,6 +212,7 @@ impl Machine {
             programs: Programs::Unchecked,
             functions: None,
             host: None,
+            unpacked: false,
         }
     }
 
@@ -218,6 +223,16 @@ impl Machine {
             programs: Programs::Known(EXAMPLE_PROGRAMS.iter().map(|p| p.to_string()).collect()),
             functions: Some(Vec::new()),
             host: Some(HostCapabilities::of(["command", "native"])),
+            unpacked: false,
+        }
+    }
+
+    /// For a folder [`spore::unpack`] wrote: checks nothing about the machine, and does
+    /// not look for what an artifact leaves out.
+    pub fn unpacked() -> Self {
+        Self {
+            unpacked: true,
+            ..Self::unchecked()
         }
     }
 }
@@ -399,12 +414,25 @@ pub(crate) fn action_stays_inside(folder: &Path, action: &Path) -> Result<(), Bu
 /// manifest, or a file an exported workflow is read from, that a symbolic link leads out
 /// of `folder` is an error before anything of it is read into a report.
 pub fn check_manifest(folder: &Path) -> Option<Result<CheckedManifest, BuildError>> {
-    let file = manifest_in(folder)?;
-    let root = file.parent().unwrap_or(Path::new("")).to_path_buf();
-    Some(read_manifest(folder, &file, root))
+    check_manifest_on(folder, false)
 }
 
-fn read_manifest(folder: &Path, file: &Path, root: PathBuf) -> Result<CheckedManifest, BuildError> {
+/// [`check_manifest`], of a folder that was unpacked from a spore artifact or not.
+pub(crate) fn check_manifest_on(
+    folder: &Path,
+    unpacked: bool,
+) -> Option<Result<CheckedManifest, BuildError>> {
+    let file = manifest_in(folder)?;
+    let root = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    Some(read_manifest(folder, &file, root, unpacked))
+}
+
+fn read_manifest(
+    folder: &Path,
+    file: &Path,
+    root: PathBuf,
+    unpacked: bool,
+) -> Result<CheckedManifest, BuildError> {
     // The rule is the spore root's, however the spore was named; a project's `.spore` is
     // itself inside the project.
     let spore = folder.join(&root);
@@ -412,7 +440,7 @@ fn read_manifest(folder: &Path, file: &Path, root: PathBuf) -> Result<CheckedMan
     stays_inside(&spore, &folder.join(file))?;
     let text = read_file(&folder.join(file))?;
     let absolute = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let read = manifest::read(&text, &absolute.join(&root));
+    let read = manifest::read(&text, &absolute.join(&root), unpacked);
     let names = |at: &str| -> Vec<String> {
         let list = read.value.as_ref().and_then(|v| v.pointer(at)?.as_array());
         let names = list.into_iter().flatten().filter_map(|v| v.as_str());

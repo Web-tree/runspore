@@ -220,8 +220,10 @@ digest (artifact.md §4); `executable` is `true` when the file had any execute b
 - **A2.** It holds no dependency's content: `dependencies` lists them, without
   dev-dependencies and with real registry addresses in place of aliases. A dependency
   with a `path` and no `version` is refused (`publish.path-dependency`).
-- **A3.** Before sealing, the build links and checks every export as `spore validate`
-  does, and hands each workflow to the kernel. `[spore]` needs a `name` and a `version`
+- **A3.** The build links and checks every export as `spore validate` does. It then opens
+  what it made as an installation will, in a folder that holds nothing else, and there
+  makes the checks of `start` of each workflow, and of each action as the one step of a
+  workflow. Only a spore that passes is written. `[spore]` needs a `name` and a `version`
   (`manifest.not-a-release`).
 - **A4.** The same files give the same bytes, wherever the folder is.
 - **A5.** `spore inspect` prints the manifest, each exported action's signature with its
